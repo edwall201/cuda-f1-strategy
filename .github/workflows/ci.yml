@@ -39,10 +39,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      # Without -Werror: with sanitizers GCC also warns about code that is right, and its manual advises against using
+      # both. The next job has -Werror, for the same files.
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DF1_ENABLE_CUDA=OFF
-          -DCMAKE_CXX_FLAGS="-Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
       - name: Build
         run: cmake --build build -- -k 0
       - name: Test
@@ -62,14 +64,15 @@ jobs:
         run: |
           repo=https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64
           key=/usr/share/keyrings/cuda-archive-keyring.gpg
-          sudo curl -fsSL "$repo/cuda-archive-keyring.gpg" -o "$key"
+          sudo curl -fsSL --retry 5 --retry-all-errors "$repo/cuda-archive-keyring.gpg" -o "$key"
           echo "deb [signed-by=$key] $repo/ /" | sudo tee /etc/apt/sources.list.d/cuda.list
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends cuda-nvcc-$CUDA cuda-cudart-dev-$CUDA
           echo "/usr/local/cuda-${CUDA/-/.}/bin" >> "$GITHUB_PATH"
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Configure, with the warnings of GCC as errors
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror
       - name: Build
-        run: cmake --build build
+        run: cmake --build build -- -k 0
       - name: Test (on the CPU engines)
         run: ctest --test-dir build --output-on-failure --parallel 4
