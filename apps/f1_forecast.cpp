@@ -40,7 +40,7 @@ void print_replay(const f1::Snapshot& s, long long race_index) {
     f1::Query q;
     q.race = s.race;
     q.focus = -1;
-    q.plans = {{}};
+    q.plans.resize(1);  // not used, as no car is in focus
     int lap = s.race.lap;
     for (const f1::LapRecord& record : f1::replay(q, 0, race_index)) {
         ++lap;

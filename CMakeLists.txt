@@ -109,13 +109,17 @@ add_test(NAME exact COMMAND test_exact)
 set_tests_properties(exact PROPERTIES SKIP_RETURN_CODE 77)
 
 # The calibration is tested with races that the simulator makes up, if there is a Python with the packages it needs.
-find_program(F1_PYTHON NAMES python3 python HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" "${CMAKE_SOURCE_DIR}/.venv/bin"
+find_program(F1_PYTHON NAMES python3 python NAMES_PER_DIR
+             HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" "${CMAKE_SOURCE_DIR}/.venv/bin"
              DOC "Python with the packages of calibrate/requirements.txt")
+set(F1_PYTHON_LACKS_PACKAGES TRUE)
 if(F1_PYTHON)
   execute_process(COMMAND "${F1_PYTHON}" -c "import numpy, scipy" RESULT_VARIABLE F1_PYTHON_LACKS_PACKAGES
                   OUTPUT_QUIET ERROR_QUIET)
-  if(NOT F1_PYTHON_LACKS_PACKAGES)
-    add_test(NAME calibration
-             COMMAND "${F1_PYTHON}" "${CMAKE_SOURCE_DIR}/tests/test_fit.py" $<TARGET_FILE:f1_forecast>)
-  endif()
+endif()
+if(F1_PYTHON_LACKS_PACKAGES)
+  message(STATUS "Without the test of the calibration: no Python with numpy and scipy")
+else()
+  add_test(NAME calibration
+           COMMAND "${F1_PYTHON}" "${CMAKE_SOURCE_DIR}/tests/test_fit.py" $<TARGET_FILE:f1_forecast>)
 endif()

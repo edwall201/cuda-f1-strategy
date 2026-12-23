@@ -30,6 +30,8 @@ jobs:
           .venv\Scripts\python -m pip install --quiet -r calibrate\requirements.txt
       - name: Configure, build and test
         run: .\scripts\build.ps1 -CpuOnly
+      - name: See that the calibration was among the tests
+        run: if (-not (ctest --test-dir build -N | Select-String calibration)) { throw 'CMake found no Python for it' }
 
   linux-sanitizers:
     name: Linux, GCC, address and undefined behavior sanitizers
@@ -42,7 +44,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DF1_ENABLE_CUDA=OFF
           -DCMAKE_CXX_FLAGS="-Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
       - name: Build
-        run: cmake --build build
+        run: cmake --build build -- -k 0
       - name: Test
         run: ctest --test-dir build --output-on-failure --exclude-regex exact --parallel 4
       - name: Test the engines against the reference, with fewer races
