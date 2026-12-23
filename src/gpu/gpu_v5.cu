@@ -417,13 +417,7 @@ template <int kCars>
 Result run(const Query& q) {
     check(q);
     check_packed(q.race);
-    // The place for nobody is one gap ahead of the car in front when there is a safety car. No car may get there.
-    const Race& race = q.race;
-    if (*std::min_element(std::begin(race.lap_noise_ms), std::end(race.lap_noise_ms)) +
-            *std::min_element(std::begin(race.pit_delay_ms), std::end(race.pit_delay_ms)) + race.pit_loss_ms[kSafetyCar] <=
-        -race.follow_gap_ms[kSafetyCar]) {
-        throw std::invalid_argument("a stop behind the safety car is too fast for this engine");
-    }
+    check_front_place(q.race);
     const auto race_kernel = f1::race_kernel<kCars>;
     constexpr long long kRacesPerLaunch = 1 << 15;
     constexpr int kMaxBytes = 48 << 10;

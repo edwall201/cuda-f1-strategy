@@ -9,30 +9,11 @@
 // changes when the car stops, or when its plan does.
 #pragma once
 
+#include "../packing.h"
 #include "gpu_common.cuh"
 
 namespace f1 {
 namespace gpu {
-
-constexpr int kPaceBias = 1 << 15;
-constexpr int kFitBias = 128;
-constexpr int kNever = 127;  // the lap of an event that does not happen
-
-// Throws if a pace could leave its 17 bits.
-inline void check_packed(const Race& race) {
-    const auto spread = std::minmax_element(std::begin(race.normal), std::end(race.normal));
-    for (int c = 0; c < race.num_cars; ++c) {
-        const Car& car = race.cars[c];
-        for (int k = 0; k < kCompounds; ++k) {
-            const int fastest = car.pace_ms + (*spread.first * car.pace_sd_ms >> 10) - race.tyre_wear_ms[k] * race.laps;
-            const int slowest = car.pace_ms + (*spread.second * car.pace_sd_ms >> 10) + race.tyre_offset_ms[k] +
-                                race.tyre_wear_ms[k] * car.age;
-            if (!car.out && (fastest < -kPaceBias || slowest >= (1 << 17) - kPaceBias)) {
-                throw std::invalid_argument("the pace of a car is out of the range of this engine");
-            }
-        }
-    }
-}
 
 struct PackedCar {
     uint32_t key;
