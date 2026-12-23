@@ -94,6 +94,12 @@ std::vector<Scenario> scenarios(bool quick) {
     shuffle.pit_loss_ms[f1::kSafetyCar] = 3000;
     add("stops that gain places", query(shuffle, 6, thin_out(every_lap(shuffle, f1::kHard), 13), 30000));
 
+    // Every stop is answered by the car ahead, as early as the rules allow. A car without a stop to come must not answer.
+    f1::Race nervous = busy_race(20, 10, 60);
+    nervous.cover_gap_ms = 20000;
+    nervous.cover_laps = 31;
+    add("every stop is covered", query(nervous, 9, thin_out(every_lap(nervous, f1::kMedium), 12), 30000));
+
     f1::Race never = busy_race(20, 12, 60);
     never.retire_span = never.sc_span = never.vsc_span = 0;
     std::fill(std::begin(never.pass_ms), std::end(never.pass_ms), static_cast<int16_t>(30000));

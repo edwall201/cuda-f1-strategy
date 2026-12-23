@@ -78,8 +78,9 @@ struct Draws {
     alignas(64) int32_t plan[kTable];  // compounds of three stops (2 bits each) | laps of the second and third (7 each) | 7
     alignas(64) int32_t sc_age[kTable];
     int32_t state[kTable];  // at the start, as in Field
-    int out_lap[kMaxCars];
     unsigned char phase[kMaxLaps + 1];
+    uint32_t retiring[kMaxLaps + 1];  // in that lap; one bit per car
+    int still_running[kMaxLaps + 1];  // after it
     LapLuck lap[kMaxLaps + 1];
 };
 
@@ -181,6 +182,7 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
     const Race& race = *job.race;
     for (int lap = race.lap; lap <= race.laps; ++lap) {
         d.phase[lap] = kGreen;
+        d.retiring[lap] = 0;
     }
     const auto neutralize = [&](int kind, int first, int count) {
         for (int lap = first; lap < first + count && lap <= race.laps; ++lap) {
@@ -199,13 +201,14 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
         const Car& car = race.cars[c];
         const uint32_t word0 = setup[c / kSetupCarsPerDraw][2 * (c % kSetupCarsPerDraw)];
         const uint32_t word1 = setup[c / kSetupCarsPerDraw][2 * (c % kSetupCarsPerDraw) + 1];
-        d.out_lap[c] = car.out ? race.lap : lap_drawn_from(word0, race.retire_span, race.lap + 1);
-        if (!car.out && d.out_lap[c] <= race.laps) {
+        const int out_lap = lap_drawn_from(word0, race.retire_span, race.lap + 1);
+        if (!car.out && out_lap <= race.laps) {
+            d.retiring[out_lap] |= 1u << c;
             const int cause = byte_of(word0, 2);
             if (cause < race.sc_per_retirement) {
-                neutralize(kSafetyCar, d.out_lap[c], race.sc_laps[byte_of(word0, 3)]);
+                neutralize(kSafetyCar, out_lap, race.sc_laps[byte_of(word0, 3)]);
             } else if (cause < race.sc_per_retirement + race.vsc_per_retirement) {
-                neutralize(kVsc, d.out_lap[c], race.vsc_laps[byte_of(word0, 3)]);
+                neutralize(kVsc, out_lap, race.vsc_laps[byte_of(word0, 3)]);
             }
         }
 
@@ -250,6 +253,14 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
         neutralize(race.neutral_phase, race.lap + 1, race.neutral_left[byte_of(common[0], 3)]);
     }
 
+    int running = job.running;
+    for (int lap = race.lap + 1; lap <= race.laps; ++lap) {
+        for (uint32_t cars = d.retiring[lap]; cars != 0; cars &= cars - 1) {
+            --running;
+        }
+        d.still_running[lap] = running;
+    }
+
     uint32_t words[kDrawsPerLap * kMaxLaps + kMaxLanes][4];
     draw<V>(static_cast<uint32_t>(kDrawsPerLap * (race.lap + 1)), kDrawsPerLap * (race.laps - race.lap), race_index, job.seed,
             words);
@@ -292,6 +303,12 @@ F1_SIMD_INLINE typename V::I fitted_of(typename V::I record) {  // + kFitBias
     return V::template srl<4>(record);
 }
 
+// Is it one of these cars? They are the bits of a word.
+template <typename V>
+F1_SIMD_INLINE typename V::M is_among(typename V::I car, uint32_t cars) {
+    return V::eq(V::and_(V::srlv(V::set1(static_cast<int>(cars)), car), V::set1(1)), V::set1(1));
+}
+
 // Where a car that passes comes in: behind the last one that was put in its place and is still racing.
 template <typename V>
 F1_SIMD_INLINE typename V::I ahead_of(const Field<V>& f, int p, typename V::M left, typename V::I before_stop) {
@@ -301,8 +318,8 @@ F1_SIMD_INLINE typename V::I ahead_of(const Field<V>& f, int p, typename V::M le
 // The step of the pass for a place whose car stops or retires in some lane, or could: `own` is its lap, and `may_pass`
 // the lanes in which it passes unless it leaves.
 template <typename V>
-F1_SIMD_NOINLINE void special_place(const Job& job, const Draws& d, const Lap& lap, int p, typename V::I own,
-                                    typename V::M may_pass, Field<V>& f, Queue<V>& q) {
+F1_SIMD_INLINE void special_place(const Job& job, const Draws& d, const Lap& lap, int p, typename V::I own,
+                                  typename V::M may_pass, Field<V>& f, Queue<V>& q) {
     using I = typename V::I;
     using M = typename V::M;
     const Race& race = *job.race;
@@ -326,12 +343,8 @@ F1_SIMD_NOINLINE void special_place(const Job& job, const Draws& d, const Lap& l
             stops = V::or_m(stops, V::and_not(V::lt(age, V::lookup(d.sc_age, car)), V::every_lane()));
         }
     }
-    M retires = V::no_lane();
-    if (lap.retiring != 0) {
-        const I is_retiring = V::and_(V::srlv(V::set1(static_cast<int>(lap.retiring)), car), V::set1(1));
-        retires = V::eq(is_retiring, V::set1(1));
-        stops = V::and_not(retires, stops);
-    }
+    const M retires = is_among<V>(car, lap.retiring);
+    stops = V::and_not(retires, stops);
     const M leaves = V::or_m(stops, retires);
     const M passes = V::and_not(leaves, may_pass);
 
@@ -416,7 +429,6 @@ F1_SIMD_NOINLINE void run_lap(const Job& job, const Draws& d, const Lap& lap, Fi
     // Nobody has a stop to make this lap unless his state is below this.
     const int last_window = most(lap.window, lap.focus_window);
     const I due = V::set1(static_cast<int>(static_cast<uint32_t>(lap.number + last_window + 1) << 25));
-    const bool look_at_all = lap.cheap_stop || lap.retiring != 0;
     const int running = f.running;
 
     // From the front. Every step puts one car in its place: the last one of the queue, if the next one lines up behind it.
@@ -448,10 +460,9 @@ F1_SIMD_NOINLINE void run_lap(const Job& job, const Draws& d, const Lap& lap, Fi
         if constexpr (kIsGreen) {
             passes = V::lt(V::lt(alone, behind), V::add(cost, V::lookup(luck.pass, car)), q.last_own);
         }
-        if (look_at_all || V::any(V::lt_unsigned(state, due))) {
-            Queue<V> copy = q;  // so that q itself can stay in registers
-            special_place<V>(job, d, lap, p, own, passes, f, copy);
-            q = copy;
+        if (lap.cheap_stop || V::any(V::lt_unsigned(state, due)) ||
+            (lap.retiring != 0 && V::any(is_among<V>(car, lap.retiring)))) {
+            special_place<V>(job, d, lap, p, own, passes, f, q);
             continue;
         }
         I placed = q.last;
@@ -533,20 +544,13 @@ F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int first_plan, Fi
         lap.gap = race.follow_gap_ms[lap.phase] * kKeyUnit;
         lap.catch_up = lap.phase == kSafetyCar && !comes_out ? race.sc_catch_ms * kKeyUnit : 0;
         lap.pit_loss = race.pit_loss_ms[lap.phase] * kKeyUnit + lap.catch_up;  // a car that stops does not catch up
-        lap.retiring = 0;
-        int retiring = 0;
-        for (int c = 0; c < race.num_cars; ++c) {
-            if (d.out_lap[c] == number && !race.cars[c].out) {
-                lap.retiring |= 1u << c;
-                ++retiring;
-            }
-        }
+        lap.retiring = d.retiring[number];
         if (lap.phase == kGreen) {
             run_lap<V, true>(job, d, lap, f);
         } else {
             run_lap<V, false>(job, d, lap, f);
         }
-        f.running -= retiring;  // they are behind all others now
+        f.running = d.still_running[number];  // the others are behind them now
         before = lap.phase;
     }
 }

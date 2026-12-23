@@ -58,7 +58,15 @@ struct Avx2 {
     static bool any(M a) { return _mm256_movemask_epi8(a) != 0; }
     static I select(M m, I a, I b) { return _mm256_blendv_epi8(b, a, m); }  // m ? a : b
 
-    static I lookup(const int32_t (&table)[kTable], I index) { return _mm256_i32gather_epi32(table, index, 4); }
+    // Three shuffles, for the 22 cars that there can be; a gather is slower.
+    static I lookup(const int32_t (&table)[kTable], I index) {
+        const __m256 first = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(load(table), index));
+        const __m256 second = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(load(table + 8), index));
+        const __m256 third = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(load(table + 16), index));
+        const __m256 bit3 = _mm256_castsi256_ps(sll<28>(index));
+        const __m256 bit4 = _mm256_castsi256_ps(sll<27>(index));
+        return _mm256_castps_si256(_mm256_blendv_ps(_mm256_blendv_ps(first, second, bit3), third, bit4));
+    }
     static I gather(const int32_t* p, I index) { return _mm256_i32gather_epi32(p, index, 4); }
     static void scatter(int32_t* p, I index, I value, M m) {
         alignas(32) int32_t at[kLanes];
