@@ -11,8 +11,8 @@ while a slider moves. That is about 10 times as fast as a CPU version with the s
 about 280 times as fast as plain C++ on the same threads.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/page_dark.png">
-  <img src="docs/page_light.png" width="900" alt="The page: Norris after lap 17 of the 2024 Spanish Grand Prix, the chance to win for a stop on each lap to come, and the finishing positions for the chosen lap.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/page_dark.jpg">
+  <img src="docs/page_light.jpg" width="900" alt="The page: Norris after lap 17 of the 2024 Spanish Grand Prix, the chance to win for a stop on each lap to come, and the finishing positions for the chosen lap.">
 </picture>
 
 **The question in the picture.** Spain 2024: Verstappen comes in at the end of lap 17, and Norris is 0.8 s behind. Should
@@ -94,6 +94,9 @@ build\f1_server.exe                                           # the page: open h
 On the page you can drag the lap of the stop, change the driver, the tyres and their wear, send out a safety car, and
 switch between all the engines: the answer stays the same, only the waiting changes. The server listens on this computer
 only.
+
+The controls are glass, in the style of Apple's Liquid Glass. They blur what is behind them and, in Chrome and Edge, bend it
+at the rim as real glass would. *Tinted*, in the corner of the page, makes them nearly opaque.
 
 ```powershell
 build\f1_strategy.exe --lap 17 --car NOR          # the same question on the command line

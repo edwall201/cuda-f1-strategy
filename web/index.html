@@ -8,56 +8,161 @@
 <style>
 :root {
   color-scheme: light dark;
-  --page: light-dark(#f9f9f9, #0b0b0b);
-  --surface: light-dark(#ffffff, #191919);
-  --ink: light-dark(#191919, #efefef);
-  --ink-2: light-dark(#666666, #9c9c9c);
-  --grid: light-dark(#e7e7e7, #303030);
-  --axis: light-dark(#c2c2c2, #474747);
-  --border: light-dark(rgba(11, 11, 11, .10), rgba(255, 255, 255, .10));
-  --chosen: light-dark(#257de0, #338ced);
-  --now: light-dark(#8f8f8f, #7a7a7a);
+  --page: light-dark(#eef1f8, #090a10);
+  --ink: light-dark(#1d1d1f, #f5f5f7);
+  --ink-2: light-dark(#56565c, #b0b0b8);
+  --grid: light-dark(rgba(60, 60, 67, .13), rgba(235, 235, 245, .13));
+  --axis: light-dark(rgba(60, 60, 67, .34), rgba(235, 235, 245, .34));
+  --fill: light-dark(rgba(116, 116, 128, .17), rgba(140, 140, 155, .30));
+  --chosen: light-dark(#0a6fe8, #3a97ff);
+  --now: light-dark(#8f8f94, #7d7d84);
+  --card: light-dark(rgba(255, 255, 255, .74), rgba(30, 31, 39, .72));
+  --card-edge: light-dark(rgba(255, 255, 255, .9), rgba(255, 255, 255, .10));
+  --surface: light-dark(#fbfcfe, #191a21);  /* what a card looks like on the page: around the marks and words of a chart */
+
+  --glass: light-dark(rgba(255, 255, 255, .46), rgba(44, 46, 58, .46));
+  --menu: light-dark(rgba(250, 251, 254, .80), rgba(38, 39, 48, .80));  /* glass with more to read on it */
+  --blur: 3px;
+  --rim: light-dark(#ffffff, rgba(255, 255, 255, .55));
+  --rim-2: light-dark(rgba(255, 255, 255, .8), rgba(255, 255, 255, .28));
+  --knob: light-dark(#ffffff, rgba(255, 255, 255, .22));
+  --shade: light-dark(rgba(24, 34, 74, .15), rgba(0, 0, 0, .5));
+  --hot: light-dark(#ff6f61, #ff3b30);
+  --warm: light-dark(#ffb347, #ff9f1c);
+  --cold: light-dark(#4c97ff, #2f83ff);
+  --pale: light-dark(#a9d2ff, #9fcbff);
+  --spring: linear(0, .24 9%, .62 20%, .93 32%, 1.04 43%, 1.05 52%, 1.01 70%, 1);
 }
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-glass="tinted"] {
+  --glass: light-dark(rgba(255, 255, 255, .84), rgba(38, 39, 48, .86));
+  --menu: light-dark(rgba(252, 252, 254, .95), rgba(38, 39, 48, .95));
+  --blur: 12px;
+}
+@media (prefers-color-scheme: dark) { :root { --dim: brightness(.55); } }  /* what shines behind dark glass must not outshine the words */
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-.wrap { max-width: 1240px; margin: 0 auto; padding: 28px 24px 40px; display: grid; gap: 18px; }
-h1, h2, h3, p, figure, fieldset, ul, dl, dd { margin: 0; padding: 0; }
-h1 { font-size: 27px; line-height: 1.2; letter-spacing: -.01em; }
-h2 { font-size: 16px; line-height: 1.35; }
+body {
+  margin: 0; color: var(--ink); font: 15px/1.47 -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  background: var(--page); position: relative;
+}
+h1, h2, h3, p, figure, fieldset, legend, ul, dl, dd { margin: 0; padding: 0; }
+h1, h2, .hero, .tiles dd { font-family: -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+h1 { font-size: 36px; line-height: 1.15; letter-spacing: -.022em; }
+h2 { font-size: 17px; line-height: 1.35; letter-spacing: -.008em; }
 .soft, .note, .name, .unit, th { color: var(--ink-2); }
 .note, th, .name { font-size: 13px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; min-width: 0; }
-.columns { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; }
-.columns.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); content-visibility: auto; contain-intrinsic-size: auto 860px; }
 [hidden] { display: none !important; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-header { display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: space-between; align-items: baseline; }
+/* What the glass bends: car lights on a long exposure. A layer of its own, or every new curve would paint it again. */
+.lights {
+  position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; will-change: transform;
+  background: var(--page) no-repeat;
+  background-image:
+    radial-gradient(1000px 700px at 4% 520px, light-dark(#c9dcff, #12265c), transparent),
+    radial-gradient(900px 760px at 98% 640px, light-dark(#ffdcd3, #43151c), transparent),
+    radial-gradient(1100px 760px at 60% 1250px, light-dark(#d8e6ff, #10214a), transparent),
+    radial-gradient(900px 700px at 0% 1700px, light-dark(#ffe9cf, #33210f), transparent);
+}
+.lights svg { display: block; width: 100%; height: 420px; }
 
-.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: end; }
-.controls fieldset { border: 0; min-width: 0; }
-.controls .name { display: block; margin-bottom: 4px; }
-select, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; height: 34px; padding: 0 10px; }
-button { cursor: pointer; }
-button:hover:not(:disabled), select:hover { border-color: var(--ink-2); }
-button:disabled { color: var(--ink-2); cursor: default; }
-:focus-visible { outline: 2px solid var(--chosen); outline-offset: 2px; }
-.sliding { display: flex; align-items: center; gap: 10px; height: 34px; }
-.sliding input { width: 150px; margin: 0; accent-color: var(--chosen); }
-.sliding output { min-width: 4.5ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.segments { display: inline-flex; height: 34px; border: 1px solid var(--axis); border-radius: 8px; background: var(--surface); }
-.segments label { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; cursor: pointer; white-space: nowrap; border-radius: 7px; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 26px 24px 44px; display: flex; flex-direction: column; gap: 18px; }
+.columns { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+.columns.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: start; content-visibility: auto; contain-intrinsic-size: auto 860px; }
+
+/* The content: plain and easy to read. No blur behind it: the page is smooth there, so nobody would see the difference. */
+.card {
+  background: var(--card); border-radius: 28px; padding: 20px 24px; min-width: 0;
+  box-shadow: inset 0 0 0 1px var(--card-edge), 0 1px 2px light-dark(rgba(24, 34, 74, .05), rgba(0, 0, 0, .3)), 0 14px 40px light-dark(rgba(24, 34, 74, .07), rgba(0, 0, 0, .3));
+}
+
+/* The controls: glass that floats above the content. */
+.glass { --ink-2: light-dark(#4d4d53, #cfcfd7); position: relative; z-index: 0; display: flex; align-items: center; gap: 10px; min-width: 0; height: 46px; border: 0; border-radius: 23px; padding: 0 16px; }
+.glass::before, #tip {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.7) var(--dim,);
+  backdrop-filter: blur(var(--blur)) saturate(1.7) var(--dim,) var(--lens,);
+  box-shadow: inset 1px 1px 1px -.5px var(--rim), inset -1px -1px 1px -.5px var(--rim-2), inset 0 0 10px light-dark(rgba(255, 255, 255, .5), rgba(255, 255, 255, .06)),
+    0 0 0 .5px light-dark(rgba(24, 34, 74, .10), rgba(0, 0, 0, .5)), 0 1px 3px light-dark(rgba(24, 34, 74, .08), rgba(0, 0, 0, .3)), 0 8px 26px var(--shade);
+}
+.glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
+.glass::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: radial-gradient(90px circle at var(--x, 50%) var(--y, 50%), light-dark(rgba(255, 255, 255, .8), rgba(255, 255, 255, .2)), transparent); opacity: 0; transition: opacity .35s; }
+@media (hover: hover) { .glass:hover::after { opacity: 1; } }
+.glass .name { flex: none; float: left; }  /* float: without it a legend stays out of the row */
+
+header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; }
+header .note { flex: 1; min-width: 250px; padding-top: 10px; }
+#look { font-size: 13px; }
+.glass.small { height: 34px; border-radius: 17px; padding: 0 4px 0 14px; }
+#look, #look label { height: 26px; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.controls .glass { flex: 1 1 auto; }
+.controls .segments { margin-right: -11px; }
+
+.segments { display: flex; flex: 1; height: 36px; }
+.segments label { position: relative; flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border-radius: 18px; cursor: pointer; white-space: nowrap; font-weight: 500; color: var(--ink-2); }
+.segments label:hover, .segments label:has(:checked) { color: var(--ink); }
+.segments label:has(:checked)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; transform-origin: 0 0;
+  background: var(--knob); box-shadow: inset 0 0 0 .5px light-dark(rgba(0, 0, 0, .04), rgba(255, 255, 255, .25)), 0 1px 2px light-dark(rgba(24, 34, 74, .12), rgba(0, 0, 0, .3)), 0 3px 10px light-dark(rgba(24, 34, 74, .14), rgba(0, 0, 0, .25));
+}
+.segments label:has(:focus-visible) { outline: 2px solid var(--chosen); outline-offset: 1px; }
 .segments input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-.segments label:hover { background: var(--grid); }
-.segments label:has(:checked) { background: var(--ink); color: var(--surface); }
-.segments label:has(:focus-visible) { outline: 2px solid var(--chosen); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--chosen); outline-offset: 2px; }
 
-#problem { border-left: 3px solid var(--ink); }
-#answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 32px; align-items: end; min-height: 92px; }
-#verdict { font-size: 23px; line-height: 1.25; letter-spacing: -.01em; }
+button { font: inherit; font-weight: 600; color: var(--ink); background: var(--fill); border: 0; border-radius: 18px; height: 36px; padding: 0 16px; cursor: pointer; transition: scale .3s var(--spring); }
+button:hover:not(:disabled) { background: color-mix(in srgb, var(--fill), var(--ink) 8%); }
+button:active:not(:disabled) { scale: .96; }
+button:disabled { color: var(--ink-2); cursor: default; }
+
+select { position: absolute; inset: 0; width: 100%; border-radius: inherit; padding: 0 16px 0 var(--name); font: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; cursor: pointer; }
+option { color: var(--ink); background: var(--surface); }
+.controls .race { flex: 1 1 300px; --name: 55px; }
+.controls .driver { flex: 0 1 150px; --name: 64px; }
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
+  select::picker-icon { content: ""; flex: none; width: 9px; height: 14px; background: var(--ink-2); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 14' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 5l3.5-3.5L8 5M1 9l3.5 3.5L8 9'/%3E%3C/svg%3E") center / contain no-repeat; }
+  ::picker(select) {
+    margin-block: 8px; padding: 6px; min-width: anchor-size(width); max-height: min(64vh, 600px); border: 0; border-radius: 22px; color: var(--ink);
+    background: var(--menu); backdrop-filter: blur(22px) saturate(1.8); scrollbar-width: thin;
+    box-shadow: inset 1px 1px 1px -.5px var(--rim), inset -1px -1px 1px -.5px var(--rim-2), 0 0 0 .5px light-dark(rgba(24, 34, 74, .14), rgba(0, 0, 0, .6)), 0 18px 56px light-dark(rgba(24, 34, 74, .26), rgba(0, 0, 0, .6));
+  }
+  optgroup { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  option { min-height: 0; padding: 6px 16px 6px 10px; border-radius: 16px; font-size: 15px; font-weight: 400; color: var(--ink); background: none; }
+  option:checked { font-weight: 600; }
+  option:hover, option:focus-visible { color: #fff; background: #0a6fe8; outline: 0; }
+}
+
+/* A slider: the browser's own one does the work, and what can be seen of its thumb is drawn over it, because a browser's
+   thumb cannot bend what is behind it. While it is held, it is a lens. */
+.slider { position: relative; flex: 1; display: block; min-width: 70px; height: 34px; --w: 34px; --h: 22px; }
+.slider input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 100%; margin: 0; background: none; outline: 0; cursor: pointer; }
+.slider input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--chosen) calc(var(--w) / 2 + var(--at, 0) * (100% - var(--w))), var(--fill) 0); }
+.slider input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--chosen) calc(var(--w) / 2 + var(--at, 0) * (100% - var(--w))), var(--fill) 0); }
+.slider input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--w); height: var(--h); margin-top: calc(3px - var(--h) / 2); opacity: 0; }
+.slider input::-moz-range-thumb { width: var(--w); height: var(--h); border: 0; opacity: 0; }
+.slider i {
+  position: absolute; top: calc(50% - var(--h) / 2); left: calc(var(--at, 0) * (100% - var(--w))); width: var(--w); height: var(--h); border-radius: 99px; pointer-events: none;
+  background: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .08), 0 1px 3px rgba(0, 0, 0, .18), 0 4px 12px rgba(0, 0, 0, .14); transition: scale .35s var(--spring), background .15s;
+}
+.slider input:focus-visible + i { outline: 2px solid var(--chosen); outline-offset: 2px; }
+.slider input:disabled { cursor: default; }
+.slider input:disabled, .slider input:disabled + i { opacity: .5; }
+.slider input:is(:active, .held):not(:disabled) + i {
+  scale: 1.5; background: light-dark(rgba(255, 255, 255, .16), rgba(255, 255, 255, .06)); backdrop-filter: var(--lens,);
+  box-shadow: inset 1px 1px 1.5px -.5px var(--rim), inset -1px -1px 1.5px -.5px var(--rim-2), 0 0 0 .5px rgba(0, 0, 0, .14), 0 4px 14px rgba(0, 0, 0, .20);
+}
+.slider.large { height: 26px; margin-bottom: 8px; --w: 40px; --h: 26px; }
+#stop { cursor: ew-resize; }
+output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#lap-text { min-width: 7.6ch; }  /* a width that changes would move the other controls, too */
+
+#problem { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 600; }
+#answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 32px; align-items: end; min-height: 104px; }
+#verdict { font-size: 28px; line-height: 1.2; letter-spacing: -.018em; margin-bottom: 2px; }
+#why { text-wrap: pretty; }
 #progress { text-align: right; }
 
 .stale { opacity: .4; }
@@ -73,25 +178,20 @@ svg text.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; 
 .tyre text { font-size: 9.5px; font-weight: 700; fill: #fff; }
 .tyre { vertical-align: -4px; flex: none; }
 
-#stop { -webkit-appearance: none; appearance: none; display: block; height: 30px; margin: 0; background: none; cursor: ew-resize; }
-#stop::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--grid); }
-#stop::-moz-range-track { height: 4px; border-radius: 2px; background: var(--grid); }
-#stop::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -9px; border-radius: 50%; border: 3px solid var(--surface); background: var(--chosen); box-shadow: 0 0 0 1px var(--chosen); }
-#stop::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--surface); background: var(--chosen); box-shadow: 0 0 0 1px var(--chosen); }
-
-.hero { font-size: 54px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; margin-top: 6px; }
+.hero { font-size: 60px; line-height: 1.1; font-weight: 700; letter-spacing: -.03em; }
+.unit { margin-left: 4px; }
 .tiles { display: flex; gap: 26px; margin: 12px 0 16px; }
 .tiles dt { font-size: 13px; color: var(--ink-2); }
-.tiles dd { font-size: 19px; font-weight: 600; line-height: 1.3; }
+.tiles dd { font-size: 20px; font-weight: 600; line-height: 1.3; }
 
-#tip { position: absolute; z-index: 2; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 11px; font-size: 13px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); }
+#tip { position: absolute; z-index: 9; pointer-events: none; --glass: var(--menu); --blur: 10px; border-radius: 18px; padding: 10px 14px; font-size: 13px; white-space: nowrap; }
 #tip b { display: block; margin-bottom: 2px; }
 #tip div { display: flex; align-items: center; gap: 7px; }
 #tip strong { min-width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; }
 #tip span { color: var(--ink-2); }
 
-.scroll { overflow-x: auto; margin: 0 -20px; padding: 0 20px; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.scroll { overflow-x: auto; margin: 0 -24px; padding: 0 24px; scrollbar-width: thin; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
 th { font-weight: 400; text-align: left; white-space: nowrap; }
 th, td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); }
 th:last-child, td:last-child { padding-right: 0; }
@@ -99,10 +199,9 @@ th:last-child, td:last-child { padding-right: 0; }
 tr:last-child td { border-bottom: 0; }
 .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stops { white-space: nowrap; }
-tr.is-chosen td { background: color-mix(in srgb, var(--chosen) 10%, transparent); }
+tr.is-chosen td { background: color-mix(in srgb, var(--chosen) 12%, transparent); }
 tr.out { color: var(--ink-2); }
-.pick { height: auto; padding: 1px 7px; border-color: transparent; background: none; font-weight: 600; margin-left: -7px; }
-.pick:hover { border-color: var(--axis); }
+.pick { height: auto; padding: 1px 9px; border-radius: 12px; background: none; margin-left: -9px; }
 
 #engine-rows label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; font-weight: 600; }
 #engine-rows input { accent-color: var(--chosen); margin: 0; }
@@ -116,42 +215,104 @@ tr.out { color: var(--ink-2); }
 .about { display: block; font-size: 13px; font-weight: 400; color: var(--ink-2); }
 .foot { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 12px; }
 
-details summary { cursor: pointer; }
+details summary { cursor: pointer; font-weight: 600; }
 details[open] summary { margin-bottom: 10px; }
 footer { display: grid; gap: 8px; max-width: 78ch; }
 
+@media (min-width: 1180px) and (min-height: 640px) {  /* room for two rows of controls that stay */
+  html { scroll-padding-top: 150px; }
+  .controls { position: sticky; top: 12px; z-index: 5; }
+  /* Under the glass and between it, what scrolls by fades out. */
+  .controls::before {
+    content: ""; position: fixed; z-index: -1; inset: 0 0 auto; height: 142px; pointer-events: none; opacity: 0; transition: opacity .25s;
+    background: color-mix(in srgb, var(--page) 55%, transparent); backdrop-filter: blur(5px); mask-image: linear-gradient(#000 72%, transparent);
+  }
+  .scrolled .controls::before { opacity: 1; }
+}
 @media (max-width: 900px) {
   .columns, .columns.even, #answer { grid-template-columns: minmax(0, 1fr); }
   #progress { text-align: left; }
 }
 @media (max-width: 560px) {
   .wrap { padding: 18px 12px 32px; gap: 12px; }
-  .card { padding: 14px; }
-  .scroll { margin: 0 -14px; padding: 0 14px; }
-  .controls { gap: 12px 16px; }
+  .card { padding: 16px; border-radius: 24px; }
+  .scroll { margin: 0 -16px; padding: 0 16px; }
+  .controls { gap: 8px; }
   .segments label { padding: 0 9px; }
-  .hero { font-size: 46px; }
+  .hero { font-size: 50px; }
+  .controls .driver { flex-grow: 1; }
   .minor { display: none; }
+}
+@media (max-width: 400px) {
+  fieldset.glass:not(.small) { flex-wrap: wrap; gap: 0; height: auto; padding: 9px 16px 5px; }
+  fieldset.glass:not(.small) .name { width: 100%; }
+  .controls .segments { margin: 0 -11px; }
+}
+@media (prefers-contrast: more), (forced-colors: active) {  /* nothing shines through, and everything has an edge */
+  :root { --glass: var(--surface); --menu: var(--surface); --card: var(--surface); --card-edge: var(--ink); --ink-2: var(--ink); --fill: var(--axis); }
+  .lights { display: none; }
+  .glass, #tip, .slider i { border: 1px solid; }
+  .segments label:has(:checked) { outline: 2px solid; }
+}
+@media (forced-colors: active) {  /* the system takes the shadows and the gradients away */
+  .card { border: 1px solid; }
+  .slider input, select { forced-color-adjust: none; }
+}
+@media print { .lights { display: none; } .controls { position: static !important; } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; }
 }
 </style>
 </head>
 <body>
+<div class="lights" aria-hidden="true"><svg viewBox="0 0 1920 420" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <filter id="near" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="11"/></filter>
+    <filter id="far" x="-5%" y="-20%" width="110%" height="140%"><feGaussianBlur stdDeviation=".9"/></filter>
+    <filter id="glow" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="26"/></filter>
+    <linearGradient id="down" x2="0" y2="1"><stop offset=".44" stop-color="#fff"/><stop offset=".56" stop-color="#000"/></linearGradient>
+    <linearGradient id="up" x2="0" y2="1"><stop offset=".40" stop-color="#000"/><stop offset=".54" stop-color="#fff"/><stop offset=".7" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="top"><rect width="1920" height="420" fill="url(#down)"/></mask>
+    <mask id="low"><rect width="1920" height="420" fill="url(#up)"/></mask>
+    <g id="cars" fill="none" stroke-linecap="round">
+      <path d="M-90 380C150 300 470 236 800 214C1080 196 1236 150 1300 60C1336 8 1350 -40 1356 -90" stroke="var(--warm)" stroke-width="2"/>
+      <path d="M-90 398C154 311 475 245 806 223C1091 204 1248 155 1312 62C1347 9 1361 -40 1367 -90" stroke="var(--hot)" stroke-width="6"/>
+      <path d="M-90 414C158 321 480 254 811 230C1101 211 1259 160 1323 63C1358 10 1371 -40 1377 -90" stroke="var(--hot)" stroke-width="2.5"/>
+      <path d="M-90 432C162 332 484 263 817 239C1112 219 1271 164 1335 65C1369 10 1382 -40 1388 -90" stroke="var(--warm)" stroke-width="8"/>
+      <path d="M-90 452C166 344 490 274 824 248C1124 228 1284 170 1348 66C1382 11 1395 -40 1400 -90" stroke="var(--hot)" stroke-width="4"/>
+      <path d="M-90 470C170 355 495 283 830 257C1135 236 1296 175 1360 68C1393 12 1406 -40 1411 -90" stroke="#fff" stroke-width="5"/>
+      <path d="M-90 490C174 367 500 293 837 266C1147 245 1309 180 1373 70C1406 13 1418 -40 1423 -90" stroke="var(--pale)" stroke-width="9"/>
+      <path d="M-90 508C178 378 506 303 843 275C1158 253 1321 186 1385 71C1417 14 1430 -40 1434 -90" stroke="#fff" stroke-width="2.5"/>
+      <path d="M-90 524C182 388 510 311 848 283C1168 260 1332 190 1396 73C1427 14 1440 -40 1444 -90" stroke="var(--cold)" stroke-width="6"/>
+      <path d="M-90 542C186 399 515 321 854 291C1179 268 1344 195 1408 74C1439 15 1451 -40 1455 -90" stroke="var(--pale)" stroke-width="3"/>
+      <path d="M-90 560C190 410 520 330 860 300C1190 276 1356 200 1420 76C1450 16 1462 -40 1466 -90" stroke="var(--cold)" stroke-width="2"/>
+    </g>
+  </defs>
+  <g mask="url(#low)"><use href="#cars" filter="url(#near)"/></g>
+  <g mask="url(#top)">
+    <g fill="none" filter="url(#glow)" opacity=".5">
+      <path d="M-90 416C158 322 480 255 812 231C1102 212 1260 160 1324 63C1359 10 1372 -40 1378 -90" stroke="var(--hot)" stroke-width="60"/>
+      <path d="M-90 524C182 388 510 311 848 283C1168 260 1332 190 1396 73C1427 14 1440 -40 1444 -90" stroke="var(--cold)" stroke-width="64"/>
+    </g>
+    <use href="#cars" filter="url(#far)"/>
+  </g>
+</svg></div>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true" id="lenses"></svg>
 <div class="wrap">
   <header>
     <h1>Pit now, or later?</h1>
     <p class="note" id="machine">Starting…</p>
+    <fieldset class="glass small"><legend class="name">Glass</legend><span class="segments" id="look"></span></fieldset>
   </header>
 
   <form class="controls" id="controls" aria-label="The situation" onsubmit="return false">
-    <label><span class="name">Race</span><select id="race"></select></label>
-    <label><span class="name">Laps done</span>
-      <span class="sliding"><input type="range" id="lap" min="0" max="0" value="0"><output id="lap-text" for="lap"></output></span></label>
-    <label><span class="name">Driver</span><select id="car"></select></label>
-    <fieldset><legend class="name">Change to</legend><span class="segments" id="tyre"></span></fieldset>
-    <fieldset><legend class="name">Track</legend><span class="segments" id="track"></span></fieldset>
-    <label><span class="name">Tyre wear</span>
-      <span class="sliding"><input type="range" id="wear" min="40" max="200" step="5" value="100"><output id="wear-text" for="wear"></output></span></label>
-    <fieldset><legend class="name">What counts</legend><span class="segments" id="goal"></span></fieldset>
+    <label class="glass race"><span class="name">Race</span><select id="race"></select></label>
+    <label class="glass"><span class="name">Laps done</span><span class="slider"><input type="range" id="lap" min="0" max="0" value="0"><i></i></span><output id="lap-text" for="lap"></output></label>
+    <label class="glass driver"><span class="name">Driver</span><select id="car"></select></label>
+    <fieldset class="glass"><legend class="name">Change to</legend><span class="segments" id="tyre"></span></fieldset>
+    <fieldset class="glass"><legend class="name">Track</legend><span class="segments" id="track"></span></fieldset>
+    <label class="glass"><span class="name">Tyre wear</span><span class="slider"><input type="range" id="wear" min="40" max="200" step="5" value="100"><i></i></span><output id="wear-text" for="wear"></output></label>
+    <fieldset class="glass"><legend class="name">What counts</legend><span class="segments" id="goal"></span></fieldset>
   </form>
 
   <p class="card" id="problem" role="alert" hidden></p>
@@ -172,7 +333,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
         <ul class="legend" id="curve-legend"></ul>
       </figcaption>
       <div class="plot" id="curve"></div>
-      <input type="range" id="stop" min="0" max="0" value="0" aria-label="Lap of the stop">
+      <span class="slider large"><input type="range" id="stop" min="0" max="0" value="0" aria-label="Lap of the stop"><i></i></span>
       <p class="note" id="curve-note"></p>
     </figure>
 
@@ -199,7 +360,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
   </details>
 
   <div class="columns even">
-    <section class="card">
+    <section class="card" id="engines">
       <h2>Same races, same answer, another engine</h2>
       <p class="note">Every engine simulates the same races and has to get each of them exactly right. Choose one, and move a slider.</p>
       <table>
@@ -209,13 +370,13 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
       <div class="foot"><button type="button" id="compare">Time them all</button><span class="note" id="compare-text"></span></div>
     </section>
 
-    <section class="card">
+    <section class="card" id="order">
       <h2 id="order-title"></h2>
       <p class="note">What the simulator expects the others to do, and what happened in the race.</p>
       <div class="scroll"><table>
         <thead><tr><th class="n">Place</th><th>Driver</th><th class="n">Gap, s</th><th>Tyres, laps</th><th class="n minor">Pace, s per lap</th>
           <th>Most likely stops</th><th>In the race</th></tr></thead>
-        <tbody id="order"></tbody>
+        <tbody id="order-rows"></tbody>
       </table></div>
     </section>
   </div>
@@ -278,6 +439,7 @@ function fill(e, attributes, children) {
 }
 const html = (name, attributes = {}, ...children) => fill(document.createElement(name), attributes, children);
 const svg = (name, attributes = {}, ...children) => fill(document.createElementNS('http://www.w3.org/2000/svg', name), attributes, children);
+const say = (e, words) => { if (e.textContent !== words) e.textContent = words; };  // the same words again would cost a new layout
 
 const fixed = (v, digits) => v.toFixed(digits).replace('-', '−');
 const signed = (v, digits) => (Number(v.toFixed(digits)) > 0 ? '+' : '') + fixed(v, digits);
@@ -404,7 +566,7 @@ function add(answer) {
 }
 
 function problem(text) {
-  if ($('problem').textContent !== text) $('problem').textContent = text;
+  say($('problem'), text);
   $('problem').hidden = text === '';
   for (const id of ['answer', 'curve', 'choice']) $(id).classList.toggle('stale', text !== '');
 }
@@ -528,7 +690,7 @@ function redraw() {
       drawChoice(v);
       drawPlaces(v);
       if ($('numbers').open) drawTables(v);
-      drawEngines();
+      drawBelow('engines');
       showGoal(v.goal);
     });
   }
@@ -536,8 +698,8 @@ function redraw() {
 
 function drawAnswer(v) {
   const [verdict, why] = conclusion(v), sum = shown.total;
-  $('verdict').textContent = verdict;
-  $('why').textContent = why;
+  say($('verdict'), verdict);
+  say($('why'), why);
   const races = sum.races * sum.plans.length, seconds = sum.ms / 1000;
   $('progress').replaceChildren(
     html('strong', {}, `${count(races)} races`), ` in ${seconds < 0.1 ? `${fixed(sum.ms, 1)} ms` : `${fixed(seconds, 2)} s`} on ${shown.question.engine}`,
@@ -546,13 +708,15 @@ function drawAnswer(v) {
 }
 
 const key = (...marks) => svg('svg', {class: 'key', width: 22, height: 12}, ...marks);
-const legend = (id, items) => $(id).replaceChildren(...items.map(([mark, words]) => html('li', {}, mark, words)));
+const legend = (id, items) => {
+  if ($(id).textContent !== items.map(([, words]) => words).join('')) $(id).replaceChildren(...items.map(([mark, words]) => html('li', {}, mark, words)));
+};
 
 let curve;  // how the last curve was drawn: its scales, for the pointer
 
 function drawCurve(v) {
   const {goal, plans, all, best, k} = v, box = $('curve'), width = widths.curve, height = width < 520 ? 250 : 330;
-  $('curve-title').textContent = `${goals[goal].title} by lap of the stop`;
+  say($('curve-title'), `${goals[goal].title} by lap of the stop`);
 
   // Laps are evenly spaced; "never" stands apart from them.
   const laps = plans.map(lapOf), firstLap = laps[0], lastLap = laps.findLast(lap => lap < Infinity) ?? firstLap;
@@ -577,6 +741,8 @@ function drawCurve(v) {
   const at = i => [x(laps[i]), y(all[i].value)];
 
   const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${$('curve-title').textContent}. ${$('verdict').textContent} ${$('why').textContent}`});
+  const [cx, cy] = at(k);  // from there a line goes down to the slider, behind the names of the laps
+  picture.append(svg('line', {x1: cx, x2: cx, y1: cy, y2: height, stroke: 'var(--chosen)', 'stroke-width': 1.5}));
   for (const t of ticks(axis)) {
     const digits = axis[2] < 1 ? (axis[2] < 0.1 ? 2 : 1) : 0;
     picture.append(svg('line', {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: 'var(--grid)'}),
@@ -584,7 +750,7 @@ function drawCurve(v) {
   }
   picture.append(svg('line', {x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: 'var(--axis)'}));
   const every = (width - left - right) / span * 5 >= 26 ? 5 : 10;
-  const tick = (lap, words, dx = 0) => picture.append(svg('text', {x: x(lap) + dx, y: bottom + 17, 'text-anchor': 'middle'}, words));
+  const tick = (lap, words, dx = 0) => picture.append(svg('text', {class: Math.abs(x(lap) + dx - cx) < 16 ? 'halo' : null, x: x(lap) + dx, y: bottom + 19, 'text-anchor': 'middle'}, words));
   if (isNow(v, 0)) tick(firstLap, 'now');
   if (laps[laps.length - 1] === Infinity) tick(Infinity, 'never', -4);
   for (const lap of laps) {
@@ -632,8 +798,6 @@ function drawCurve(v) {
     labels.push({y: height, right: x0 + long});
     return svg('text', {class: 'strong', x: x0 + long / 2, y: height, 'text-anchor': 'middle'}, words);
   };
-  const [cx, cy] = at(k);
-  picture.append(svg('line', {x1: cx, x2: cx, y1: cy, y2: height, stroke: 'var(--chosen)', 'stroke-width': 1.5}));
   if (Math.abs(at(best)[0] - cx) > 110 && best !== k) picture.append(dot(best, 4, 'var(--chosen)'), label(best, `best: ${shortName(v, best)}`));
   picture.append(dot(k, 7, 'var(--chosen)'), label(k, `${k === best && plans.length > 1 ? 'best: ' : ''}${shortName(v, k)}, ${text(goal, all[k].value)}`));
   // The name of the dashed line goes to its right end, on the side where the curve is not.
@@ -649,11 +813,11 @@ function drawCurve(v) {
   box.replaceChildren(picture);
 
   curve = {v, x, laps, top, bottom, at, cross, place};
-  const slider = $('stop'), thumb = 22;
+  const slider = $('stop'), thumb = 40;
   slider.max = span;
-  slider.value = place(laps[k]);
-  slider.style.width = `${width - left - right + thumb}px`;
-  slider.style.marginLeft = `${left - thumb / 2}px`;
+  slide('stop', place(laps[k]));
+  slider.parentElement.style.width = `${width - left - right + thumb}px`;
+  slider.parentElement.style.marginLeft = `${left - thumb / 2}px`;
   slider.setAttribute('aria-valuetext', `${stopName(v, k)}: ${text(goal, all[k].value)}, ${gainText(goal, all[k])}`);
 
   const line = extra => svg('line', {x1: 1, x2: 21, y1: 6, y2: 6, ...extra});
@@ -664,20 +828,20 @@ function drawCurve(v) {
     ...(next ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
   const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
   const broken = runs.length > 1 ? ' The line breaks where the number of later stops changes.' : '';
-  $('curve-note').textContent = `Drag the slider or the chart.${broken} ${happened}`;
+  say($('curve-note'), `Drag the slider or the chart.${broken} ${happened}`);
   hover();
 }
 
 function drawChoice(v) {
   const {goal, plans, all, k} = v;
-  $('choice-title').textContent = stopName(v, k);
+  say($('choice-title'), stopName(v, k));
   const [first, ...later] = plans[k].stops;
   $('choice-then').replaceChildren(...(first ? ['on ', tyre(first[1]), ...(later.length ? [', then ', ...stopList(later)] : ', then to the end')] : ['on the tyres it has now']));
-  $('hero').textContent = text(goal, all[k].value);
-  $('hero-unit').textContent = goals[goal].unit;
+  say($('hero'), text(goal, all[k].value));
+  say($('hero-unit'), goals[goal].unit);
   const m = all[k];
-  $('hero-gain').textContent = k === 0 ? 'The other laps are compared with this one.'
-    : `${gainText(goal, m)} ${goal === 'place' ? 'places' : 'percentage points'} ${against(v)}`;
+  say($('hero-gain'), k === 0 ? 'The other laps are compared with this one.'
+    : `${gainText(goal, m)} ${goal === 'place' ? 'places' : 'percentage points'} ${against(v)}`);
   $('tiles').replaceChildren(...Object.keys(goals).filter(other => other !== goal).map(other =>
     html('div', {}, html('dt', {}, goals[other].button === 'Place' ? 'Mean place' : goals[other].button), html('dd', {}, text(other, measure(other, k).value)))));
 }
@@ -688,7 +852,7 @@ function drawPlaces(v) {
   const {plans, k, code} = v, n = v.races, box = $('places'), width = widths.places, height = 190;
   const left = 36, right = 2, top = 8, bottom = height - 20;
   const chosen = plans[k].finish.map(times => 100 * times / n), now = plans[0].finish.map(times => 100 * times / n);
-  $('places-title').textContent = `Where ${code} finishes`;
+  say($('places-title'), `Where ${code} finishes`);
   const axis = domain(`places ${shown.question.race}`, 0, Math.max(...chosen, ...now), 20, [0, 100]);
   const y = value => bottom - value / axis[1] * (bottom - top), slot = (width - left - right) / chosen.length;
   const picture = svg('svg', {width, height, role: 'img', 'aria-label': `Share of the races that ${code} finishes in each place`});
@@ -713,7 +877,7 @@ function drawPlaces(v) {
   box.replaceChildren(picture);
   const block = color => key(svg('rect', {x: 5, y: 0, width: 12, height: 12, rx: 2, fill: color}));
   legend('places-legend', [...(pair ? [[block('var(--now)'), shortName(v, 0)]] : []), [block('var(--chosen)'), shortName(v, k)]]);
-  $('places-note').textContent = `${code} retires in ${fixed(100 * plans[k].retired / n, 1)}% of the races, which counts as a place behind the cars that go on.`;
+  say($('places-note'), `${code} retires in ${fixed(100 * plans[k].retired / n, 1)}% of the races, which counts as a place behind the cars that go on.`);
   places = {v, chosen, now, pair, left, slot, y, marks};
   if (tipFor === 'places') showPlace(atPlace);
 }
@@ -794,6 +958,7 @@ function showPlace(p) {
 $('curve').addEventListener('pointerdown', event => {
   if (!curve || event.button !== 0) return;
   dragging = true;
+  $('stop').classList.add('held');
   $('curve').setPointerCapture(event.pointerId);
   tipFor = 'curve';
   chooseStop(hovered = lapUnder(event));
@@ -804,7 +969,7 @@ $('curve').addEventListener('pointermove', event => {
   hovered = lapUnder(event);
   if (dragging && want.stop !== hovered) chooseStop(hovered); else hover();
 });
-for (const end of ['pointerup', 'pointercancel']) $('curve').addEventListener(end, event => { dragging = false; if (event.pointerType !== 'mouse') noTip(); });
+for (const end of ['pointerup', 'pointercancel']) $('curve').addEventListener(end, event => { dragging = false; $('stop').classList.remove('held'); if (event.pointerType !== 'mouse') noTip(); });
 $('curve').addEventListener('pointerleave', () => { if (!dragging) noTip(); });
 
 $('stop').addEventListener('input', () => {
@@ -839,16 +1004,106 @@ $('places').addEventListener('keydown', event => {
   }
 });
 
-// ---------------------------------------------------------------- the engines
+// ---------------------------------------------------------------- the glass
+
+// Near its round rim, glass shows what lies further inside. Returned is how far, for every pixel of a plate, as the picture
+// that feDisplacementMap wants: x in red, y in green. The rim is a quarter circle on a plate that is as thick as the rim is
+// wide. At (1 - u) of the way in, light from below meets it at an angle with the sine u, and Snell's law makes that u / 1.5.
+const MOST_BENT = Math.tan(Math.PI / 2 - Math.asin(1 / 1.5));  // at the very edge, for a rim of 1
+function lens(w, h, radius, rim) {
+  const fine = Math.ceil(devicePixelRatio), wide = w * fine, canvas = html('canvas', {width: wide, height: h * fine});
+  const context = canvas.getContext('2d', {willReadFrequently: true}), image = context.createImageData(wide, h * fine);
+  image.data.fill(128);
+  for (let i = 0; i < wide * h * fine; ++i) {
+    const px = (i % wide + 0.5) / fine - w / 2, py = (Math.floor(i / wide) + 0.5) / fine - h / 2;
+    const qx = Math.abs(px) - w / 2 + radius, qy = Math.abs(py) - h / 2 + radius;  // from the center of the nearest corner
+    const round = qx > 0 && qy > 0, far = round ? Math.hypot(qx, qy) : Math.max(qx, qy);
+    const u = Math.min(1 - (radius - far) / rim, 1);
+    image.data[4 * i + 3] = 255;
+    if (u <= 0) continue;  // flat glass
+    const bent = 127.5 * Math.tan(Math.asin(u) - Math.asin(u / 1.5)) * (1 + Math.sqrt(1 - u * u)) / MOST_BENT;
+    if (round || qx > qy) image.data[4 * i] = 127.5 - bent * Math.sign(px) * (round ? qx / far : 1);
+    if (round || qx <= qy) image.data[4 * i + 1] = 127.5 - bent * Math.sign(py) * (round ? qy / far : 1);
+  }
+  context.putImageData(image, 0, 0);
+  return svg('filter', {x: 0, y: 0, width: w, height: h, filterUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB'},
+    svg('feImage', {href: canvas.toDataURL(), x: 0, y: 0, width: w, height: h, result: 'bent'}),
+    svg('feDisplacementMap', {in: 'SourceGraphic', in2: 'bent', scale: 2 * MOST_BENT * rim, xChannelSelector: 'R', yChannelSelector: 'G'}),
+    svg('feGaussianBlur', {stdDeviation: 0.5}));  // the pixels were moved by whole ones
+}
+
+function giveLens(element, name, rim) {
+  const w = element.offsetWidth, h = element.offsetHeight, id = `lens-${name}`;
+  const filter = lens(w, h, Math.min(parseFloat(getComputedStyle(element).borderTopLeftRadius), h / 2), rim);
+  $(id)?.remove();
+  filter.id = id;
+  $('lenses').append(filter);
+  element.style.setProperty('--lens', `url(#${id})`);
+}
+
+// The page does not follow a system that asks for less transparency, or it would have no glass on every Windows where the
+// effects are off to save power. The choice is in its corner instead, and more contrast is a wish that it does follow.
+function chooseLook(look) {
+  document.documentElement.dataset.glass = look;
+  check('look', look);
+  try { localStorage.glass = look; } catch { /* then it lasts until the page is closed */ }
+}
+
+function glaze() {
+  let look;
+  try { look = localStorage.glass; } catch { /* no storage */ }
+  segments('look', [['clear', 'Clear'], ['tinted', 'Tinted']], chooseLook);
+  chooseLook(look === 'tinted' ? look : 'clear');
+
+  const plates = [...document.querySelectorAll('.glass')];
+  // Only Chromium can bend what is behind an element. Elsewhere the glass is blurred, and no more.
+  if (navigator.userAgentData?.brands.some(({brand}) => brand === 'Chromium')) {
+    const shapes = new ResizeObserver(entries => { for (const {target} of entries) giveLens(target, plates.indexOf(target), 14); });
+    for (const plate of plates) shapes.observe(plate);
+    for (const thumb of document.querySelectorAll('.slider i')) giveLens(thumb, thumb.previousSibling.id, 0.41 * thumb.offsetHeight);
+  }
+  for (const plate of plates) {
+    plate.addEventListener('pointermove', event => {  // it lights up under the pointer
+      if (event.buttons) return;  // something is dragged, and that needs the time
+      const {left, top} = plate.getBoundingClientRect();
+      plate.style.setProperty('--x', `${event.clientX - left}px`);
+      plate.style.setProperty('--y', `${event.clientY - top}px`);
+    });
+  }
+  addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 60), {passive: true});
+}
+
+// ---------------------------------------------------------------- the tables below the charts
+
+// Out of sight they wait until nothing has changed for a moment: the charts need the time while a slider moves.
+const below = {engines: drawEngines, order: drawOrder}, visible = {}, waiting = new Set();
+function drawBelow(name) {
+  if (visible[name]) return below[name]();
+  waiting.add(name);
+  clearTimeout(drawBelow.timer);
+  drawBelow.timer = setTimeout(() => [...waiting].forEach(catchUp), 250);
+}
+function catchUp(name) {
+  if (waiting.delete(name)) below[name]();
+}
+const sight = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    visible[target.id] = isIntersecting;
+    if (isIntersecting) catchUp(target.id);
+  }
+});
+for (const name in below) sight.observe($(name));
 
 function drawEngines() {
   const fastest = Math.max(...Object.values(speeds), 1);
   for (const row of $('engine-rows').children) {
     const name = row.dataset.engine, speed = speeds[name];  // races per ms
     row.classList.toggle('is-chosen', name === want.engine);
-    row.querySelector('.bar i').style.width = speed ? `${100 * speed / fastest}%` : '0';
-    row.querySelector('.speed').textContent = speed ? fixed(speed / 1000, speed < 1000 ? 2 : 1) : '–';
-    row.querySelector('.same').textContent = same[name] === undefined ? '' : same[name] ? '✓' : '✗ differs';
+    const bar = row.querySelector('.bar i');
+    bar.hidden = !speed;
+    bar.style.width = `${100 * (speed ?? 0) / fastest}%`;
+    say(row.querySelector('.speed'), speed ? fixed(speed / 1000, speed < 1000 ? 2 : 1) : '–');
+    say(row.querySelector('.same'), same[name] === undefined ? '' : same[name] ? '✓' : '✗ differs');
   }
 }
 
@@ -887,11 +1142,30 @@ async function compare() {
 
 // ---------------------------------------------------------------- the controls
 
+const chosen = {};  // the label of the choice, by control
 function segments(id, options, choose) {
-  $(id).replaceChildren(...options.map(([value, ...label]) =>
-    html('label', {}, html('input', {type: 'radio', name: id, value, onchange: () => choose(value)}), ...label)));
+  $(id).replaceChildren(...options.map(([value, ...label]) => html('label', {}, html('input', {type: 'radio', name: id, value, onchange: event => {
+    glide(chosen[id], event.target.parentElement);
+    choose(value);
+  }}), ...label)));
 }
-const check = (id, value) => { for (const input of $(id).querySelectorAll('input')) input.checked = input.value === value; };
+function check(id, value) {
+  for (const input of $(id).querySelectorAll('input')) {
+    input.checked = input.value === value;
+    if (input.checked) chosen[id] = input.parentElement;
+  }
+}
+// The mark of the choice glides to its new place, but only for the one who chose: while a slider moves there is no time for it.
+function glide(from, to) {
+  if (!from || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  to.animate({transform: [`translateX(${from.offsetLeft - to.offsetLeft}px) scaleX(${from.offsetWidth / to.offsetWidth})`, 'none']},
+             {duration: 420, easing: getComputedStyle(to).getPropertyValue('--spring'), pseudoElement: '::before'});
+}
+const slide = (id, value) => {  // moves a slider, and tells the style how far it is
+  const input = $(id);
+  input.value = value;
+  input.parentElement.style.setProperty('--at', (input.value - input.min) / Math.max(input.max - input.min, 1));
+};
 const raceOf = name => setup.races.find(race => race.name === name);
 
 function showGoal(goal) {
@@ -902,32 +1176,33 @@ function showWants() {
   const race = raceOf(want.race), at = race.known_laps.indexOf(want.lap);
   $('race').value = want.race;
   $('lap').max = race.known_laps.length - 1;
-  $('lap').value = at;
+  slide('lap', at);
   $('lap').disabled = race.known_laps.length < 2;
-  $('lap-text').textContent = `${want.lap} of ${race.laps}`;
-  $('wear').value = want.wear;
-  $('wear-text').textContent = `${want.wear}%`;
+  say($('lap-text'), `${want.lap} of ${race.laps}`);
+  slide('wear', want.wear);
+  say($('wear-text'), `${want.wear}%`);
   check('track', want.track);
   check('engine-rows', want.engine);
   if (state) check('tyre', want.tyre ?? focus()?.next_compound);
 }
 
 // The cars of a new state, or another car to look at. This is most of the page: not for every move of a slider.
+
 function showCars() {
   const code = want.car, phase = {green: 'green', vsc: 'virtual safety car', sc: 'safety car'}[state.phase];
-  $('track').querySelector('.minor').textContent = want.track === 'as_it_was' ? `: ${phase}` : '';
+  say($('track').querySelector('.minor'), want.track === 'as_it_was' ? `: ${phase}` : '');
   const running = state.cars.filter(car => !car.out);
   const options = running.map((car, i) => html('option', {value: car.code}, `${i + 1}  ${car.code}`));
   if (!running.some(car => car.code === code)) options.unshift(html('option', {value: code}, `${code} (out)`));
   $('car').replaceChildren(...options);
   $('car').value = code;
-  drawOrder();
+  drawBelow('order');
 }
 
 function drawOrder() {
   $('order-title').textContent = `${raceOf(state.race).title} ${raceOf(state.race).date.slice(0, 4)}, after lap ${state.lap} of ${state.laps}`;
   const lead = Math.min(...state.cars.filter(car => !car.out).map(car => car.gap_ms));
-  $('order').replaceChildren(...state.cars.map((car, i) => {
+  $('order-rows').replaceChildren(...state.cars.map((car, i) => {
     const real = car.raced, rest = real ? real.stops.filter(([lap]) => lap > state.lap) : [];
     const result = real ? html('td', {class: 'stops'}, real.place ? ordinal(real.place) : 'out', ...(rest.length ? [': ', ...stopList(rest)] : [])) : html('td');
     if (car.out) return html('tr', {class: 'out'}, html('td', {class: 'n'}, '–'), html('td', {}, car.code), html('td', {colspan: 4}, 'out of the race'), result);
@@ -982,6 +1257,7 @@ function recall() {
 }
 
 async function begin() {
+  glaze();
   for (;;) {
     try {
       setup = await get('/api/setup');
@@ -1001,7 +1277,7 @@ async function begin() {
     const row = html('tr', {},
       html('td', {}, html('label', {}, html('input', {type: 'radio', name: 'engine', value: engine.name, onchange: () => { want.engine = engine.name; changed(); }}),
         html('span', {}, engine.name, html('span', {class: 'about'}, engine.description)))),
-      html('td', {class: 'bar'}, html('i')), html('td', {class: 'n speed'}), html('td', {class: 'same'}));
+      html('td', {class: 'bar'}, html('i', {hidden: ''})), html('td', {class: 'n speed'}), html('td', {class: 'same'}));
     row.dataset.engine = engine.name;
     return row;
   }));
