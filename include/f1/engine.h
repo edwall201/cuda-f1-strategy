@@ -64,6 +64,7 @@ Result run_gpu_v1(const Query& query);
 Result run_gpu_v2(const Query& query);
 Result run_gpu_v3(const Query& query);
 Result run_gpu_v4(const Query& query);
+Result run_gpu_v5(const Query& query);
 
 bool gpu_available();
 std::string gpu_name();
