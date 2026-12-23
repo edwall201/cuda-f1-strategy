@@ -1,0 +1,138 @@
+// What all GPU engines share: error handling, timing, device memory, the tallies, and splitting a run into launches.
+#pragma once
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <cuda_runtime.h>
+
+#include "f1/engine.h"
+#include "f1/random.h"
+
+#define CUDA_CHECK(call) ::f1::gpu::throw_on_error((call), #call, __FILE__, __LINE__)
+
+namespace f1 {
+namespace gpu {
+
+inline void throw_on_error(cudaError_t error, const char* call, const char* file, int line) {
+    if (error != cudaSuccess) {
+        throw std::runtime_error(std::string("CUDA: ") + cudaGetErrorString(error) + " in " + call + " (" + file + ":" +
+                                 std::to_string(line) + ")");
+    }
+}
+
+// Zeroed device memory.
+template <typename T>
+class DeviceArray {
+public:
+    explicit DeviceArray(std::size_t count) : count_(count) {
+        CUDA_CHECK(cudaMalloc(&data_, count * sizeof(T)));
+        CUDA_CHECK(cudaMemset(data_, 0, count * sizeof(T)));
+    }
+    ~DeviceArray() { cudaFree(data_); }
+    DeviceArray(const DeviceArray&) = delete;
+    DeviceArray& operator=(const DeviceArray&) = delete;
+
+    T* data() { return data_; }
+    void write(const T* host, std::size_t count) {
+        CUDA_CHECK(cudaMemcpy(data_, host, count * sizeof(T), cudaMemcpyHostToDevice));
+    }
+    std::vector<T> read() const {
+        std::vector<T> host(count_);
+        CUDA_CHECK(cudaMemcpy(host.data(), data_, count_ * sizeof(T), cudaMemcpyDeviceToHost));
+        return host;
+    }
+
+private:
+    std::size_t count_;
+    T* data_ = nullptr;
+};
+
+class EventTimer {
+public:
+    EventTimer() {
+        CUDA_CHECK(cudaEventCreate(&start_));
+        CUDA_CHECK(cudaEventCreate(&stop_));
+    }
+    ~EventTimer() {
+        cudaEventDestroy(start_);
+        cudaEventDestroy(stop_);
+    }
+    EventTimer(const EventTimer&) = delete;
+    EventTimer& operator=(const EventTimer&) = delete;
+
+    void start() { CUDA_CHECK(cudaEventRecord(start_)); }
+
+    // Waits for the work since start() and returns the time it took, in ms.
+    double stop() {
+        CUDA_CHECK(cudaEventRecord(stop_));
+        CUDA_CHECK(cudaEventSynchronize(stop_));
+        float ms = 0.0f;
+        CUDA_CHECK(cudaEventElapsedTime(&ms, start_, stop_));
+        return ms;
+    }
+
+private:
+    cudaEvent_t start_ = nullptr;
+    cudaEvent_t stop_ = nullptr;
+};
+
+// The sums of a Tally, for atomicAdd.
+struct DeviceTally {
+    unsigned long long finish[kMaxCars];
+    unsigned long long retired;
+    unsigned long long wins_gained;
+    unsigned long long wins_lost;
+    unsigned long long places;  // two's complement
+    unsigned long long places_squared;
+    unsigned long long checksum;
+
+    Tally host() const {
+        Tally t;
+        for (int p = 0; p < kMaxCars; ++p) {
+            t.finish[p] = static_cast<long long>(finish[p]);
+        }
+        t.retired = static_cast<long long>(retired);
+        t.wins_gained = static_cast<long long>(wins_gained);
+        t.wins_lost = static_cast<long long>(wins_lost);
+        t.places = static_cast<long long>(places);
+        t.places_squared = static_cast<long long>(places_squared);
+        t.checksum = checksum;
+        return t;
+    }
+};
+
+inline Result to_result(const DeviceArray<DeviceTally>& tallies, double elapsed_ms) {
+    Result result;
+    for (const DeviceTally& t : tallies.read()) {
+        result.plans.push_back(t.host());
+    }
+    result.elapsed_ms = elapsed_ms;
+    return result;
+}
+
+// The block size asked for, or the largest one that this kernel can have: threads with many registers may not fit.
+template <typename Kernel>
+int block_size(Kernel kernel, int threads_per_block) {
+    if (threads_per_block < 32 || threads_per_block > 1024 || threads_per_block % 32 != 0) {
+        throw std::invalid_argument("threads per block must be a multiple of 32 up to 1024");
+    }
+    cudaFuncAttributes attributes;
+    CUDA_CHECK(cudaFuncGetAttributes(&attributes, kernel));
+    return std::min(threads_per_block, attributes.maxThreadsPerBlock / 32 * 32);
+}
+
+// Calls launch(first race, races) for consecutive parts of the run. A launch must stay well below the 2 s after which
+// Windows resets a GPU that does not answer; the screen also waits for it.
+template <typename Launch>
+void in_launches(const Query& q, long long default_races_per_launch, Launch&& launch) {
+    const long long part = q.races_per_launch > 0 ? q.races_per_launch : default_races_per_launch;
+    for (long long done = 0; done < q.races; done += part) {
+        launch(q.first_race + done, static_cast<int>(std::min(part, q.races - done)));
+    }
+}
+
+}  // namespace gpu
+}  // namespace f1

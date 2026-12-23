@@ -20,6 +20,7 @@ struct Query {
     uint64_t seed = 1;
 
     int threads_per_block = 256;  // GPU
+    long long races_per_launch = 0;  // GPU; 0: the engine's choice
     int cpu_threads = 0;  // 0: OpenMP's default
 };
 
@@ -57,6 +58,16 @@ const Engine* find_engine(const std::string& name);
 
 Result run_cpu_ref(const Query& query);
 Result run_cpu_omp(const Query& query);
+#if defined(F1_HAS_CUDA)
+Result run_gpu_v0(const Query& query);
+Result run_gpu_v1(const Query& query);
+Result run_gpu_v2(const Query& query);
+Result run_gpu_v3(const Query& query);
+Result run_gpu_v4(const Query& query);
+
+bool gpu_available();
+std::string gpu_name();
+#endif
 
 // One race of cpu_ref lap by lap, for the tests and to make timing data whose true parameters are known. With focus -1
 // all cars follow their own plans.

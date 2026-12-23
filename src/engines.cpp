@@ -14,6 +14,7 @@ void check(const Query& q) {
     require(q.focus >= 0 && q.focus < q.race.num_cars && !q.race.cars[q.focus].out, "the car must be in the race");
     require(!q.plans.empty(), "needs at least one plan");
     require(q.races > 0 && q.first_race >= 0, "needs at least one race, counted from 0");
+    require(q.races_per_launch >= 0 && q.races_per_launch <= 1 << 24, "at most 2^24 races per launch");
     for (const Plan& plan : q.plans) {
         int previous = q.race.lap;
         for (const Stop& stop : plan.stops) {
@@ -43,6 +44,18 @@ const std::vector<Engine>& engines() {
             {"cpu_ref", "the rules as written, one thread", false, run_cpu_ref},
             {"cpu_omp", "cpu_ref on every core", false, run_cpu_omp},
         };
+#if defined(F1_HAS_CUDA)
+        if (gpu_available()) {
+            const Engine gpu[] = {
+                {"gpu_v0", "cpu_ref line by line, one thread per race", true, run_gpu_v0},
+                {"gpu_v1", "a car in 16 bytes, one pass per lap", true, run_gpu_v1},
+                {"gpu_v2", "the running order in registers", true, run_gpu_v2},
+                {"gpu_v3", "tables in shared memory", true, run_gpu_v3},
+                {"gpu_v4", "a warp runs one race, its lanes the plans", true, run_gpu_v4},
+            };
+            e.insert(e.end(), std::begin(gpu), std::end(gpu));
+        }
+#endif
         return e;
     }();
     return list;

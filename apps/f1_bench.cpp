@@ -1,0 +1,199 @@
+// How fast are the engines? Runs one question on each of them, in turn, and prints the median of the rounds.
+//
+//   f1_bench --engines gpu_v0,gpu_v1 --races 2^16 --rounds 15 --csv results/bench.csv
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "cli.h"
+#include "f1/engine.h"
+#include "f1/race_file.h"
+#include "f1/stats.h"
+
+namespace {
+
+using namespace f1::cli;
+
+struct Options {
+    std::string race = "2024_spain";
+    std::string car = "NOR";
+    int lap = 17;
+    std::vector<std::string> engines;  // all
+    long long races = 1 << 16;
+    int rounds = 5;
+    int warmup = 1;
+    int plans = 0;  // all
+    int threads_per_block = 0;  // as in Query
+    long long races_per_launch = 0;
+    std::string csv;
+};
+
+void print_usage(const char* prog) {
+    std::printf(
+        "Usage: %s [options]\n"
+        "\n"
+        "  --race NAME, --lap L, --car CODE   the question (default 2024_spain, 17, NOR): a stop on any lap to come\n"
+        "  --plans K         only the first K of its plans\n"
+        "  --engines A,B     which engines (default: all)\n"
+        "  --races N         races per plan (default 2^16)\n"
+        "  --rounds R        times that each engine runs, in turn with the others (default 5)\n"
+        "  --warmup W        rounds before that, not counted (default 1)\n"
+        "  --block T         threads per block\n"
+        "  --launch N        races per launch\n"
+        "  --csv FILE        append a line per engine and round\n",
+        prog);
+}
+
+Options parse_args(int argc, char** argv) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto value = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                fail("missing value for " + arg);
+            }
+            return argv[++i];
+        };
+        if (arg == "-h" || arg == "--help") {
+            print_usage(argv[0]);
+            std::exit(EXIT_SUCCESS);
+        } else if (arg == "--race") {
+            o.race = value();
+        } else if (arg == "--lap") {
+            o.lap = static_cast<int>(parse_count(value()));
+        } else if (arg == "--car") {
+            o.car = value();
+        } else if (arg == "--plans") {
+            o.plans = static_cast<int>(parse_count(value()));
+        } else if (arg == "--engines") {
+            o.engines = split_list(value());
+        } else if (arg == "--races") {
+            o.races = parse_count(value());
+        } else if (arg == "--rounds") {
+            o.rounds = static_cast<int>(parse_count(value()));
+        } else if (arg == "--warmup") {
+            const std::string v = value();
+            o.warmup = v == "0" ? 0 : static_cast<int>(parse_count(v));
+        } else if (arg == "--block") {
+            o.threads_per_block = static_cast<int>(parse_count(value()));
+        } else if (arg == "--launch") {
+            o.races_per_launch = parse_count(value());
+        } else if (arg == "--csv") {
+            o.csv = value();
+        } else {
+            fail("unknown option " + arg + " (see --help)");
+        }
+    }
+    return o;
+}
+
+// The standard error of the difference in the chance to win between a plan and the first one: the median plan's.
+double typical_error(const f1::Result& r, long long races) {
+    std::vector<double> errors;
+    for (std::size_t k = 1; k < r.plans.size(); ++k) {
+        errors.push_back(f1::win_gain(r.plans[k], races).std_error);
+    }
+    return errors.empty() ? 0.0 : median(errors);
+}
+
+int run(const Options& o) {
+    const f1::RaceFile file = f1::load_race(f1::find_race(o.race));
+    const auto it = file.after_lap.find(o.lap);
+    if (it == file.after_lap.end()) {
+        fail(file.name + " has no state after lap " + std::to_string(o.lap));
+    }
+    const f1::Snapshot& s = it->second;
+    const int car = s.car(o.car);
+    if (car < 0 || s.race.cars[car].out) {
+        fail(o.car + " is not in the race");
+    }
+    f1::Query q;
+    q.race = s.race;
+    q.focus = car;
+    q.plans = f1::candidate_plans(s, car, f1::next_compound(s, car));
+    if (o.plans > 0 && static_cast<std::size_t>(o.plans) < q.plans.size()) {
+        q.plans.resize(static_cast<std::size_t>(o.plans));
+    }
+    q.races = o.races;
+    q.races_per_launch = o.races_per_launch;
+    if (o.threads_per_block > 0) {
+        q.threads_per_block = o.threads_per_block;
+    }
+
+    std::vector<const f1::Engine*> engines;
+    if (o.engines.empty()) {
+        for (const f1::Engine& e : f1::engines()) {
+            engines.push_back(&e);
+        }
+    }
+    for (const std::string& name : o.engines) {
+        const f1::Engine* e = f1::find_engine(name);
+        if (e == nullptr) {
+            fail("no engine " + name + " here");
+        }
+        engines.push_back(e);
+    }
+
+    const long long races = q.races * static_cast<long long>(q.plans.size());
+    const int laps = s.race.laps - s.race.lap;
+    std::printf("%s, %s after lap %d: %d cars, %d laps to go, %zu plans x %lld races", file.name.c_str(), o.car.c_str(),
+                o.lap, s.race.num_cars, laps, q.plans.size(), q.races);
+#if defined(F1_HAS_CUDA)
+    std::printf(", on a %s", f1::gpu_available() ? f1::gpu_name().c_str() : "computer without a GPU");
+#endif
+    std::printf("\n\n");
+    std::vector<std::vector<double>> times(engines.size());
+    double error = 0.0;
+    std::ofstream csv;
+    if (!o.csv.empty()) {
+        const bool is_new = !std::ifstream(o.csv).good();
+        csv.open(o.csv, std::ios::app);
+        if (!csv) {
+            fail("cannot write " + o.csv);
+        }
+        if (is_new) {
+            csv << "engine,race,lap,car,plans,races_per_plan,laps,round,ms\n";
+        }
+    }
+    for (int round = -o.warmup; round < o.rounds; ++round) {
+        for (std::size_t k = 0; k < engines.size(); ++k) {
+            // Each round starts with another engine, so that none always runs on the warmest GPU.
+            const std::size_t e = (k + static_cast<std::size_t>(round + o.warmup)) % engines.size();
+            const f1::Result r = engines[e]->run(q);
+            if (round < 0) {
+                continue;
+            }
+            times[e].push_back(r.elapsed_ms);
+            error = typical_error(r, q.races);
+            if (csv.is_open()) {
+                csv << engines[e]->name << ',' << file.name << ',' << o.lap << ',' << o.car << ',' << q.plans.size() << ','
+                    << q.races << ',' << laps << ',' << round << ',' << r.elapsed_ms << '\n';
+            }
+        }
+    }
+
+    std::printf("engine            ms   (fastest - slowest)   M races/s   ns per car and lap   ms to +-0.1 %% points\n");
+    for (std::size_t e = 0; e < engines.size(); ++e) {
+        const double ms = median(times[e]);
+        const auto range = std::minmax_element(times[e].begin(), times[e].end());
+        std::printf("%-10s %9.2f   (%.2f - %.2f)   %9.3f   %18.4f   %12.1f\n", engines[e]->name.c_str(), ms, *range.first,
+                    *range.second, static_cast<double>(races) / ms / 1000.0,
+                    1e6 * ms / (static_cast<double>(races) * laps * s.race.num_cars), ms * (error / 0.001) * (error / 0.001));
+    }
+    return EXIT_SUCCESS;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        return run(parse_args(argc, argv));
+    } catch (const std::exception& e) {
+        fail(e.what());
+    }
+}

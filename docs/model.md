@@ -1,0 +1,172 @@
+# The model
+
+What a simulated race is made of, where its numbers come from, and how good its forecasts are.
+[`src/cpu/cpu_ref.cpp`](../src/cpu/cpu_ref.cpp) is the definition of the rules in code. Every other engine has to
+reproduce its races to the millisecond.
+
+## Whole milliseconds
+
+Every time is an integer number of milliseconds, like the official timing. Every random quantity is read from a table of
+256 integers with a random byte. Nothing is ever rounded, so a race has one correct result, and "the GPU version is
+right" means *equal*, not *close*.
+
+Times are relative to a reference car that laps at the pace of the fastest car on new tyres of the fastest compound. Fuel
+and track evolution are the same for everybody, so they cancel out.
+
+The random bytes come from Philox4x32-7. Its counter is (race, lap, group of cars) and its key is the seed, so a byte
+depends only on where it is used. When two pit stop plans are compared, race number *r* has the same safety cars,
+retirements, lap times and rival plans under both. Most of the luck cancels in the difference: for two adjacent stop
+laps, the variance of the difference in finishing position is about 1% of what independent races would give.
+
+## Before the first lap
+
+Drawn once per race:
+
+| | |
+|---|---|
+| Pace of the day | each car's pace plus a normal error, as uncertain as the fit is |
+| Retirement | on a lap drawn evenly from the next `retire_span` laps; if that is after the finish, none |
+| Safety car, VSC | the same with their own spans; a retirement can also bring one out. A table gives the length |
+| One that is already out | lasts as long as one of those that lasted at least as long as this one has |
+| Number of stops | one draw for all cars: what makes one team stop once more does it to the others too |
+| Laps of the stops | each planned stop moves by a random number of laps, on its own |
+
+The car in focus follows the plan that is being tested instead.
+
+## A lap
+
+1. **Alone.** Each car's time without traffic: the previous time + a random deviation + its pace + the tyres
+   (offset of the compound + wear × laps done). Under the VSC and behind the safety car, pace and tyres do not count.
+2. **Stops.** A car comes in when its plan says so. Under the VSC it takes a stop that is planned within 3 laps, behind
+   the safety car within 6. When a safety car comes out, a car also stops if its tyres are older than a random limit.
+   Tyres that have done less than 5 laps stay on. A stop costs the loss of this pit lane, which is smaller under the VSC
+   and behind the safety car, plus a random delay.
+3. **Safety car.** From its second lap on, every car closes up by 17 s per lap until it is in the queue.
+4. **Traffic.** From first to last, each car either keeps its own time or stays 0.7 s behind the car ahead. It passes when
+   its own pace would take it across the line first, *and* its lap is faster than that of the other car by more than a
+   random amount between 0 and *T*. The passed car then has to follow. So the chance to pass is (difference between the
+   laps) / *T*, one car per lap, and nobody passes under the VSC or behind the safety car.
+5. **Reactions.** When the car within 4 s behind stops, the car ahead brings its next stop forward by up to 5 laps.
+
+After the last lap, the order of the times is the result.
+
+## Where the numbers come from
+
+[`calibrate/fetch.py`](../calibrate/fetch.py) downloads timing data from [OpenF1](https://openf1.org) and results from
+[Jolpica](https://github.com/jolpica/jolpica-f1): 93 races from 2023 to 2026. The summed lap times agree with the official
+race times to the millisecond, except for time penalties of 5 to 30 s and 77 ms in one race. 73 of the races stayed dry
+without a red flag; only those are used.
+
+[`calibrate/fit.py`](../calibrate/fit.py) writes the state after each lap and the parameters from what was known then:
+the races before, and this race up to that lap. (Erasing everything later from the data changes none of 438 states.)
+
+| Parameter | How it is found | Typical value |
+|---|---|---|
+| Pace, tyre offset and wear | Bayesian robust regression of the lap times on car, compound, tyre age and lap. In traffic, a lap says only that the car is not slower than that. The prior comes from the races before, the starting grid and recent form | wear 0.05–0.11 s per lap |
+| Deviation of a lap | quantiles of the residuals in clear air, right tail included | median 0.28 s |
+| Pit loss and delays | lap times around each stop, last two races here and today | 18–31 s |
+| *T*, how hard passing is | maximum likelihood over every lap that a car spent within 2 s of another, for this circuit, starting from the last 20 races | 1.6 s (Las Vegas) to 26 s (Monaco); usually 2.6 s |
+| Retirements, safety cars, VSCs | counted in all earlier dry races | one per 526 car laps, 120 laps, 130 laps |
+| Number and laps of the stops | dynamic programming over the fitted tyres, see below | |
+
+### Rivals
+
+For each number of stops from 0 to 3, a planner finds the fastest plan for a car alone on the track. How likely a team is
+to choose *k* stops falls with the extra time of that plan. Teams stop less often than the planner would, as if a stop
+cost 9 s more at half distance (−10 s at the start, +28 s at the end), and 11 s of extra time make a plan *e* times less
+likely.
+
+### Constants
+
+These come from the 2023 season (17 races). Their *values* do not use any later race. The *form* of some rules, such as
+the one about tyre age, was chosen after looking at all seasons.
+
+| Constant | Value | Evidence |
+|---|---|---|
+| Stop under VSC, safety car | 0.59 and 0.69 of a green one | 2024 to 2026: 0.59–0.63 and 0.64–0.69 |
+| Closing up behind the safety car | 17 s per lap | measured 17.6 s; gaps grow by 8 s on its first lap |
+| Stop when the safety car comes out, by tyre age | limits from 4 to 25 laps | 0% of the cars with tyres under 6 laps, 43% at 6–9, 61% at 9–13, 80% at 13–20, all beyond 20. This predicts better (log loss 0.54) than stops planned within some laps (0.77) |
+| Window under the VSC | 3 laps | log loss 0.39, against 0.45 for 2 laps and 0.48 for 4 |
+| Following distance | 0.7 s | median gap of a faster car that does not get past |
+| Covering a stop | within 4 s, up to 5 laps | the car ahead is 3 to 6 times as likely to stop on the next laps |
+| Pace over the rest of the race | ±0.4 σ on top of the fit | forecast score for 0 / 0.4 / 0.84: 1.1310 / 1.1304 / 1.1348 |
+
+Passing went through three forms. A threshold on how far ahead the car would have been at the line predicted the 562
+passes of 2023 poorly (−log L 1310 with one factor per race): cars of equal pace in a train almost never pass each other,
+however close they are. A car that is a second faster per lap gets by about half of the time, and nearly always once it
+would also be a second ahead at the line. Two conditions, being ahead at the line and being faster over the lap, brought
+1198 with five parameters, and the linear chance above 1185 with one.
+
+### Why a table of 256 values
+
+Before the rules were fixed, a small kernel compared ways to turn a random byte into a lap time deviation, in ns per 1000
+race-laps, of which Philox alone takes 42:
+
+| | |
+|---|---:|
+| 256-entry table in shared memory | 49 |
+| count of random bits | 53 |
+| integer triangle distribution | 56 |
+| integer cubic | 60 |
+| table in global memory | 61 |
+| cubic in float | 63 |
+| texture | 101 |
+| table in constant memory | 544 |
+
+The table is the cheapest and the only one that can hold any distribution, such as the long right tail of real lap times.
+
+## How good are the forecasts?
+
+[`calibrate/validate.py`](../calibrate/validate.py) takes real races at 25, 50 and 75% of the distance, simulates the rest
+with what was known then, and scores the chances of every finishing position. The score is the CRPS in places: the mean
+error of a forecast that names one position, and less for one that spreads its chances well.
+
+56 races from 2024 to 2026, on which nothing was tuned, 3,190 forecasts:
+
+| From | Positions stay | As usual in 2023 | **Simulation** | Better than "as usual" in |
+|---|---:|---:|---:|---|
+| 25% of the distance | 2.690 | 1.946 | **1.484** | 50 of 56 races |
+| 50% | 2.028 | 1.509 | **1.148** | 49 of 56 |
+| 75% | 1.226 | 0.983 | **0.756** | 48 of 56 |
+| all | 1.995 | 1.488 | **1.136** | 51 of 56, by 0.351 ± 0.031 |
+
+"As usual in 2023" is the distribution of what happened to cars in the same position at the same stage.
+
+The chances mean what they say. For a place in the top 10:
+
+| Chance given | Forecasts | Mean chance | Happened |
+|---|---:|---:|---:|
+| 0–2% | 647 | 0.3% | 0.6% ± 0.3% |
+| 5–10% | 157 | 7.2% | 5.7% ± 1.9% |
+| 20–35% | 195 | 27.2% | 23.6% ± 3.0% |
+| 50–65% | 158 | 57.6% | 55.1% ± 4.0% |
+| 80–90% | 177 | 86.0% | 91.5% ± 2.1% |
+| 95–100% | 636 | 96.9% | 96.5% ± 0.7% |
+
+For wins it is too cautious: cars given 80–90% won 96% ± 4% of the time, and those given 10–20% won 4% ± 2%.
+
+### And the decision itself?
+
+"What if he had stopped earlier?" has no true answer to compare with. The closest thing in the data: two cars that run
+within a few seconds of each other stop some laps apart, and the gap between them changes by what the earlier stop was
+worth. 999 such pairs from 2024 on (another 153, in which one car lost more than 8 s, say nothing about when to stop):
+
+| Stopped earlier by | Pairs | Gain expected | Gain in reality |
+|---|---:|---:|---:|
+| 1 lap | 353 | 1.15 s | 1.13 ± 0.16 s |
+| 2 laps | 150 | 2.18 s | 1.97 ± 0.31 s |
+| 3–4 laps | 184 | 3.59 s | 3.83 ± 0.31 s |
+| 5–8 laps | 312 | 5.47 s | 6.01 ± 0.35 s |
+
+### The honest footnotes
+
+- The later seasons were scored twice: 1.138 before a review of the code, 1.136 after it. In between, bugs were fixed and
+  the rule for passing was changed on the evidence of 2023. Nothing was chosen by its score on the later seasons.
+- Simulated races have more passes than real ones: 1.32 ± 0.14 times as many in 2023, from lap 8 on. A little under half
+  of the extra ones are between cars whose laps differ by less than half a second, and about 40% between cars that are
+  more than a second apart, which meet more often in the simulation.
+- Forecasts are for a race that stays dry and is not stopped. Rain and red flags are not in the model.
+- Special tyre rules are not in the model either: two mandatory stops in Monaco 2025, and limits on the laps per set in
+  Qatar 2023 and 2025.
+- Not modelled: lapped cars, damage, team orders, time penalties, tyres that suddenly give up. Tyres do not wear under the
+  VSC or behind the safety car.

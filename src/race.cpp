@@ -55,6 +55,7 @@ void check(const Race& race) {
                     race.focus_window[p] < 32,
                 "stop windows must be in [0, 32)");
     }
+    require(race.stop_window[kGreen] == 0 && race.focus_window[kGreen] == 0, "under green, stops are made as planned");
     for (const auto& best : race.sc_compound) {
         require(best[0] >= 0 && best[0] < kCompounds && best[1] >= 0 && best[1] < kCompounds, "unknown sc_compound");
     }

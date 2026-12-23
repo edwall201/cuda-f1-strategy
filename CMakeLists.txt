@@ -34,7 +34,30 @@ target_include_directories(f1_core PUBLIC include)
 target_compile_definitions(f1_core PRIVATE F1_RACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/races")
 target_link_libraries(f1_core PUBLIC OpenMP::OpenMP_CXX PRIVATE f1_warnings)
 
-foreach(app f1_strategy f1_forecast)
+if(F1_ENABLE_CUDA)
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 86)  # RTX 30 series
+  endif()
+  enable_language(CUDA)
+  find_package(CUDAToolkit REQUIRED)
+  set(CMAKE_CUDA_STANDARD 17)
+  set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+  add_library(f1_gpu STATIC
+    src/gpu/gpu_info.cu
+    src/gpu/gpu_v0.cu
+    src/gpu/gpu_v1.cu
+    src/gpu/gpu_v2.cu
+    src/gpu/gpu_v4.cu)
+  target_include_directories(f1_gpu PUBLIC include PRIVATE src/gpu)
+  target_compile_definitions(f1_gpu PUBLIC F1_HAS_CUDA)
+  target_link_libraries(f1_gpu PUBLIC CUDA::cudart_static)
+  # -lineinfo lets Nsight Compute show metrics by source line.
+  target_compile_options(f1_gpu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo>)
+  target_link_libraries(f1_core PUBLIC f1_gpu)
+endif()
+
+foreach(app f1_strategy f1_forecast f1_bench)
   add_executable(${app} apps/${app}.cpp)
   target_link_libraries(${app} PRIVATE f1_core f1_warnings)
 endforeach()
@@ -46,6 +69,12 @@ foreach(test rules race_file)
   target_link_libraries(test_${test} PRIVATE f1_core f1_warnings)
   add_test(NAME ${test} COMMAND test_${test})
 endforeach()
+
+# Every other engine against cpu_ref, race by race.
+add_executable(test_exact tests/test_exact.cpp)
+target_link_libraries(test_exact PRIVATE f1_core f1_warnings)
+add_test(NAME exact COMMAND test_exact)
+set_tests_properties(exact PROPERTIES SKIP_RETURN_CODE 77)
 
 # The calibration is tested with races that the simulator makes up, if there is a Python with the packages it needs.
 find_program(F1_PYTHON NAMES python3 python HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" "${CMAKE_SOURCE_DIR}/.venv/bin"
