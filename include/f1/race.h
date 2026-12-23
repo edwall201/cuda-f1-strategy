@@ -1,0 +1,98 @@
+// A race from the end of one lap to the finish: the state of the cars, and the parameters of the rules that move them
+// on. docs/model.md describes the rules; cpu_ref.cpp is their definition in code.
+//
+// Every time is a whole number of milliseconds, the precision of the official timing, and every random quantity is
+// read from a table of 256 integers with a random byte. So there is no rounding anywhere, and every engine must
+// reproduce every race of cpu_ref exactly.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace f1 {
+
+constexpr int kMaxCars = 22;
+constexpr int kMaxLaps = 80;
+constexpr int kMaxStops = 3;  // planned per car, from the current lap on
+constexpr int kNoStop = 127;  // the lap of a stop that is not planned: later than any lap or window reaches
+
+enum Compound { kSoft, kMedium, kHard, kCompounds };
+enum Phase { kGreen, kVsc, kSafetyCar, kPhases };
+
+struct Stop {
+    int lap = kNoStop;  // the car comes in at the end of this lap
+    int compound = kSoft;
+};
+
+// Stops in order of lap; the unused ones are at kNoStop.
+struct Plan {
+    Stop stops[kMaxStops];
+};
+
+// A car at the end of the current lap.
+struct Car {
+    int gap_ms = 0;  // to the leader
+    int pace_ms = 0;  // per lap, slower than the reference car on the same tyres
+    int pace_sd_ms = 0;  // uncertainty of pace_ms, drawn once per race
+    int compound = kMedium;
+    int age = 0;  // laps done by the tyres
+    bool out = false;  // retired
+    Plan plan;  // its most likely stops; each race shifts them at random
+};
+
+struct Race {
+    int num_cars = 0;
+    int lap = 0;  // completed
+    int laps = 0;  // race distance
+    Car cars[kMaxCars];
+
+    // A lap on a compound costs offset + wear * (laps done by the tyres).
+    int tyre_offset_ms[kCompounds] = {};
+    int tyre_wear_ms[kCompounds] = {};
+    int tyre_life[kCompounds] = {};  // the longest stint that a plan may have; the rules do not use it
+
+    // Tables of 256 equally likely values.
+    int16_t lap_noise_ms[256] = {};  // each car, each lap
+    int16_t pass_ms[256] = {};  // how much faster than its queue a car must be to pass the one ahead, each lap
+    int16_t pit_delay_ms[256] = {};  // each stop
+    int16_t normal[256] = {};  // standard normal * 1024, for the pace of the day
+    int8_t plan_shift[256] = {};  // laps by which a planned stop moves
+    int8_t sc_laps[256] = {};  // length of a safety car period
+    int8_t vsc_laps[256] = {};
+
+    // By phase: green, virtual safety car, safety car.
+    int pit_loss_ms[kPhases] = {};
+    int follow_gap_ms[kPhases] = {};  // the closest a car follows another across the line
+    int stop_window[kPhases] = {};  // a stop planned within this many laps is made now
+
+    int sc_catch_ms = 0;  // per lap, by a car that closes up to the queue behind the safety car
+    int cover_gap_ms = 0;  // a stop by a car this close behind brings the next stop of the car ahead
+    int cover_laps = 0;    //   forward by this many laps
+
+    // Chances per lap are 1 / span: the event falls on a lap drawn evenly from the next `span` laps. 0: never.
+    int retire_span = 0;  // each car
+    int sc_span = 0;  // a safety car that no retirement in the simulation explains
+    int vsc_span = 0;
+    int sc_per_retirement = 0;  // out of 256
+    int vsc_per_retirement = 0;  // out of 256
+
+    // A safety car or VSC that is already out at the end of the current lap, and the laps it has lasted.
+    int neutral_phase = kGreen;
+    int neutral_laps = 0;
+};
+
+// Times are relative: a car that laps like the reference car on new tyres of zero offset stays where it is. The
+// leader starts at kTimeOrigin, and every running car stays inside [0, kOutTime), so a time fits 21 bits.
+constexpr int kTimeOrigin = 1 << 17;
+constexpr int kOutTime = 1 << 20;  // retired cars come after all others, the last to retire first
+
+constexpr int kMinStint = 5;  // laps between two planned stops, and between the last one and the finish
+
+// Throws std::invalid_argument when a time could leave that range, or a parameter its own.
+void check(const Race& race);
+
+// Moves every pace by the same amount, which changes no race, so that no car can gain on the reference car by its pace.
+void normalize_pace(Race& race);
+
+}  // namespace f1

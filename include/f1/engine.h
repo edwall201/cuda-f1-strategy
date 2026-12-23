@@ -1,0 +1,67 @@
+// The question that every engine answers, and the list of engines.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "f1/race.h"
+
+namespace f1 {
+
+// How does the race of one car end under each of these plans? Race number r has the same luck under every plan (the
+// same safety cars, retirements, lap times and rivals' intentions), so the plans are compared race by race.
+struct Query {
+    Race race;
+    int focus = 0;  // the car that the plans are for
+    std::vector<Plan> plans;  // the first is the one that the others are compared with
+    long long races = 1 << 16;  // per plan
+    long long first_race = 0;  // to extend an earlier run
+    uint64_t seed = 1;
+
+    int threads_per_block = 256;  // GPU
+    int cpu_threads = 0;  // 0: OpenMP's default
+};
+
+struct Tally {
+    long long finish[kMaxCars] = {};  // races in which the car came in this position, from 0
+    long long retired = 0;  // of those, races that it did not finish
+    // Against the first plan, in the same race:
+    long long wins_gained = 0;  // won with this plan only
+    long long wins_lost = 0;  // won with the first plan only
+    long long places = 0;  // positions gained
+    long long places_squared = 0;
+    // Sum over the races of a hash of every car's final time. Two engines with equal checksums simulated the same races.
+    uint64_t checksum = 0;
+
+    void add(const Tally& other);
+};
+
+struct Result {
+    std::vector<Tally> plans;
+    double elapsed_ms = 0.0;  // of the simulation alone: GPU time from events, CPU time from the wall clock
+};
+
+struct Engine {
+    std::string name;
+    std::string description;
+    bool gpu;
+    Result (*run)(const Query&);
+};
+
+const std::vector<Engine>& engines();  // the ones that this build has and this computer can run
+const Engine* find_engine(const std::string& name);
+
+Result run_cpu_ref(const Query& query);
+Result run_cpu_omp(const Query& query);
+
+// One race of cpu_ref lap by lap, for the tests and to make timing data whose true parameters are known.
+struct LapRecord {
+    Phase phase;
+    int time[kMaxCars];  // as in the rules: relative to the reference car, from kOutTime on for a retired car
+    bool stopped[kMaxCars];  // came in at the end of the lap
+    int compound[kMaxCars];  // the tyres the lap was driven on
+};
+std::vector<LapRecord> replay(const Query& query, int plan, long long race_index);
+
+}  // namespace f1
