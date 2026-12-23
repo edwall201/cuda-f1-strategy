@@ -11,28 +11,35 @@ listed too.
 - Default query: Spain 2024 after lap 17, 20 cars, 49 laps to go, 48 plans for Norris (stop at the end of each lap)
 - A "race" is one race under one plan. "ms to 0.1 pp" is the time until the difference between the win probabilities of
   two plans is known to +-0.1 percentage points
-- Timing: median of 5 rounds in one process. The versions were measured as they were written, not all in the same run, and
-  the clock of a laptop GPU depends on its recent load. The final interleaved timing (3 processes x 15 rounds) is still
-  to be done, so read differences of a few percent with care
+- Timing: `scripts/time_engines.ps1` for the summary. All engines take turns for 15 rounds, in 3 processes; a number is the
+  middle one of the 3 medians (`results/speed.csv`). The numbers in the sections are older: medians of 5 rounds, taken when
+  the version was written. The clock of a laptop GPU depends on its recent load, so compare them only within a section
 
 ## Summary
 
 | Version | M races/s | ms to 0.1 pp | What it changes |
 |---|---:|---:|---|
-| `cpu_omp` | 0.32 | 37,603 | the reference on 8 threads |
-| `gpu_v0` | 2.0 | 5,900 | the reference line by line, one thread per race |
-| `gpu_v1` | 7.4-7.7 | 1,628 | a car in 16 bytes, one pass per lap |
-| `gpu_v2` | 13.0 | 923 | the running order in registers |
-| `gpu_v3` | 22.5 | 534 | tables in shared memory |
-| `gpu_warp` | 7.8 | 1,548 | comparison: a warp runs one race, its lanes the cars |
-| `gpu_v4` | 72-76 | 160 | a warp runs one race, its lanes the plans |
-| `gpu_v5` | 83-85 | 143-145 | less arithmetic, less shared memory |
+| `cpu_ref` | 0.074 | 163,250 | the rules as written, one thread |
+| `cpu_omp` | 0.31 | 39,399 | the reference on 8 threads |
+| `cpu_avx2` | 3.9 | 3,118 | the design of v5 on 8 threads, vectors of 8 plans |
+| `cpu_avx512` | 8.1 | 1,486 | the same with 16 plans |
+| `gpu_v0` | 1.6 | 7,464 | the reference line by line, one thread per race |
+| `gpu_v1` | 6.0 | 2,011 | a car in 16 bytes, one pass per lap |
+| `gpu_v2` | 12.4 | 968 | the running order in registers |
+| `gpu_v3` | 21.4 | 563 | tables in shared memory |
+| `gpu_warp` | 8.1 | 1,492 | comparison: a warp runs one race, its lanes the cars |
+| `gpu_v4` | 71.2 | 169 | a warp runs one race, its lanes the plans |
+| `gpu_v5` | 86.5 | 139 | less arithmetic, less shared memory |
 
-`cpu_omp` is scalar code written to be read. It is not a fair measure of what the CPU can do, so the ratio to it says
-little about GPU against CPU. A vectorized CPU engine is planned for that.
+`cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
+design of v5 and uses the whole CPU. Against that, v5 is 10.7 times as fast in these runs, and 9.6 times when each of them
+has the computer for itself (8.9 and 86 M races/s): the CPU slows down when the laptop is warm.
+
+v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They move so much data that they reach the 85 W
+limit too, and on a warm laptop (70 C) their clock falls to about 1,360 MHz.
 
 **Correctness.** Every engine must reproduce the races of `cpu_ref` to the millisecond: `test_exact` compares all tallies
-and a hash of all final times in 15 scenarios, then with other block and launch sizes. All versions pass.
+and a hash of all final times in 16 scenarios, then with other block and launch sizes. All versions pass.
 
 ---
 
@@ -88,6 +95,10 @@ plans meet the same safety cars, retirements and stops at the same time, and can
 **Result:** 3.3x, the largest step after v1. 27.4 lanes are active, the issue rate is 70.9%, and nothing is left in local
 memory. 1,495 warp instructions per lap; 9.5% of the samples wait at the barrier at the end of a race.
 
+**Bug found by a review, not by a test:** the lanes of a warp share the luck of a lap, but nothing made them wait for each
+other before the next lap overwrote it. The results were right only because the compiler happened to bring the lanes
+together in time. A `__syncwarp()` per lap makes it certain, here and in v5. It costs 0.9% in v4 and nothing in v5.
+
 ## v5: less arithmetic, less shared memory
 
 The scarce unit is the integer pipe (compare, min, max, select, logic, shift: 64 lanes per clock and SM), busy 64% of the
@@ -120,3 +131,28 @@ set by the energy per race, so filling idle cycles brings almost nothing. That f
 
 Rejected on paper: simulating the laps before the first stop only once. A safety car can bring a stop forward by up to 15
 laps, so 2,104 of 2,352 lane-laps remain, at most 1.12x before the cost of saving and loading the state.
+
+## cpu_avx2 and cpu_avx512: v5 on the CPU
+
+**Why:** a GPU looks good against slow CPU code. These engines have the design of v5: a vector runs one race under 8 or 16
+plans, its lanes share the luck, a key holds time and car, and one pass over the field keeps the order.
+
+**Result:** 8.0 M races/s with AVX-512 at the first try, 23x `cpu_omp`. Then, on 8 threads:
+
+| Change | AVX2 | AVX-512 | |
+|---|---:|---:|---|
+| First version | 3.86 | 8.04 | |
+| Rare path inlined, instead of a function that copies the state of the queue | 4.28 | 9.11 | +13% |
+| Retirements looked for at every place, not once per lap | 4.13 | 8.85 | no gain, kept for the next step |
+| List of the cars that retire made once per race, not per vector | 4.39 | 9.57 | +5% |
+| Delay of a stop looked up only at a stop | 4.20 | 9.31 | no gain, taken back |
+| Table lookups by shuffles instead of a gather (AVX2 only) | 4.54 | - | +3% |
+
+**Threads:** 2.25, 4.04, 6.14 and 8.94 M races/s on 1, 2, 4 and 8 (AVX-512; 4 cores).
+
+**Where the time goes** (VTune, one thread): 37% in the common case of the pass, 7% in its branch for overtaking, 12% at
+places where a car may stop or retire, 10% each in sorting after stops and in drawing the luck. A vector meets 938 places
+per race; 85 of them take the rare path.
+
+**Correctness:** 26 deliberate mistakes. The tests noticed 25. The last one let a car react to a rival's stop without a
+stop of its own to bring forward, which no scenario had made possible. There is one now.

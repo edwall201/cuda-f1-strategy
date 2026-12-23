@@ -426,7 +426,7 @@ F1_SIMD_NOINLINE void run_lap(const Job& job, const Draws& d, const Lap& lap, Fi
     const I gap = V::set1(lap.gap);
     const I laps_worn = V::set1(f.green * kKeyUnit);
     const I no_pace = V::set1(kPaceBias * kKeyUnit - lap.catch_up);
-    // Nobody has a stop to make this lap unless his state is below this.
+    // Nobody has a stop to make this lap unless their state is below this.
     const int last_window = most(lap.window, lap.focus_window);
     const I due = V::set1(static_cast<int>(static_cast<uint32_t>(lap.number + last_window + 1) << 25));
     const int running = f.running;

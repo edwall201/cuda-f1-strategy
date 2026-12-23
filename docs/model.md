@@ -147,7 +147,7 @@ For wins it is too cautious: cars given 80–90% won 96% ± 4% of the time, and 
 
 ### And the decision itself?
 
-"What if he had stopped earlier?" has no true answer to compare with. The closest thing in the data: two cars that run
+"What if the car had stopped earlier?" has no true answer to compare with. The closest thing in the data: two cars that run
 within a few seconds of each other stop some laps apart, and the gap between them changes by what the earlier stop was
 worth. 999 such pairs from 2024 on (another 153, in which one car lost more than 8 s, say nothing about when to stop):
 
