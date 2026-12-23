@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -97,6 +98,31 @@ void serves_the_page() {
     expect(all, "it can offer every engine, and the race in Spain");
 }
 
+void has_the_port_alone() {
+    std::printf("The port\n");
+    int port = 0;
+    {
+        Served first;
+        port = first.port;
+        bool refused = false;
+        try {
+            f1::LivePage second{F1_WEB_DIR "/index.html"};
+            second.bind(port);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        expect(refused && first.get("/").status == 200, "a second server cannot open it");
+    }
+    bool again = true;
+    try {
+        f1::LivePage next{F1_WEB_DIR "/index.html"};
+        next.bind(port);
+    } catch (const std::runtime_error&) {
+        again = false;
+    }
+    expect(again, "but can as soon as the first one has gone");
+}
+
 void tells_the_state() {
     std::printf("The state of the race\n");
     Served s;
@@ -174,5 +200,5 @@ void refuses_the_rest() {
 }  // namespace
 
 int main() {
-    return testing::run_all(serves_the_page, tells_the_state, runs_the_engines, refuses_the_rest);
+    return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, runs_the_engines, refuses_the_rest);
 }

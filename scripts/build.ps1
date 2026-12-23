@@ -1,12 +1,14 @@
 # Configures, builds and tests the project with MSVC + Ninja.
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-Config Release] [-CpuOnly] [-Clean] [-NoTest]
+#        [-CudaArch 86]   the oldest GPU that it has to run on: 75 for the RTX 20 series, 86 for the 30, 89 for the 40
 
 param(
     [ValidateSet('Release', 'RelWithDebInfo', 'Debug')]
     [string]$Config = 'Release',
     [switch]$CpuOnly,
     [switch]$Clean,
-    [switch]$NoTest
+    [switch]$NoTest,
+    [string]$CudaArch = '86'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,8 +46,8 @@ if ($Clean -and (Test-Path $build)) {
     Remove-Item -Recurse -Force $build
 }
 
-$cuda = if ($CpuOnly) { 'OFF' } else { 'ON' }
-cmake -S $root -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DF1_ENABLE_CUDA=$cuda"
+$cuda = if ($CpuOnly) { @('-DF1_ENABLE_CUDA=OFF') } else { @('-DF1_ENABLE_CUDA=ON', "-DCMAKE_CUDA_ARCHITECTURES=$CudaArch") }
+cmake -S $root -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Config" @cuda
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 cmake --build $build

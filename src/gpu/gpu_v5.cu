@@ -128,6 +128,7 @@ __device__ void set_up_races(uint64_t seed, int focus, uint64_t first_race, int 
 }
 
 __device__ void draw_lap(uint64_t seed, int lap, const Tables& tables, const Entries& all) {
+    __syncwarp();  // until every lane is done with the lap before, which this overwrites
     for (int e = all.lane; e < all.count; e += 32) {
         const int c = e % all.cars;
         Slot& slot = all.slots[e / all.cars];

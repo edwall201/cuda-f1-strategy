@@ -370,9 +370,12 @@ struct LivePage::Impl {
     // Other sites that are open in the browser must not reach the engines: neither by a name that they point to this
     // computer, which shows in Host, nor by a request to it from their pages.
     bool is_own_request(const httplib::Request& request) const {
-        const std::string host = request.get_header_value("Host");
+        std::string host = request.get_header_value("Host");
         const std::string site = request.get_header_value("Sec-Fetch-Site");
         const std::string at = ":" + std::to_string(port);
+        if (port == 80 && host.find(':') == std::string::npos) {
+            host += at;  // which browsers leave out
+        }
         return (host == "127.0.0.1" + at || host == "localhost" + at) &&
                (site.empty() || site == "same-origin" || site == "none");
     }
@@ -401,6 +404,14 @@ LivePage::LivePage(const std::string& page) : impl_(std::make_unique<Impl>()) {
     Impl& i = *impl_;
     i.page = page;
     i.server.set_tcp_nodelay(true);
+    // The defaults of the library let two servers open the same port, and nobody knows which of them answers.
+    i.server.set_socket_options([](socket_t socket) {
+#if defined(_WIN32)
+        httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
+#else
+        httplib::set_socket_opt(socket, SOL_SOCKET, SO_REUSEADDR, 1);  // only: right after another one has closed it
+#endif
+    });
     i.server.set_pre_routing_handler([&i](const httplib::Request& request, httplib::Response& response) {
         if (i.is_own_request(request)) {
             return httplib::Server::HandlerResponse::Unhandled;

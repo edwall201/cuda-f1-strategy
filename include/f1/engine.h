@@ -74,7 +74,7 @@ Result run_gpu_v4(const Query& query);
 Result run_gpu_v5(const Query& query);
 Result run_gpu_warp(const Query& query);
 
-bool gpu_available();
+bool gpu_available();  // one that this build has kernels for
 std::string gpu_name();
 #endif
 

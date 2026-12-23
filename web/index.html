@@ -331,7 +331,7 @@ async function work() {
 
 // Does the next piece of work. False: there is none.
 async function step() {
-  const asked = situation();
+  const asked = situation(), askedAt = changedAt;
   if (JSON.stringify(asked) !== stateKey) {
     state = await get('/api/state', asked);
     stateKey = JSON.stringify(asked);
@@ -366,7 +366,7 @@ async function step() {
     speeds[question.engine] = total.later.races / total.later.ms;  // without the first batch, which is a small one
   }
   add(answer);
-  if (!firstAfter && changedAt) firstAfter = performance.now() - changedAt;
+  if (!firstAfter && changedAt && askedAt === changedAt) firstAfter = performance.now() - changedAt;  // not of an older question
   shown = {state, total, question};
   redraw();
   return true;
@@ -811,6 +811,15 @@ $('stop').addEventListener('input', () => {
   const at = Number($('stop').value);
   tipFor = 'curve';
   chooseStop(hovered = curve.laps.reduce((b, lap) => Math.abs(curve.place(lap) - at) < Math.abs(curve.place(b) - at) ? lap : b, curve.laps[0]));
+});
+// From lap to lap, also to "never", which is more than one step away from the last lap.
+$('stop').addEventListener('keydown', event => {
+  const by = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[event.key];
+  if (!by || !curve) return;
+  event.preventDefault();
+  const {laps, v} = curve, from = want.stop === null ? v.k : nearest(v.plans, want.stop);
+  tipFor = 'curve';
+  chooseStop(hovered = laps[Math.min(Math.max(from + by, 0), laps.length - 1)]);
 });
 $('stop').addEventListener('focus', () => { if (curve && $('stop').matches(':focus-visible')) { tipFor = 'curve'; hovered = curve.laps[curve.v.k]; hover(); } });
 $('stop').addEventListener('blur', noTip);
