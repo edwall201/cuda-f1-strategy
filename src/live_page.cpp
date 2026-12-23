@@ -255,6 +255,7 @@ struct LivePage::Impl {
         const Situation& s = situation(request);
         const Race& race = s.now.race;
         const RaceFile& file = load(s.race);
+        const Planner planner = s.now.planner();
         std::vector<int> order;
         int fastest = 1 << 30;
         for (int c = 0; c < race.num_cars; ++c) {
@@ -298,7 +299,7 @@ struct LivePage::Impl {
                 }
                 json.field("gap_ms", car.gap_ms).field("compound", to_string(static_cast<Compound>(car.compound)));
                 json.field("age", car.age).field("pace_ms", car.pace_ms - fastest);
-                json.field("next_compound", to_string(static_cast<Compound>(next_compound(s.now, c))));
+                json.field("next_compound", to_string(static_cast<Compound>(next_compound(s.now, planner, c))));
                 json.field("chance", chance / 256.0).key("stops");
                 stops(json, car.plans[likely].stops);
             }
@@ -445,6 +446,7 @@ void LivePage::serve() {
 }
 
 void LivePage::stop() {
+    impl_->server.wait_until_ready();  // before that it would not hear it
     impl_->server.stop();
 }
 

@@ -96,6 +96,12 @@ foreach(test rules race_file)
   add_test(NAME ${test} COMMAND test_${test})
 endforeach()
 
+add_executable(test_live_page tests/test_live_page.cpp)
+target_include_directories(test_live_page SYSTEM PRIVATE third_party/httplib)
+target_compile_definitions(test_live_page PRIVATE F1_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
+target_link_libraries(test_live_page PRIVATE f1_live Threads::Threads f1_warnings)
+add_test(NAME live_page COMMAND test_live_page)
+
 # Every other engine against cpu_ref, race by race.
 add_executable(test_exact tests/test_exact.cpp)
 target_link_libraries(test_exact PRIVATE f1_core f1_warnings)

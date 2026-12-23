@@ -424,8 +424,7 @@ std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound) {
     return plans;
 }
 
-int next_compound(const Snapshot& s, int car) {
-    const Planner planner = s.planner();
+int next_compound(const Snapshot& s, const Planner& planner, int car) {
     const Car& now = s.race.cars[car];
     const bool two = s.two_compounds[static_cast<std::size_t>(car)];
     Planner::Choice best = planner.with_stops(1, s.race.lap, now.compound, now.age, two);

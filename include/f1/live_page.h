@@ -22,8 +22,8 @@ public:
 
     // Reserves a port on 127.0.0.1, or any free one for 0, and returns it. Throws if it is taken.
     int bind(int port);
-    void serve();  // until stop() is called from another thread
-    void stop();
+    void serve();  // until another thread calls stop()
+    void stop();   // only if serve() has been called, or is about to be
 
 private:
     struct Impl;

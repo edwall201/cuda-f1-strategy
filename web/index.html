@@ -31,7 +31,7 @@ h2 { font-size: 16px; line-height: 1.35; }
 .note, th, .name { font-size: 13px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; min-width: 0; }
 .columns { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; }
-.columns.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.columns.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); content-visibility: auto; contain-intrinsic-size: auto 860px; }
 [hidden] { display: none !important; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -95,6 +95,7 @@ table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th { font-weight: 400; text-align: left; white-space: nowrap; }
 th, td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); }
 th:last-child, td:last-child { padding-right: 0; }
+#tables td:first-child { white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stops { white-space: nowrap; }
@@ -233,9 +234,10 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
 'use strict';
 
 const MOST_RACES = 2 ** 20;  // for each lap of the stop
-const MOST_MS = 10000;       // or this much work, for a slow engine
+const MOST_MS = 15000;       // or this much work, for a slow engine
 const FIRST_MS = 8;          // the first answer should come within a frame,
-const NEXT_MS = 25;          // and no later one may keep the next change waiting for long
+const NEXT_MS = 25;          // and a later one should not keep the next change waiting
+const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as long for fewer
 
 const goals = {
   win: {button: 'Win', title: 'Win chance', unit: 'of the races won', places: 1, tells: v => `wins ${v} of the races`},
@@ -259,7 +261,8 @@ let changedAt = 0;          // the last move of a control
 let firstAfter = 0;         // ms from there to the first answer
 let bestStop = null, autoGoal = 'win';
 let wake = () => {};
-const speeds = {}, same = {};  // by engine: races per ms, and whether the result was that of cpu_ref
+// By engine: races per ms in the last batch and over many, and whether the result was that of cpu_ref.
+const lately = {}, speeds = {}, same = {};
 
 // ---------------------------------------------------------------- small helpers
 
@@ -309,7 +312,7 @@ function changed() {
   changedAt = performance.now();
   firstAfter = 0;
   comparing = false;
-  showControls();
+  showWants();
   remember();
   wake();
 }
@@ -332,7 +335,8 @@ async function step() {
   if (JSON.stringify(asked) !== stateKey) {
     state = await get('/api/state', asked);
     stateKey = JSON.stringify(asked);
-    showControls();
+    showWants();
+    showCars();
   }
   const car = focus();
   if (!car || car.out) return refuse(stateKey, `${want.car} is no longer in the race after lap ${state.lap}. Choose another driver.`);
@@ -347,12 +351,7 @@ async function step() {
   if (total && finished(total)) return false;
 
   const done = total ? total.races : 0;
-  let races = 256;
-  if (speeds[want.engine]) {
-    const plans = shown ? shown.total.plans.length : 48;
-    races = Math.max(256, Math.round(speeds[want.engine] * (done ? NEXT_MS : FIRST_MS) / plans / 256) * 256);
-  }
-  races = Math.min(races, MOST_RACES - done);
+  const races = Math.min(batch(), MOST_RACES - done);
   let answer;
   try {
     answer = await get('/api/run', {...question, first: done, races});
@@ -360,12 +359,27 @@ async function step() {
     if (error.refused) return refuse(key, `${want.car} on ${question.compound.toLowerCase()} tyres: ${error.message}.`);
     throw error;
   }
+  const batches = answer.races * answer.plans.length;
+  lately[question.engine] = batches / answer.ms;
+  if (total) {
+    total.later = {races: (total.later?.races ?? 0) + batches, ms: (total.later?.ms ?? 0) + answer.ms};
+    speeds[question.engine] = total.later.races / total.later.ms;  // without the first batch, which is a small one
+  }
   add(answer);
-  speeds[want.engine] = answer.races * answer.plans.length / answer.ms;
   if (!firstAfter && changedAt) firstAfter = performance.now() - changedAt;
   shown = {state, total, question};
   redraw();
   return true;
+}
+
+// How many races to ask for next, for each lap of the stop. While a slider moves, the batches stay short: none is longer
+// than all before it. An engine that needs long for the smallest one gets larger ones, or it could not show its speed.
+function batch() {
+  const least = setup.engines.find(engine => engine.name === want.engine).gpu ? LEAST.gpu : LEAST.cpu;
+  const plans = total ? total.plans.length : raceOf(want.race).laps - want.lap;
+  const most = least === LEAST.gpu && total ? Math.max(NEXT_MS, 2 * total.least) : NEXT_MS;
+  const ms = total ? Math.min(total.ms, most) : FIRST_MS;
+  return Math.max(least, Math.round((lately[want.engine] ?? 0) * ms / plans / 256) * 256);
 }
 
 function refuse(key, reason) {
@@ -376,9 +390,10 @@ function refuse(key, reason) {
 
 function add(answer) {
   if (!total) {
-    total = {...answer, first: performance.now()};
+    total = {...answer, least: answer.ms};
     return;
   }
+  total.least = Math.min(total.least, answer.ms);
   total.races += answer.races;
   total.ms += answer.ms;
   total.plans.forEach((plan, k) => {
@@ -463,8 +478,9 @@ function conclusion(v) {
   while (to + 1 < plans.length && lapOf(plans[to + 1]) < Infinity && all[best].gain - all[to + 1].gain < least) ++to;
   const margin = goal === 'place' ? '0.05 places' : 'half a percentage point';
   if (from === 0) {
-    const wait = to > 0 ? ` Waiting until lap ${lapOf(plans[to])} costs less than ${margin}.` : '';
-    return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`, `${says(0)}, and no later lap is clearly better.${wait}`];
+    if (to === 0) return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`, `${says(0)}, and ${text(goal, all[1].value)} ${lapOf(plans[1]) < Infinity ? 'one lap later' : 'without a stop'}.`];
+    return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`,
+            `${says(0)}, and no later lap is clearly better. Waiting until lap ${lapOf(plans[to])} costs less than ${margin}.`];
   }
   const range = to > from ? ` Laps ${lapOf(plans[from])} to ${lapOf(plans[to])} are within ${margin} of the best.` : '';
   return [lapOf(plans[best]) === Infinity ? 'Stay out to the end.' : `Stay out until lap ${lapOf(plans[best])}.`,
@@ -473,7 +489,7 @@ function conclusion(v) {
 
 // ---------------------------------------------------------------- drawing
 
-const domains = {};
+const domains = {}, widths = {curve: 700, places: 380};
 
 function niceStep(raw) {
   const power = 10 ** Math.floor(Math.log10(raw));
@@ -535,7 +551,7 @@ const legend = (id, items) => $(id).replaceChildren(...items.map(([mark, words])
 let curve;  // how the last curve was drawn: its scales, for the pointer
 
 function drawCurve(v) {
-  const {goal, plans, all, best, k} = v, box = $('curve'), width = box.clientWidth, height = width < 520 ? 250 : 330;
+  const {goal, plans, all, best, k} = v, box = $('curve'), width = widths.curve, height = width < 520 ? 250 : 330;
   $('curve-title').textContent = `${goals[goal].title} by lap of the stop`;
 
   // Laps are evenly spaced; "never" stands apart from them.
@@ -581,7 +597,7 @@ function drawCurve(v) {
       const from = x(laps[run[0]]) - 5, to = x(laps[run[run.length - 1]]) + 5, more = plans[run[0]].stops.length - 1;
       picture.append(svg('path', {d: `M${from} 24 v-5 H${to} v5`, fill: 'none', stroke: 'var(--axis)'}));
       const start = run === runs[0] ? 0 : from;  // to the left of the first run there is room for its words
-      const words = (more ? [`then ${more} more stop${more > 1 ? 's' : ''}`, `${more} more`] : ['then to the end', 'to the end']).find(w => 6.4 * w.length < to - start);
+      const words = (more ? [`then ${more} more stop${more > 1 ? 's' : ''}`, `then ${more} stop${more > 1 ? 's' : ''}`] : ['then to the end', 'to the end']).find(w => 6.4 * w.length < to - start);
       const middle = words && 6.4 * words.length < to - from;
       if (words) picture.append(svg('text', {x: middle ? (from + to) / 2 : to, y: 12, 'text-anchor': middle ? 'middle' : 'end'}, words));
     }
@@ -590,7 +606,7 @@ function drawCurve(v) {
     const edge = (i, side) => `${x(laps[i])},${y(all[i].value + side * all[i].error)}`;
     picture.append(svg('polygon', {points: [...run.map(i => edge(i, 1)), ...run.toReversed().map(i => edge(i, -1))].join(' '), fill: 'var(--chosen)', opacity: 0.14}));
   }
-  const yNow = y(all[0].value);
+  const yNow = y(all[0].value), labels = [];
   picture.append(svg('line', {x1: left, x2: width - right, y1: yNow, y2: yNow, stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}));
   const dot = (i, r, color) => svg('circle', {cx: at(i)[0], cy: at(i)[1], r, fill: color, stroke: 'var(--surface)', 'stroke-width': 2});
   for (const run of runs) {
@@ -598,13 +614,6 @@ function drawCurve(v) {
     picture.append(svg('polyline', {points: run.map(i => at(i).join()).join(' '), fill: 'none', stroke: 'var(--chosen)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
   }
   if (laps[laps.length - 1] === Infinity) picture.append(dot(laps.length - 1, 5, 'var(--chosen)'));
-
-  // The name of the dashed line goes to its right end, on the side where the curve is not.
-  const near = all.slice(-Math.ceil(all.length / 3)).filter((_, i) => laps[laps.length - Math.ceil(all.length / 3) + i] < Infinity);
-  const above = near.reduce((sum, m) => sum + y(m.value) - yNow, 0) >= 0;
-  if (plans.length > 1) {
-    picture.append(svg('text', {class: 'halo', x: width - right, y: yNow + (above ? -7 : 16), 'text-anchor': 'end'}, `${shortName(v, 0)}: ${text(goal, all[0].value)}`));
-  }
 
   // What the car did in the real race.
   const real = shown.state.cars.find(car => car.code === v.code).raced;
@@ -614,19 +623,32 @@ function drawCurve(v) {
     picture.append(svg('path', {d: `M${cx} ${bottom - 10} l5 9 h-10 z`, fill: 'var(--ink)', stroke: 'var(--surface)', 'stroke-width': 1.5}));
   }
 
+  // The name of a point: above a peak, and beside the curve where it is steep.
   const label = (i, words) => {
-    const [cx, cy] = at(i), anchor = cx < left + 50 ? 'start' : cx > width - right - 50 ? 'end' : 'middle';
-    return svg('text', {class: 'strong', x: anchor === 'start' ? Math.max(cx - 8, left + 2) : anchor === 'end' ? Math.min(cx + 8, width - right) : cx, y: Math.max(cy - 13, top - 12), 'text-anchor': anchor}, words);
+    const [cx, cy] = at(i), long = 6.8 * words.length, height = Math.max(cy - 13, top - 12);
+    const falls = laps[i] === Infinity ? 0 : y(all[Math.min(i + 1, all.length - 1)].value) - y(all[Math.max(i - 1, 0)].value);
+    let x0 = falls > 5 ? cx + 6 : falls < -5 ? cx - 6 - long : cx - long / 2;
+    x0 = Math.max(left + 2, Math.min(x0, width - right - long));
+    labels.push({y: height, right: x0 + long});
+    return svg('text', {class: 'strong', x: x0 + long / 2, y: height, 'text-anchor': 'middle'}, words);
   };
   const [cx, cy] = at(k);
   picture.append(svg('line', {x1: cx, x2: cx, y1: cy, y2: height, stroke: 'var(--chosen)', 'stroke-width': 1.5}));
   if (Math.abs(at(best)[0] - cx) > 110 && best !== k) picture.append(dot(best, 4, 'var(--chosen)'), label(best, `best: ${shortName(v, best)}`));
   picture.append(dot(k, 7, 'var(--chosen)'), label(k, `${k === best && plans.length > 1 ? 'best: ' : ''}${shortName(v, k)}, ${text(goal, all[k].value)}`));
+  // The name of the dashed line goes to its right end, on the side where the curve is not.
+  if (plans.length > 1) {
+    const words = `${shortName(v, 0)}: ${text(goal, all[0].value)}`, last = Math.ceil(all.length / 3);
+    const above = all.slice(-last).reduce((sum, m) => sum + y(m.value) - yNow, 0) >= 0;
+    const free = d => labels.every(label => Math.abs(label.y - yNow - d) > 14 || label.right < width - right - 6.8 * words.length);
+    const d = (above ? [-7, 16] : [16, -7]).find(free);
+    if (d) picture.append(svg('text', {class: 'halo', x: width - right, y: yNow + d, 'text-anchor': 'end'}, words));
+  }
   const cross = svg('line', {y1: top, y2: bottom, stroke: 'var(--ink-2)', visibility: 'hidden'});
   picture.append(cross);
   box.replaceChildren(picture);
 
-  curve = {v, x, laps, top, cross, place};
+  curve = {v, x, laps, top, bottom, at, cross, place};
   const slider = $('stop'), thumb = 22;
   slider.max = span;
   slider.value = place(laps[k]);
@@ -638,7 +660,7 @@ function drawCurve(v) {
   legend('curve-legend', [
     [key(svg('rect', {x: 1, y: 0, width: 20, height: 12, fill: 'var(--chosen)', opacity: 0.14}), line({stroke: 'var(--chosen)', 'stroke-width': 2})),
      `± two standard errors of the difference ${isNow(v, 0) ? 'to stopping now' : `to ${shortName(v, 0)}`}`],
-    [key(line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'})), shortName(v, 0)],
+    [key(line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'})), `${shortName(v, 0)}: ${text(goal, all[0].value)}`],
     ...(next ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
   const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
   const broken = runs.length > 1 ? ' The line breaks where the number of later stops changes.' : '';
@@ -663,7 +685,7 @@ function drawChoice(v) {
 let places, atPlace = 0;
 
 function drawPlaces(v) {
-  const {plans, k, code} = v, n = v.races, box = $('places'), width = box.clientWidth, height = 190;
+  const {plans, k, code} = v, n = v.races, box = $('places'), width = widths.places, height = 190;
   const left = 36, right = 2, top = 8, bottom = height - 20;
   const chosen = plans[k].finish.map(times => 100 * times / n), now = plans[0].finish.map(times => 100 * times / n);
   $('places-title').textContent = `Where ${code} finishes`;
@@ -738,14 +760,15 @@ function noTip() {
 
 function hover() {
   if (tipFor !== 'curve' || hovered === null || !curve) return;
-  const {v, x, laps, top, cross} = curve, i = nearest(v.plans, hovered), m = v.all[i];
+  const {v, x, laps, top, bottom, at, cross} = curve, i = nearest(v.plans, hovered), m = v.all[i];
   cross.setAttribute('x1', x(laps[i]));
   cross.setAttribute('x2', x(laps[i]));
   cross.setAttribute('visibility', 'visible');
   const later = v.plans[i].stops.slice(1);
-  tip($('curve'), x(laps[i]), top, [stopName(v, i), ...(later.length ? [', then ', ...stopList(later)] : [])], [
+  const [, cy] = at(i), high = cy - top < (bottom - top) / 2;  // the tooltip goes where the curve is not
+  tip($('curve'), x(laps[i]), high ? Math.max(cy + 14, bottom - 135) : top, [stopName(v, i), ...(later.length ? [', then ', ...stopList(later)] : [])], [
     ...Object.keys(goals).map(goal => [null, text(goal, measure(goal, i).value), goals[goal].button === 'Place' ? 'mean place' : goals[goal].button]),
-    ...(i ? [[null, gainText(v.goal, m), `${v.goal === 'place' ? 'places' : '% points'} ${against(v)}`]] : [])]);
+    ...(i ? [[null, gainText(v.goal, m), against(v)]] : [])]);
 }
 function lapUnder(event) {
   const px = event.clientX - $('curve').getBoundingClientRect().left;
@@ -829,7 +852,7 @@ async function compare() {
   let reference = null, equal = 0, tried = 0;
   for (const name in same) delete same[name];
   try {
-    for (const {name} of setup.engines) {
+    for (const {name, gpu} of setup.engines) {
       words.textContent = `${name} …`;
       await get('/api/run', {...question, engine: name, first: 0, races: 256});  // wakes it up
       if (!comparing) break;
@@ -838,8 +861,8 @@ async function compare() {
       same[name] = answer.checksum === reference;
       ++tried;
       equal += same[name];
-      if (comparing && answer.ms < 40) answer = await get('/api/run', {...question, engine: name, first: 0, races: 16 * races});  // too short to time
-      speeds[name] = answer.races * answer.plans.length / answer.ms;
+      if (comparing && (gpu || answer.ms < 100)) answer = await get('/api/run', {...question, engine: name, first: 0, races: 16 * races});  // to time it
+      speeds[name] = lately[name] = answer.races * answer.plans.length / answer.ms;
       drawEngines();
       if (!comparing) break;
     }
@@ -866,7 +889,7 @@ function showGoal(goal) {
   check('goal', goal);
 }
 
-function showControls() {
+function showWants() {
   const race = raceOf(want.race), at = race.known_laps.indexOf(want.lap);
   $('race').value = want.race;
   $('lap').max = race.known_laps.length - 1;
@@ -877,7 +900,11 @@ function showControls() {
   $('wear-text').textContent = `${want.wear}%`;
   check('track', want.track);
   check('engine-rows', want.engine);
-  if (!state) return;
+  if (state) check('tyre', want.tyre ?? focus()?.next_compound);
+}
+
+// The cars of a new state, or another car to look at. This is most of the page: not for every move of a slider.
+function showCars() {
   const code = want.car, phase = {green: 'green', vsc: 'virtual safety car', sc: 'safety car'}[state.phase];
   $('track').querySelector('.minor').textContent = want.track === 'as_it_was' ? `: ${phase}` : '';
   const running = state.cars.filter(car => !car.out);
@@ -885,7 +912,6 @@ function showControls() {
   if (!running.some(car => car.code === code)) options.unshift(html('option', {value: code}, `${code} (out)`));
   $('car').replaceChildren(...options);
   $('car').value = code;
-  check('tyre', want.tyre ?? focus()?.next_compound);
   drawOrder();
 }
 
@@ -913,6 +939,7 @@ function anew() {  // another car or race: nothing that was chosen for the last 
 function chooseCar(code) {
   want.car = code;
   anew();
+  if (state) showCars();
   changed();
 }
 function chooseRace(name, lap) {
@@ -978,11 +1005,15 @@ async function begin() {
   $('wear').addEventListener('input', () => { want.wear = Number($('wear').value); changed(); });
   $('compare').addEventListener('click', compare);
   $('numbers').addEventListener('toggle', redraw);
-  addEventListener('hashchange', () => { recall(); changed(); });
+  addEventListener('hashchange', () => { recall(); if (state) showCars(); changed(); });
   document.addEventListener('visibilitychange', () => wake());
-  new ResizeObserver(redraw).observe($('curve'));
+  const sizes = new ResizeObserver(entries => {
+    for (const {target, contentRect} of entries) widths[target.id] = contentRect.width;
+    redraw();
+  });
+  for (const id of ['curve', 'places']) sizes.observe($(id));
   recall();
-  showControls();
+  showWants();
   work();
 }
 begin();

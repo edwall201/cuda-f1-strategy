@@ -73,8 +73,9 @@ void prepare(Snapshot& s);
 // on a single compound, which the regulations forbid, are left out.
 std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound);
 
-// The tyres that the best plan for a car changes to at its next stop.
-int next_compound(const Snapshot& s, int car);
+// The tyres that the best plan for a car changes to at its next stop. To ask for many cars, make s.planner() only once.
+int next_compound(const Snapshot& s, const Planner& planner, int car);
+inline int next_compound(const Snapshot& s, int car) { return next_compound(s, s.planner(), car); }
 
 // The race file with this name: races/laps/<name>.txt, which has every lap, or else races/<name>.txt. A path to a file
 // is returned as it is.
