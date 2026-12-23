@@ -87,6 +87,13 @@ std::vector<Scenario> scenarios(bool quick) {
         }
     }
 
+    // Behind the safety car the queue gets longer than a stop, so cars come out of the pits ahead of several others.
+    f1::Race shuffle = busy_race(20, 10, 55);
+    shuffle.sc_span = 40;
+    shuffle.follow_gap_ms[f1::kSafetyCar] = 3500;
+    shuffle.pit_loss_ms[f1::kSafetyCar] = 3000;
+    add("stops that gain places", query(shuffle, 6, thin_out(every_lap(shuffle, f1::kHard), 13), 30000));
+
     f1::Race never = busy_race(20, 12, 60);
     never.retire_span = never.sc_span = never.vsc_span = 0;
     std::fill(std::begin(never.pass_ms), std::end(never.pass_ms), static_cast<int16_t>(30000));
