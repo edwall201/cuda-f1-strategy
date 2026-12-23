@@ -48,6 +48,13 @@ class Race:
         return out
 
     @property
+    def stint(self):
+        """[car][lap] how many stops the car had made before the lap."""
+        out = np.zeros_like(self.pits, dtype=int)
+        out[:, 1:] = np.cumsum(self.pits, axis=1)[:, :-1]
+        return out
+
+    @property
     def wet(self):
         return bool((self.compound == WET).any())
 
@@ -147,25 +154,41 @@ def load(name):
                 pits[c, l["lap_number"] - 1] = True
 
     # The official time of lap 1 runs from the start signal; OpenF1's starts when the car moves.
-    for c, number in enumerate(numbers):
-        driver = by_number.get(number, {}).get("Driver", {}).get("driverId")
-        if driver in lap1:
-            duration[c, 1] = lap1[driver]
-    start = np.nanmedian(began[:, 2] - duration[:, 1] / 1000)
+    row_of_driver = {by_number[k]["Driver"]["driverId"]: c for k, c in row.items() if k in by_number}
+    for driver, ms in lap1.items():
+        if driver in row_of_driver:
+            duration[row_of_driver[driver], 1] = ms
+    for page in sorted(folder.glob("jolpica_laps_*.json")):  # laps that OpenF1 does not have
+        for part in _load(folder, page.stem)["MRData"]["RaceTable"]["Races"]:
+            for lap in part["Laps"]:
+                for t in lap["Timings"]:
+                    c, l = row_of_driver.get(t["driverId"]), int(lap["number"])
+                    if c is not None and l <= total and np.isnan(duration[c, l]):
+                        duration[c, l] = _lap_time_ms(t["time"])
 
     time = np.full((n, total + 1), np.nan)
+    time[:, 0] = 0.0
     for c, r in enumerate(results):
-        t = 0.0
-        time[c, 0] = 0.0
+        laps = np.arange(1, r["number_of_laps"] + 1)
+        time[c, laps] = np.cumsum(duration[c, laps])
+    # The start on OpenF1's clock, which also places a lap without a time: it ends when the next one begins. That is
+    # good to a few ms.
+    start = np.nanmedian(began[:, 2:total + 1] - time[:, 1:total] / 1000)
+    for c, r in enumerate(results):
         for lap in range(1, r["number_of_laps"] + 1):
-            d = duration[c, lap]
-            if np.isnan(d):  # from the start of the next lap, which is good to a few ms
-                d = 1000 * (began[c, lap + 1] - start) - t
-            t += d
-            time[c, lap] = t
+            if np.isnan(time[c, lap]):
+                d = duration[c, lap]
+                time[c, lap] = 1000 * (began[c, lap + 1] - start) if np.isnan(d) else time[c, lap - 1] + d
+        if np.isnan(time[c, r["number_of_laps"]]) and isinstance(r["duration"], (int, float)):
+            time[c, r["number_of_laps"]] = 1000 * r["duration"]
 
     leader_time = np.nanmin(np.where(np.isnan(time), np.inf, time), axis=0)
     neutral = _neutral_periods(_load(folder, "race_control"), start, leader_time[1:])
+    # Some red flags are missing from the messages, but nothing else makes the leader's lap take this long.
+    leader_lap = np.diff(leader_time)
+    for lap in np.flatnonzero(leader_lap > 5 * np.median(leader_lap)):
+        if not any(p == RED for p, _, _ in neutral):
+            neutral.append((RED, leader_time[lap], leader_time[lap + 1]))
 
     def phase_at(ms):
         found = [p for p, first, last in neutral if first <= ms <= last]

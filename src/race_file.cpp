@@ -1,0 +1,428 @@
+#include "f1/race_file.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+namespace f1 {
+namespace {
+
+double normal_quantile(double p) {
+    double lo = -9.0;
+    double hi = 9.0;
+    for (int i = 0; i < 80; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (0.5 * std::erfc(-mid / std::sqrt(2.0)) < p ? lo : hi) = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+// One line of the file, read word by word.
+class Line {
+public:
+    Line(const std::string& text, const std::string& where) : in_(text), where_(where) {}
+
+    [[noreturn]] void fail(const std::string& what) const { throw std::runtime_error(where_ + ": " + what); }
+
+    std::string word() {
+        std::string w;
+        if (!(in_ >> w)) {
+            fail("the line ends too early");
+        }
+        return w;
+    }
+
+    double number(const std::string& text) const {
+        std::size_t used = 0;
+        double v = 0.0;
+        try {
+            v = std::stod(text, &used);
+        } catch (const std::exception&) {
+            used = 0;
+        }
+        if (used != text.size() || !std::isfinite(v)) {
+            fail("not a number: " + text);
+        }
+        return v;
+    }
+
+    int integer() { return static_cast<int>(std::lround(number(word()))); }
+
+    std::string rest() {
+        std::string text;
+        std::getline(in_ >> std::ws, text);
+        return text;
+    }
+
+    // "a:b c:d ..."
+    std::vector<std::pair<double, double>> pairs() {
+        std::vector<std::pair<double, double>> out;
+        for (std::string w; in_ >> w;) {
+            const std::string::size_type colon = w.find(':');
+            if (colon == std::string::npos) {
+                fail("expected a:b instead of " + w);
+            }
+            out.emplace_back(number(w.substr(0, colon)), number(w.substr(colon + 1)));
+        }
+        if (out.empty()) {
+            fail("the table is empty");
+        }
+        return out;
+    }
+
+private:
+    std::istringstream in_;
+    std::string where_;
+};
+
+template <typename T>
+T checked(Line& line, double value) {
+    const long long v = std::llround(value);
+    if (v < std::numeric_limits<T>::min() || v > std::numeric_limits<T>::max()) {
+        line.fail("value out of range in a table");
+    }
+    return static_cast<T>(v);
+}
+
+// level:value, the quantile function at some levels from 0 to 1.
+template <typename T>
+void read_quantiles(Line& line, T (&table)[256]) {
+    const auto knots = line.pairs();
+    if (knots.front().first != 0.0 || knots.back().first != 1.0) {
+        line.fail("the quantiles must run from 0 to 1");
+    }
+    std::size_t k = 0;
+    for (int i = 0; i < 256; ++i) {
+        const double level = (i + 0.5) / 256.0;
+        while (knots[k + 1].first < level) {
+            ++k;
+        }
+        const double width = knots[k + 1].first - knots[k].first;
+        const double t = width > 0.0 ? (level - knots[k].first) / width : 1.0;
+        table[i] = checked<T>(line, knots[k].second + t * (knots[k + 1].second - knots[k].second));
+    }
+}
+
+// value:weight, a distribution over whole numbers.
+void read_weights(Line& line, int8_t (&table)[256]) {
+    const auto values = line.pairs();
+    double total = 0.0;
+    for (const auto& v : values) {
+        if (v.second < 0.0) {
+            line.fail("a weight is negative");
+        }
+        total += v.second;
+    }
+    if (!(total > 0.0)) {
+        line.fail("the weights add up to 0");
+    }
+    std::size_t k = 0;
+    double sum = values[0].second;
+    for (int i = 0; i < 256; ++i) {
+        while (sum < total * (i + 0.5) / 256.0 && k + 1 < values.size()) {
+            sum += values[++k].second;
+        }
+        table[i] = checked<int8_t>(line, values[k].first);
+    }
+}
+
+// The best plan for each number of stops, and how likely the team is to choose it.
+void make_plans(const Snapshot& s, const Planner& planner, Car& car, bool two_compounds) {
+    const int extra = s.stop_extra(s.race.lap);
+    if (s.stop_spread_ms == 0) {
+        car.follow(planner.plan(s.race.lap, car.compound, car.age, two_compounds, extra));
+        return;
+    }
+    Planner::Choice choices[kMaxStops + 1];
+    double cheapest = 1e30;
+    for (int k = 0; k <= kMaxStops; ++k) {
+        choices[k] = planner.with_stops(k, s.race.lap, car.compound, car.age, two_compounds);
+        choices[k].cost += static_cast<long long>(k) * extra;
+        cheapest = std::min(cheapest, static_cast<double>(choices[k].cost));
+    }
+    double weights[kMaxStops + 1];
+    double total = 0.0;
+    for (int k = 0; k <= kMaxStops; ++k) {
+        weights[k] = std::exp((cheapest - static_cast<double>(choices[k].cost)) / s.stop_spread_ms);
+        total += weights[k];
+    }
+    double sum = 0.0;
+    for (int k = 0; k <= kMaxStops; ++k) {
+        sum += weights[k];
+        car.plan_end[k] = static_cast<int>(std::lround(256.0 * sum / total));
+        const bool used = car.plan_end[k] > (k == 0 ? 0 : car.plan_end[k - 1]);
+        car.plans[k] = used ? choices[k].plan : Plan{};
+    }
+}
+
+void finish(Snapshot& s, const std::string& where) {
+    Race& race = s.race;
+    race.num_cars = static_cast<int>(s.codes.size());
+    try {
+        const Planner planner = s.planner();
+        for (int c = 0; c < race.num_cars; ++c) {
+            if (!race.cars[c].out && !s.given_plan[static_cast<std::size_t>(c)]) {
+                make_plans(s, planner, race.cars[c], s.two_compounds[static_cast<std::size_t>(c)]);
+            }
+        }
+        for (int lap = 1; lap < race.laps; ++lap) {
+            const auto order = planner.to_finish(lap);
+            race.sc_compound[lap][0] = static_cast<int8_t>(order[0]);
+            race.sc_compound[lap][1] = static_cast<int8_t>(order[1]);
+        }
+        normalize_pace(race);
+        check(race);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(where + ", lap " + std::to_string(race.lap) + ": " + e.what());
+    }
+}
+
+}  // namespace
+
+const char* to_string(Compound c) {
+    const char* const names[] = {"SOFT", "MEDIUM", "HARD"};
+    return names[c];
+}
+
+const char* to_string(Phase p) {
+    const char* const names[] = {"green", "vsc", "sc"};
+    return names[p];
+}
+
+int parse_compound(const std::string& name) {
+    for (int c = 0; c < kCompounds; ++c) {
+        const std::string full = to_string(static_cast<Compound>(c));
+        if (name == full || name == full.substr(0, 1)) {
+            return c;
+        }
+    }
+    return -1;
+}
+
+int Snapshot::stop_extra(int lap) const {
+    return stop_extra_ms + stop_extra_rise_ms * (2 * lap - race.laps) / (2 * race.laps);
+}
+
+int Snapshot::car(const std::string& code) const {
+    const auto it = std::find(codes.begin(), codes.end(), code);
+    return it == codes.end() ? -1 : static_cast<int>(it - codes.begin());
+}
+
+RaceFile load_race(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) {
+        throw std::runtime_error("cannot open " + path);
+    }
+    return read_race(in, path);
+}
+
+RaceFile read_race(std::istream& in, const std::string& path) {
+    RaceFile file;
+    Snapshot common;  // what all laps share
+    for (int i = 0; i < 256; ++i) {
+        common.race.normal[i] = static_cast<int16_t>(std::lround(1024.0 * normal_quantile((i + 0.5) / 256.0)));
+        common.race.sc_age[i] = 127;
+    }
+    Snapshot* current = nullptr;
+    int number = 0;
+    std::string where;
+    for (std::string text; std::getline(in, text);) {
+        ++number;
+        text = text.substr(0, text.find('#'));
+        if (text.find_first_not_of(" \t\r") == std::string::npos) {
+            continue;
+        }
+        where = path + ":" + std::to_string(number);
+        Line line(text, where);
+        const std::string key = line.word();
+        Race& race = (current != nullptr ? current : &common)->race;
+        const auto by_phase = [&](int (&out)[kPhases]) {
+            for (int& v : out) {
+                v = line.integer();
+            }
+        };
+        if (key == "race") {
+            file.name = line.word();
+        } else if (key == "title") {
+            file.title = line.rest();
+        } else if (key == "date") {
+            file.date = line.word();
+        } else if (key == "laps") {
+            file.laps = race.laps = line.integer();
+        } else if (key == "stop_cost") {
+            (current != nullptr ? current : &common)->stop_cost_ms = line.integer();
+        } else if (key == "stop_choice") {
+            Snapshot& s = current != nullptr ? *current : common;
+            s.stop_extra_ms = line.integer();
+            s.stop_extra_rise_ms = line.integer();
+            s.stop_spread_ms = line.integer();
+        } else if (key == "sc_age") {
+            read_quantiles(line, race.sc_age);
+        } else if (key == "lap_noise") {
+            read_quantiles(line, race.lap_noise_ms);
+        } else if (key == "pass") {
+            read_quantiles(line, race.pass_ms);
+        } else if (key == "pit_delay") {
+            read_quantiles(line, race.pit_delay_ms);
+        } else if (key == "plan_shift") {
+            read_weights(line, race.plan_shift);
+        } else if (key == "sc_laps") {
+            read_weights(line, race.sc_laps);
+        } else if (key == "vsc_laps") {
+            read_weights(line, race.vsc_laps);
+        } else if (key == "pit_loss") {
+            by_phase(race.pit_loss_ms);
+        } else if (key == "follow_gap") {
+            by_phase(race.follow_gap_ms);
+        } else if (key == "stop_window") {
+            by_phase(race.stop_window);
+        } else if (key == "focus_window") {
+            by_phase(race.focus_window);
+        } else if (key == "sc_catch") {
+            race.sc_catch_ms = line.integer();
+        } else if (key == "cover") {
+            race.cover_gap_ms = line.integer();
+            race.cover_laps = line.integer();
+        } else if (key == "spans") {
+            race.retire_span = line.integer();
+            race.sc_span = line.integer();
+            race.vsc_span = line.integer();
+        } else if (key == "per_retirement") {
+            race.sc_per_retirement = line.integer();
+            race.vsc_per_retirement = line.integer();
+        } else if (key == "lap") {
+            if (current != nullptr) {
+                finish(*current, path);
+            }
+            const int lap = line.integer();
+            current = &(file.after_lap[lap] = common);
+            current->race.lap = lap;
+        } else if (current == nullptr) {
+            line.fail("unknown item, or one that belongs after a lap: " + key);
+        } else if (key == "phase") {
+            const std::string phase = line.word();
+            const int p = phase == "green" ? kGreen : phase == "vsc" ? kVsc : phase == "sc" ? kSafetyCar : -1;
+            if (p < 0) {
+                line.fail("unknown phase " + phase);
+            }
+            race.neutral_phase = p;
+            race.neutral_laps = line.integer();
+        } else if (key == "tyre") {
+            const std::string name = line.word();
+            const int c = parse_compound(name);
+            if (c < 0) {
+                line.fail("unknown compound " + name);
+            }
+            race.tyre_offset_ms[c] = line.integer();
+            race.tyre_wear_ms[c] = line.integer();
+            race.tyre_life[c] = line.integer();
+        } else if (key == "car") {
+            const std::size_t c = current->codes.size();
+            if (c == kMaxCars) {
+                line.fail("more than 22 cars");
+            }
+            current->codes.push_back(line.word());
+            const std::string gap = line.word();
+            Car& car = race.cars[c];
+            bool two = false;
+            if (gap == "out") {
+                car.out = true;
+            } else {
+                car.gap_ms = static_cast<int>(std::lround(line.number(gap)));
+                const std::string name = line.word();
+                car.compound = parse_compound(name);
+                if (car.compound < 0) {
+                    line.fail("unknown compound " + name);
+                }
+                car.age = line.integer();
+                two = line.integer() >= 2;
+                car.pace_ms = line.integer();
+                car.pace_sd_ms = line.integer();
+            }
+            current->two_compounds.push_back(two);
+            current->given_plan.push_back(false);
+        } else if (key == "stops") {
+            const std::string code = line.word();
+            const int c = current->car(code);
+            if (c < 0) {
+                line.fail("no car " + code + " above this line");
+            }
+            current->given_plan[static_cast<std::size_t>(c)] = true;
+            std::istringstream stops(line.rest());
+            std::string lap;
+            std::string name;
+            Plan plan;
+            for (int k = 0; stops >> lap >> name; ++k) {
+                const int compound = parse_compound(name);
+                if (k == kMaxStops || compound < 0) {
+                    line.fail("expected up to three times a lap and a compound");
+                }
+                plan.stops[k] = {static_cast<int>(std::lround(line.number(lap))), compound};
+            }
+            race.cars[c].follow(plan);
+        } else {
+            line.fail("unknown item " + key);
+        }
+    }
+    if (current == nullptr) {
+        throw std::runtime_error(path + ": no lap to start from");
+    }
+    finish(*current, path);
+    return file;
+}
+
+std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound) {
+    const Planner planner = s.planner();
+    const Car& now = s.race.cars[car];
+    const bool two = s.two_compounds[static_cast<std::size_t>(car)];
+    std::vector<Plan> plans;
+    for (int lap = s.race.lap + 1; lap < s.race.laps; ++lap) {
+        const Plan plan = planner.plan_with_stop(lap, now.compound, compound, two, s.stop_extra(lap));
+        bool legal = two;
+        for (const Stop& stop : plan.stops) {
+            legal = legal || (stop.lap != kNoStop && stop.compound != now.compound);
+        }
+        if (legal) {
+            plans.push_back(plan);
+        }
+    }
+    if (two) {
+        plans.push_back({});
+    }
+    return plans;
+}
+
+int next_compound(const Snapshot& s, int car) {
+    const Planner planner = s.planner();
+    const Car& now = s.race.cars[car];
+    const bool two = s.two_compounds[static_cast<std::size_t>(car)];
+    Planner::Choice best = planner.with_stops(1, s.race.lap, now.compound, now.age, two);
+    for (int k = 2; k <= kMaxStops; ++k) {
+        Planner::Choice more = planner.with_stops(k, s.race.lap, now.compound, now.age, two);
+        more.cost += static_cast<long long>(k - 1) * s.stop_extra(s.race.lap);
+        if (more.cost < best.cost) {
+            best = more;
+        }
+    }
+    if (best.plan.stops[0].lap != kNoStop) {
+        return best.plan.stops[0].compound;
+    }
+    const auto order = planner.to_finish(s.race.lap);  // too close to the finish for a plan
+    return order[0] != now.compound ? order[0] : order[1];
+}
+
+std::string find_race(const std::string& name) {
+    for (const std::string& path : {std::string(F1_RACE_DIR) + "/laps/" + name + ".txt",
+                                    std::string(F1_RACE_DIR) + "/" + name + ".txt", name}) {
+        if (std::ifstream(path)) {
+            return path;
+        }
+    }
+    throw std::runtime_error("no race file for " + name + ": make one with calibrate/fit.py");
+}
+
+}  // namespace f1

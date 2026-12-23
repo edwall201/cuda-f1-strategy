@@ -78,12 +78,13 @@ inline f1::Race quiet_race(int cars, int lap, int laps) {
     }
     race.pit_loss_ms[f1::kGreen] = 20000;
     race.pit_loss_ms[f1::kVsc] = 13000;
-    race.pit_loss_ms[f1::kSafetyCar] = 36000;
+    race.pit_loss_ms[f1::kSafetyCar] = 11000;
     race.sc_catch_ms = 25000;
     set_normal(race.normal, 1024.0);
     for (int i = 0; i < 256; ++i) {
         race.sc_laps[i] = 5;
         race.vsc_laps[i] = 2;
+        race.sc_age[i] = 127;
     }
     for (int c = 0; c < cars; ++c) {
         race.cars[c].gap_ms = std::min(60000, 400000 / cars) * c;
@@ -101,12 +102,20 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
         race.plan_shift[i] = static_cast<int8_t>(std::lround(4.0 * normal_quantile((i + 0.5) / 256.0)));
         race.sc_laps[i] = static_cast<int8_t>(3 + i * 4 / 256);
         race.vsc_laps[i] = static_cast<int8_t>(1 + i * 3 / 256);
+        race.sc_age[i] = static_cast<int8_t>(4 + i / 10);
     }
     race.follow_gap_ms[f1::kGreen] = 700;
     race.follow_gap_ms[f1::kVsc] = 700;
     race.follow_gap_ms[f1::kSafetyCar] = 1000;
-    race.stop_window[f1::kVsc] = 6;
-    race.stop_window[f1::kSafetyCar] = 14;
+    race.stop_window[f1::kVsc] = 3;
+    race.stop_window[f1::kSafetyCar] = 6;
+    race.focus_window[f1::kVsc] = 4;
+    race.focus_window[f1::kSafetyCar] = 12;
+    for (int k = 1; k < laps; ++k) {
+        const int left = laps - k;
+        race.sc_compound[k][0] = static_cast<int8_t>(left > 25 ? f1::kHard : left > 12 ? f1::kMedium : f1::kSoft);
+        race.sc_compound[k][1] = static_cast<int8_t>(left > 40 || left <= 12 ? f1::kMedium : f1::kSoft);
+    }
     race.cover_gap_ms = 4000;
     race.cover_laps = 8;
     race.retire_span = 500;
@@ -122,11 +131,16 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
         car.pace_sd_ms = 120;
         car.compound = c % 3;
         car.age = std::min(lap, 5 + 7 * c % 11);
-        if (to_go > 12) {
-            car.plan.stops[0] = {lap + 1 + (5 * c + 3) % (to_go / 2), (c + 1) % 3};
-            if (c % 3 == 0) {
-                car.plan.stops[1] = {std::min(laps - 1, car.plan.stops[0].lap + to_go / 3), (c + 2) % 3};
+        if (to_go > 24) {
+            for (int k = 1; k <= f1::kMaxStops; ++k) {
+                for (int i = 0; i < k; ++i) {
+                    car.plans[k].stops[i] = {lap + 1 + i * to_go / (k + 1) + (5 * c + 3 * k) % (to_go / (k + 1) - 1),
+                                             (c + k + i) % 3};
+                }
             }
+            car.plan_end[0] = 10 * (c % 5);
+            car.plan_end[1] = 90 + 6 * c;
+            car.plan_end[2] = 250 - c % 2 * 20;
         }
     }
     f1::normalize_pace(race);

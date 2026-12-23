@@ -38,7 +38,13 @@ struct Car {
     int compound = kMedium;
     int age = 0;  // laps done by the tyres
     bool out = false;  // retired
-    Plan plan;  // its most likely stops; each race shifts them at random
+
+    // What it may do. Plan k has k stops, and a race follows the first plan whose plan_end is above a random byte; it
+    // also shifts the stops at random. Unless told otherwise, a car goes to the finish without a stop.
+    Plan plans[kMaxStops + 1];
+    int plan_end[kMaxStops + 1] = {256, 256, 256, 256};
+
+    void follow(const Plan& plan);  // this plan in every race
 };
 
 struct Race {
@@ -58,15 +64,24 @@ struct Race {
     int16_t pit_delay_ms[256] = {};  // each stop
     int16_t normal[256] = {};  // standard normal * 1024, for the pace of the day
     int8_t plan_shift[256] = {};  // laps by which a planned stop moves
+    int8_t sc_age[256] = {};  // each car: how old its tyres must be for a stop when a safety car comes out
     int8_t sc_laps[256] = {};  // length of a safety car period
     int8_t vsc_laps[256] = {};
 
     // By phase: green, virtual safety car, safety car.
-    int pit_loss_ms[kPhases] = {};
+    int pit_loss_ms[kPhases] = {};  // of the fastest stop, against a car that drives on
     int follow_gap_ms[kPhases] = {};  // the closest a car follows another across the line
     int stop_window[kPhases] = {};  // a stop planned within this many laps is made now
+    // The same for the car whose plans are compared. It does not hold for the safety car or VSC that is out at the
+    // start, because what to do about that one is for the plans to say.
+    int focus_window[kPhases] = {};
 
-    int sc_catch_ms = 0;  // per lap, by a car that closes up to the queue behind the safety car
+    // Behind the safety car the field closes up: by this much per lap, from the second lap of the period on.
+    int sc_catch_ms = 0;
+    // The best tyres from the end of each lap to the finish, and the second best: for stops that a safety car brings
+    // forward.
+    int8_t sc_compound[kMaxLaps + 1][2] = {};
+
     int cover_gap_ms = 0;  // a stop by a car this close behind brings the next stop of the car ahead
     int cover_laps = 0;    //   forward by this many laps
 
@@ -77,15 +92,15 @@ struct Race {
     int sc_per_retirement = 0;  // out of 256
     int vsc_per_retirement = 0;  // out of 256
 
-    // A safety car or VSC that is already out at the end of the current lap, and the laps it has lasted.
+    // A safety car or VSC that is out at the end of the current lap, and the laps it has lasted. 0: it comes out now.
     int neutral_phase = kGreen;
     int neutral_laps = 0;
 };
 
 // Times are relative: a car that laps like the reference car on new tyres of zero offset stays where it is. The
-// leader starts at kTimeOrigin, and every running car stays inside [0, kOutTime), so a time fits 21 bits.
+// leader starts at kTimeOrigin, and every running car stays inside [0, kOutTime), so a time fits 23 bits.
 constexpr int kTimeOrigin = 1 << 17;
-constexpr int kOutTime = 1 << 20;  // retired cars come after all others, the last to retire first
+constexpr int kOutTime = 1 << 22;  // retired cars come after all others, the last to retire first
 
 constexpr int kMinStint = 5;  // laps between two planned stops, and between the last one and the finish
 

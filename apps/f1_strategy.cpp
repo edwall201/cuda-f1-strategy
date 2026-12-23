@@ -1,0 +1,214 @@
+// Pit now, or later? Simulates the rest of a race for every lap on which a car could stop.
+//
+//   f1_strategy --race 2024_spain --car NOR --lap 17 --tyre MEDIUM
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <string>
+#include <vector>
+
+#include "cli.h"
+#include "f1/engine.h"
+#include "f1/race_file.h"
+#include "f1/stats.h"
+
+namespace {
+
+using namespace f1::cli;
+
+struct Options {
+    std::string race = "2024_spain";
+    std::string car = "NOR";
+    std::string tyre;  // the planner's choice
+    std::string engine;  // the fastest
+    int lap = 0;  // the first that the file has
+    long long races = 1 << 16;
+    unsigned long long seed = 1;
+    int neutral = f1::kGreen;
+    bool rivals = false;
+};
+
+void print_usage(const char* prog) {
+    std::printf(
+        "Usage: %s [options]\n"
+        "\n"
+        "  --race NAME     race file (default 2024_spain), see races/\n"
+        "  --lap L         the race so far: L laps (default: the first that the file has)\n"
+        "  --car CODE      whose stop (default NOR)\n"
+        "  --tyre T        SOFT, MEDIUM or HARD to change to (default: the planner's choice)\n"
+        "  --races N       simulated races per plan, e.g. 65536 or 2^20 (default 2^16)\n"
+        "  --sc, --vsc     a safety car or virtual safety car comes out now\n"
+        "  --engine NAME   see --list (default: the last one in the list)\n"
+        "  --seed S        random seed (default 1)\n"
+        "  --rivals        also print the state of the race and what the others are expected to do\n"
+        "  --list          list the engines and exit\n",
+        prog);
+}
+
+Options parse_args(int argc, char** argv) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto value = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                fail("missing value for " + arg);
+            }
+            return argv[++i];
+        };
+        if (arg == "-h" || arg == "--help") {
+            print_usage(argv[0]);
+            std::exit(EXIT_SUCCESS);
+        } else if (arg == "--list") {
+            for (const f1::Engine& e : f1::engines()) {
+                std::printf("  %-10s %s\n", e.name.c_str(), e.description.c_str());
+            }
+            std::exit(EXIT_SUCCESS);
+        } else if (arg == "--race") {
+            o.race = value();
+        } else if (arg == "--lap") {
+            o.lap = static_cast<int>(parse_count(value()));
+        } else if (arg == "--car") {
+            o.car = value();
+        } else if (arg == "--tyre") {
+            o.tyre = value();
+        } else if (arg == "--races") {
+            o.races = parse_count(value());
+        } else if (arg == "--sc") {
+            o.neutral = f1::kSafetyCar;
+        } else if (arg == "--vsc") {
+            o.neutral = f1::kVsc;
+        } else if (arg == "--engine") {
+            o.engine = value();
+        } else if (arg == "--seed") {
+            o.seed = parse_seed(value());
+        } else if (arg == "--rivals") {
+            o.rivals = true;
+        } else {
+            fail("unknown option " + arg + " (see --help)");
+        }
+    }
+    return o;
+}
+
+std::string describe(const f1::Plan& plan, std::size_t from) {
+    std::string text;
+    for (std::size_t k = from; k < f1::kMaxStops && plan.stops[k].lap != f1::kNoStop; ++k) {
+        const char* name = f1::to_string(static_cast<f1::Compound>(plan.stops[k].compound));
+        text += (text.empty() ? "" : ", ") + std::to_string(plan.stops[k].lap) + " " + name[0];
+    }
+    return text;
+}
+
+int run(const Options& o) {
+    const f1::RaceFile file = f1::load_race(f1::find_race(o.race));
+    const auto it = o.lap == 0 ? file.after_lap.begin() : file.after_lap.find(o.lap);
+    if (it == file.after_lap.end()) {
+        fail(file.name + " has no state after lap " + std::to_string(o.lap));
+    }
+    f1::Snapshot s = it->second;
+    if (o.neutral != f1::kGreen) {
+        s.race.neutral_phase = o.neutral;
+        s.race.neutral_laps = 0;
+    }
+    const int car = s.car(o.car);
+    if (car < 0 || s.race.cars[car].out) {
+        fail(o.car + " is not in the race");
+    }
+    const f1::Car& now = s.race.cars[car];
+    const f1::Engine* engine = o.engine.empty() ? &f1::engines().back() : f1::find_engine(o.engine);
+    if (engine == nullptr) {
+        fail("unknown engine " + o.engine + " (see --list)");
+    }
+
+    int compound = 0;
+    if (!o.tyre.empty()) {
+        compound = f1::parse_compound(o.tyre);
+        if (compound < 0) {
+            fail("unknown tyre " + o.tyre);
+        }
+    } else {
+        compound = f1::next_compound(s, car);
+    }
+
+    std::printf("%s %s, after lap %d of %d%s\n", file.title.c_str(), file.date.substr(0, 4).c_str(), s.race.lap,
+                file.laps, s.race.neutral_phase == f1::kSafetyCar ? ", safety car"
+                            : s.race.neutral_phase == f1::kVsc    ? ", virtual safety car"
+                                                                  : "");
+    if (o.rivals) {
+        std::vector<int> order;
+        for (int c = 0; c < s.race.num_cars; ++c) {
+            if (!s.race.cars[c].out) {
+                order.push_back(c);
+            }
+        }
+        std::sort(order.begin(), order.end(),
+                  [&](int a, int b) { return s.race.cars[a].gap_ms < s.race.cars[b].gap_ms; });
+        int fastest = 1 << 30;
+        for (const int c : order) {
+            fastest = std::min(fastest, s.race.cars[c].pace_ms);
+        }
+        std::printf("\n      gap      tyres        pace per lap     most likely stops\n");
+        for (std::size_t p = 0; p < order.size(); ++p) {
+            const f1::Car& k = s.race.cars[order[p]];
+            int likely = 0;
+            int chance = k.plan_end[0];
+            for (int i = 1; i <= f1::kMaxStops; ++i) {
+                if (k.plan_end[i] - k.plan_end[i - 1] > chance) {
+                    chance = k.plan_end[i] - k.plan_end[i - 1];
+                    likely = i;
+                }
+            }
+            std::printf("%2d %s %8.3f  %-6s %2d laps  %+.2f +- %.2f    %3.0f%%  %s\n", static_cast<int>(p) + 1,
+                        s.codes[static_cast<std::size_t>(order[p])].c_str(), k.gap_ms / 1000.0,
+                        f1::to_string(static_cast<f1::Compound>(k.compound)), k.age, (k.pace_ms - fastest) / 1000.0,
+                        k.pace_sd_ms / 1000.0, chance / 2.56, likely == 0 ? "none" : describe(k.plans[likely], 0).c_str());
+        }
+    }
+
+    f1::Query q;
+    q.race = s.race;
+    q.focus = car;
+    q.plans = f1::candidate_plans(s, car, compound);
+    q.races = o.races;
+    q.seed = o.seed;
+    if (q.plans.empty()) {
+        fail("no legal plan is left with these tyres");
+    }
+    const f1::Result r = engine->run(q);
+
+    std::printf("\n%s on %s, %d laps old: when to change to %s?  %lld races per plan, %s, %.1f ms\n\n", o.car.c_str(),
+                f1::to_string(static_cast<f1::Compound>(now.compound)), now.age,
+                f1::to_string(static_cast<f1::Compound>(compound)), o.races, engine->name.c_str(), r.elapsed_ms);
+    std::printf("stop on      win   podium   mean   against stopping on lap %d\n", q.plans[0].stops[0].lap);
+    std::printf("               %%        %%  place   win, %% points       places         then\n");
+    std::size_t best = 0;
+    for (std::size_t k = 0; k < q.plans.size(); ++k) {
+        if (f1::mean_position(r.plans[k], o.races).value < f1::mean_position(r.plans[best], o.races).value) {
+            best = k;
+        }
+    }
+    for (std::size_t k = 0; k < q.plans.size(); ++k) {
+        const f1::Tally& t = r.plans[k];
+        const f1::Estimate win = f1::win_gain(t, o.races);
+        const f1::Estimate places = f1::places_gain(t, o.races);
+        const int lap = q.plans[k].stops[0].lap;
+        std::printf("%-7s %8.2f %8.2f %6.2f   %+6.2f +- %.2f   %+6.3f +- %.3f   %s%s\n",
+                    lap == f1::kNoStop ? "never" : ("lap " + std::to_string(lap)).c_str(),
+                    100.0 * f1::chance_of_top(t, o.races, 1).value, 100.0 * f1::chance_of_top(t, o.races, 3).value,
+                    f1::mean_position(t, o.races).value, 100.0 * win.value, 100.0 * win.std_error, places.value,
+                    places.std_error, describe(q.plans[k], 1).c_str(), k == best ? "   <- best mean place" : "");
+    }
+    return EXIT_SUCCESS;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        return run(parse_args(argc, argv));
+    } catch (const std::exception& e) {
+        fail(e.what());
+    }
+}

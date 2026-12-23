@@ -3,9 +3,10 @@
     python calibrate/fetch.py                      every race
     python calibrate/fetch.py 2024_spain 2025_*    only the races that match
 
-OpenF1 has the laps, stints, pit stops, race control messages and results. Jolpica has the starting grid, the reason of
-each retirement and the official time of lap 1, which includes the getaway. Each response is stored as it came, in a file
-of its own, and a file that exists is not downloaded again, so an interrupted run can simply be started again.
+OpenF1 has the laps, stints, pit stops, race control messages and results. Jolpica has the starting grid and the official
+time of lap 1, which includes the getaway, and it fills the gaps when OpenF1 misses many laps of a race. Each response is
+stored as it came, in a file of its own, and a file that exists is not downloaded again, so an interrupted run can simply
+be started again.
 """
 
 import argparse
@@ -119,11 +120,16 @@ def calendar():
 
 def download(name, race):
     folder = CACHE / name
-    for table in OPENF1_TABLES:
-        fetch(OPENF1, f"{table}?session_key={race['session_key']}", folder / f"{table}.json")
+    openf1 = {table: fetch(OPENF1, f"{table}?session_key={race['session_key']}", folder / f"{table}.json")
+              for table in OPENF1_TABLES}
     base = f"{race['year']}/{race['round']}"
     fetch(JOLPICA, f"{base}/results.json?limit=100", folder / "jolpica_results.json")
     fetch(JOLPICA, f"{base}/laps/1.json?limit=100", folder / "jolpica_lap1.json")
+    driven = sum(r["number_of_laps"] or 0 for r in openf1["session_result"])
+    timed = sum(lap["lap_duration"] is not None for lap in openf1["laps"])
+    if timed < 0.98 * driven:
+        for page in range(driven // 100 + 1):
+            fetch(JOLPICA, f"{base}/laps.json?limit=100&offset={100 * page}", folder / f"jolpica_laps_{page:02}.json")
     (folder / "race.json").write_text(json.dumps(race), encoding="utf-8")
 
 

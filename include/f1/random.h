@@ -5,8 +5,10 @@
 //   byte 2 * car + 1   index into pass_ms, or into pit_delay_ms when the car stops
 // with bytes counted from the lowest of word 0. The draws from kSetupDraw on are made once per race. Each has two
 // words for two cars, and the slot after the last car's is for the race itself:
-//   word 0             bits 0-15 the lap of the retirement, 16-23 whether it brings out a safety car, 24-31 for how long
-//   word 1             bits 0-7 the pace of the day, 8-15, 16-23 and 24-31 the shifts of the three planned stops
+//   word 0             bits 0-15 the lap of the retirement, 16-23 whether it brings out a safety car, 24-31 which plan
+//                      the car follows and, once it has retired, how long the safety car stays
+//   word 1             bits 0-7 the pace of the day, 8-15, 16-23 and 24-31 the shifts of the three planned stops;
+//                      24-31 also index sc_age, since few cars ever make a third stop
 #pragma once
 
 #include "f1/philox.h"

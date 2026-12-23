@@ -47,7 +47,8 @@ void test_lap_times() {
     std::printf("Lap times and stops, by hand\n");
     f1::Race race = quiet_race(2, 10, 20);
     race.cars[0].age = 3;
-    race.cars[1] = {60000, 100, 0, f1::kHard, 0, false, {}};
+    race.cars[1].pace_ms = 100;
+    race.cars[1].compound = f1::kHard;
     f1::Query q = one_plan(race);
     // Medium, 3 laps old: 10 * 200 + 50 * (3 + 4 + ... + 12). Hard, new, 100 ms per lap slower: 10 * 500 + 20 * 45.
     auto laps = f1::replay(q, 0, 0);
@@ -95,7 +96,7 @@ void test_traffic() {
 
     f1::Plan stop;
     stop.stops[0] = {12, f1::kSoft};
-    race.cars[2].plan = stop;  // the car right ahead leaves the queue
+    race.cars[2].follow(stop);  // the car right ahead leaves the queue
     laps = f1::replay(one_plan(race), 0, 0);
     expect(place_of(laps.back(), 3) == 2, "a stop by the car ahead lets it through");
 }
@@ -109,7 +110,7 @@ void test_safety_car() {
         race.cars[c].pace_ms = 300 * c;
     }
     race.follow_gap_ms[f1::kSafetyCar] = 1000;
-    race.neutral_phase = f1::kSafetyCar;  // out now, for 5 laps
+    race.neutral_phase = f1::kSafetyCar;  // it comes out now, for 5 laps
     race.stop_window[f1::kSafetyCar] = 10;
     auto laps = f1::replay(one_plan(race), 0, 0);
     int phase_laps = 0;
@@ -121,17 +122,113 @@ void test_safety_car() {
     expect(laps[4].time[0] == front && laps[4].time[1] == front + 1000 && laps[4].time[2] == front + 2000 &&
                laps[4].time[3] == front + 3000 && laps[4].time[4] == front + 4000,
            "the field ends up in one queue, 1 s apart");
-    expect(laps[0].time[3] == front + 15000 && laps[1].time[4] == front + 40000, "closing up by 25 s per lap");
+    expect(laps[0].time[1] == front + 10000 && laps[0].time[4] == front + 90000, "the gaps stay on its first lap");
+    expect(laps[1].time[3] == front + 15000 && laps[2].time[4] == front + 40000, "then the field closes up by 25 s per lap");
+    race.neutral_laps = 2;
+    laps = f1::replay(one_plan(race), 0, 0);
+    expect(laps[0].time[3] == front + 15000 && laps[2].phase == f1::kSafetyCar && laps[3].phase == f1::kGreen,
+           "one that has been out for 2 laps stays for 3, and the field closes up at once");
+    race.neutral_laps = 0;
 
-    race.cars[1].plan.stops[0] = {21, f1::kHard};  // 10 laps after the first lap behind the safety car
-    race.cars[2].plan.stops[0] = {27, f1::kHard};
+    race.cars[1].follow({{{21, f1::kHard}}});  // 10 laps after the first lap behind the safety car
+    race.cars[2].follow({{{27, f1::kHard}}});
     laps = f1::replay(one_plan(race), 0, 0);
     expect(laps[0].stopped[1], "a stop planned within the window is made at once");
+    expect(laps[0].time[1] == front + 21000 && laps[1].time[1] == front + 2000 && laps[1].time[2] == front + 1000,
+           "it costs 11 s, and the car then joins the queue");
     bool stops_early = false;
     for (int i = 0; i < 5; ++i) {
         stops_early = stops_early || laps[static_cast<std::size_t>(i)].stopped[2];
     }
     expect(!stops_early && laps[16].stopped[2], "a later one waits for its lap");
+}
+
+// The laps at whose end a car came in, and the tyres it took.
+std::vector<f1::Stop> stops_of(const f1::Race& race, int car, long long race_index = 0, const f1::Plan& plan = {}) {
+    const auto laps = f1::replay(one_plan(race, plan), 0, race_index);
+    std::vector<f1::Stop> stops;
+    for (std::size_t i = 0; i + 1 < laps.size(); ++i) {
+        if (laps[i].stopped[car]) {
+            stops.push_back({race.lap + 1 + static_cast<int>(i), laps[i + 1].compound[car]});
+        }
+    }
+    return stops;
+}
+
+void test_cheap_stops() {
+    std::printf("Stops that a safety car brings\n");
+    f1::Race race = quiet_race(4, 10, 40);
+    race.sc_span = 1;  // one comes out on the next lap
+    std::fill(std::begin(race.sc_age), std::end(race.sc_age), static_cast<int8_t>(12));
+    for (int lap = 0; lap <= race.laps; ++lap) {
+        race.sc_compound[lap][0] = f1::kHard;
+        race.sc_compound[lap][1] = f1::kSoft;
+    }
+    race.cars[0].age = 20;
+    race.cars[1].age = 12;
+    race.cars[2].age = 11;
+    race.cars[3].age = 12;
+    race.cars[3].compound = f1::kHard;
+    auto stops = stops_of(race, 1);
+    expect(stops.size() == 1 && stops[0].lap == 11 && stops[0].compound == f1::kHard,
+           "tyres of 12 laps are old enough: in on its first lap for the best to the finish");
+    expect(stops_of(race, 2).empty(), "11 laps are not, neither then nor on its later laps");
+    stops = stops_of(race, 3);
+    expect(stops.size() == 1 && stops[0].compound == f1::kSoft, "a car already on the best takes the second best");
+    expect(stops_of(race, 0).empty(), "the car whose plan is given keeps to it");
+
+    race.focus_window[f1::kSafetyCar] = 9;
+    stops = stops_of(race, 0, 0, {{{20, f1::kSoft}}});
+    expect(stops.size() == 1 && stops[0].lap == 11 && stops[0].compound == f1::kHard, "unless its stop is due soon");
+    stops = stops_of(race, 0, 0, {{{26, f1::kSoft}}});  // 11 laps after the last behind the safety car
+    expect(stops.size() == 1 && stops[0].lap == 26 && stops[0].compound == f1::kSoft, "and not when it is still far off");
+    race.sc_span = 0;
+    race.neutral_phase = f1::kSafetyCar;
+    stops = stops_of(race, 0, 0, {{{13, f1::kSoft}}});
+    expect(stops.size() == 1 && stops[0].lap == 13 && stops[0].compound == f1::kSoft,
+           "what to do about a safety car that is out at the start is up to the plan");
+    expect(stops_of(race, 1).size() == 1, "the others react to it");
+    race.neutral_phase = f1::kGreen;
+    race.sc_span = 1;
+
+    race.cars[1].follow({{{18, f1::kSoft}, {30, f1::kMedium}}});
+    stops = stops_of(race, 1);
+    expect(stops.size() == 2 && stops[0].lap == 11 && stops[0].compound == f1::kHard && stops[1].lap == 30 &&
+               stops[1].compound == f1::kMedium,
+           "the stop replaces the next one of the plan, and the rest of the plan stays");
+
+    race.cars[1].follow({});
+    race.laps = 15;
+    expect(stops_of(race, 1).empty() && stops_of(race, 3).empty(), "with 4 laps to go it is not worth it");
+    race.laps = 16;
+    expect(stops_of(race, 1).size() == 1 && stops_of(race, 3).size() == 1, "with 5 it is");
+    race.laps = 40;
+    race.sc_span = 0;
+    race.neutral_phase = f1::kSafetyCar;
+    race.neutral_laps = 1;
+    expect(stops_of(race, 3).empty(), "nor when the safety car has been out for a lap");
+}
+
+void test_plans() {
+    std::printf("Which plan a car follows\n");
+    f1::Race race = quiet_race(2, 10, 60);
+    f1::Car& car = race.cars[1];
+    car.plans[1] = {{{30, f1::kHard}}};
+    car.plans[3] = {{{20, f1::kHard}, {30, f1::kSoft}, {45, f1::kHard}}};
+    car.plan_end[0] = 26;
+    car.plan_end[1] = car.plan_end[2] = 166;
+    constexpr int kRaces = 8000;
+    int count[4] = {};
+    for (int r = 0; r < kRaces; ++r) {
+        ++count[stops_of(race, 1, r).size()];
+    }
+    const int share[4] = {26, 140, 0, 90};
+    for (int k = 0; k < 4; ++k) {
+        const double p = share[k] / 256.0;
+        const double z = p > 0 ? (count[k] - kRaces * p) / std::sqrt(kRaces * p * (1 - p)) : count[k];
+        expect(std::fabs(z) < 4, "%d stops in %.4f of the races (%.4f), z = %+.2f", k,
+               static_cast<double>(count[k]) / kRaces, p, z);
+    }
 }
 
 void test_cover() {
@@ -141,9 +238,9 @@ void test_cover() {
     race.cars[2].gap_ms = 62000;
     race.cover_gap_ms = 3000;
     race.cover_laps = 8;
-    race.cars[2].plan.stops[0] = {15, f1::kHard};
+    race.cars[2].follow({{{15, f1::kHard}}});
     const auto stop_lap = [&](int planned) {
-        race.cars[1].plan.stops[0] = {planned, f1::kHard};
+        race.cars[1].follow({{{planned, f1::kHard}}});
         const auto laps = f1::replay(one_plan(race), 0, 0);
         for (std::size_t i = 0; i < laps.size(); ++i) {
             if (laps[i].stopped[1]) {
@@ -376,6 +473,6 @@ void test_same_luck() {
 }  // namespace
 
 int main() {
-    return run_all(test_generator, test_lap_times, test_traffic, test_safety_car, test_cover, test_chances, test_duel,
-                   test_planner, test_same_luck);
+    return run_all(test_generator, test_lap_times, test_traffic, test_safety_car, test_cheap_stops, test_plans,
+                   test_cover, test_chances, test_duel, test_planner, test_same_luck);
 }

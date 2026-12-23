@@ -23,6 +23,17 @@ int fastest_pace(const Race& race, const Car& car) {
 
 }  // namespace
 
+void Car::follow(const Plan& plan) {
+    int stops = 0;
+    while (stops < kMaxStops && plan.stops[stops].lap != kNoStop) {
+        ++stops;
+    }
+    for (int k = 0; k <= kMaxStops; ++k) {
+        plans[k] = k == stops ? plan : Plan{};
+        plan_end[k] = k < stops ? 0 : 256;
+    }
+}
+
 void check(const Race& race) {
     require(race.num_cars >= 2 && race.num_cars <= kMaxCars, "needs 2 to 22 cars");
     require(race.lap >= 0 && race.lap < race.laps && race.laps <= kMaxLaps, "laps out of range");
@@ -38,10 +49,15 @@ void check(const Race& race) {
     for (int p = 0; p < kPhases; ++p) {
         require(race.pit_loss_ms[p] >= 0 && race.pit_loss_ms[p] < 1 << 16, "pit losses must be in [0, 65536)");
         require(race.follow_gap_ms[p] >= 0 && race.follow_gap_ms[p] < 4096, "follow gaps must be in [0, 4096)");
-        require(race.stop_window[p] >= 0 && race.stop_window[p] < 32, "stop windows must be in [0, 32)");
+        require(race.stop_window[p] >= 0 && race.stop_window[p] < 32 && race.focus_window[p] >= 0 &&
+                    race.focus_window[p] < 32,
+                "stop windows must be in [0, 32)");
     }
-    require(race.sc_catch_ms >= 0 && race.sc_catch_ms <= race.pit_loss_ms[kSafetyCar],
-            "a stop behind the safety car must cost more than a lap closing up gains");
+    for (const auto& best : race.sc_compound) {
+        require(best[0] >= 0 && best[0] < kCompounds && best[1] >= 0 && best[1] < kCompounds, "unknown sc_compound");
+    }
+    require(race.sc_catch_ms >= 0 && race.sc_catch_ms < 1 << 16, "sc_catch_ms must be in [0, 65536)");
+    require(race.neutral_phase >= 0 && race.neutral_phase < kPhases && race.neutral_laps >= 0, "phase out of range");
     require(race.cover_laps >= 0 && race.cover_laps < 32 && race.cover_gap_ms >= 0, "cover out of range");
 
     const int to_go = race.laps - race.lap;
@@ -57,6 +73,12 @@ void check(const Race& race) {
     const int worst_wear = *std::max_element(std::begin(race.tyre_wear_ms), std::end(race.tyre_wear_ms));
     const int worst_stop = *std::max_element(std::begin(race.pit_loss_ms), std::end(race.pit_loss_ms)) +
                            *std::max_element(std::begin(race.pit_delay_ms), std::end(race.pit_delay_ms));
+    // Every safety car may bring an unplanned stop, once the tyres are old enough.
+    const int youngest = *std::min_element(std::begin(race.sc_age), std::end(race.sc_age));
+    require(youngest >= 1, "sc_age must be positive");
+    const int most_stops = kMaxStops + (race.sc_span > 0 || race.sc_per_retirement > 0 || race.neutral_phase == kSafetyCar
+                                             ? to_go / (youngest + 1)
+                                             : 0);
     const int worst_queue = kMaxCars * *std::max_element(std::begin(race.follow_gap_ms), std::end(race.follow_gap_ms));
     for (int c = 0; c < race.num_cars; ++c) {
         const Car& car = race.cars[c];
@@ -68,17 +90,24 @@ void check(const Race& race) {
                 "tyres out of range");
         require(car.pace_sd_ms >= 0 && car.pace_sd_ms < 4096, "pace_sd_ms must be in [0, 4096)");
         const long long fastest = kTimeOrigin + static_cast<long long>(to_go) * (fastest_noise + fastest_pace(race, car));
-        const long long slowest = kTimeOrigin + car.gap_ms + worst_queue + kMaxStops * static_cast<long long>(worst_stop) +
+        const long long slowest = kTimeOrigin + car.gap_ms + worst_queue + most_stops * static_cast<long long>(worst_stop) +
                                   static_cast<long long>(to_go) * (slowest_noise + slowest_pace(race, car) + worst_offset) +
                                   static_cast<long long>(worst_wear) * to_go * (2 * car.age + to_go) / 2;
         require(fastest >= 0, "a car could gain too much time: call normalize_pace()");
         require(slowest < kOutTime, "a car could lose too much time");
-        int previous = race.lap;
-        for (const Stop& stop : car.plan.stops) {
-            require(stop.lap == kNoStop || (stop.lap > previous && stop.lap < race.laps), "stops must be in order of lap");
-            require(stop.compound >= 0 && stop.compound < kCompounds, "stops need a compound");
-            previous = stop.lap;
+        for (int k = 0; k <= kMaxStops; ++k) {
+            require(car.plan_end[k] >= (k == 0 ? 0 : car.plan_end[k - 1]), "plan_end must not go down");
+            int previous = race.lap;
+            for (int i = 0; i < kMaxStops; ++i) {
+                const Stop& stop = car.plans[k].stops[i];
+                const bool used = car.plan_end[k] > (k == 0 ? 0 : car.plan_end[k - 1]) && i < k;
+                require(!used || (stop.lap > previous && stop.lap < race.laps), "plan k needs k stops in order of lap");
+                require(i < k || stop.lap == kNoStop, "plan k has more than k stops");
+                require(stop.compound >= 0 && stop.compound < kCompounds, "stops need a compound");
+                previous = stop.lap;
+            }
         }
+        require(car.plan_end[kMaxStops] == 256, "one of the plans must always be followed");
     }
 }
 

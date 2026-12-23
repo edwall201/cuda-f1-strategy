@@ -27,13 +27,22 @@ find_package(OpenMP REQUIRED COMPONENTS CXX)
 add_library(f1_core STATIC
   src/race.cpp
   src/planner.cpp
+  src/race_file.cpp
   src/engines.cpp
   src/cpu/cpu_ref.cpp)
 target_include_directories(f1_core PUBLIC include)
+target_compile_definitions(f1_core PRIVATE F1_RACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/races")
 target_link_libraries(f1_core PUBLIC OpenMP::OpenMP_CXX PRIVATE f1_warnings)
+
+foreach(app f1_strategy f1_forecast)
+  add_executable(${app} apps/${app}.cpp)
+  target_link_libraries(${app} PRIVATE f1_core f1_warnings)
+endforeach()
 
 enable_testing()
 
-add_executable(test_rules tests/test_rules.cpp)
-target_link_libraries(test_rules PRIVATE f1_core f1_warnings)
-add_test(NAME rules COMMAND test_rules)
+foreach(test rules race_file)
+  add_executable(test_${test} tests/test_${test}.cpp)
+  target_link_libraries(test_${test} PRIVATE f1_core f1_warnings)
+  add_test(NAME ${test} COMMAND test_${test})
+endforeach()

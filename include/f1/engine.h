@@ -64,4 +64,11 @@ struct LapRecord {
 };
 std::vector<LapRecord> replay(const Query& query, int plan, long long race_index);
 
+// What becomes of every car when all of them follow their own plans: for the comparison with real races.
+struct Forecast {
+    std::vector<std::vector<long long>> finish;  // [car][position from 0]: races
+    std::vector<std::vector<double>> mean_time;  // [lap - current lap - 1][car], over the races in which it still ran
+};
+Forecast forecast(const Race& race, long long races, uint64_t seed);
+
 }  // namespace f1

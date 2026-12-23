@@ -23,7 +23,10 @@ struct CarState {
     int compound;
     int tyre;  // cost of the next lap on these tyres
     int wear;
+    int age;  // laps done by the tyres
     int cover_laps;
+    int sc_age;
+    const int* window;  // by phase
     Plan plan;
 };
 
@@ -46,6 +49,7 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
             Phase (&phase)[kMaxLaps + 1]) {
     const Race& race = q.race;
     std::fill(std::begin(phase), std::end(phase), kGreen);
+    phase[race.lap] = race.neutral_laps > 0 ? static_cast<Phase>(race.neutral_phase) : kGreen;
     const auto neutralize = [&](Phase kind, int first, int count) {
         for (int lap = first; lap < first + count && lap <= race.laps; ++lap) {
             phase[lap] = std::max(phase[lap], kind);  // a safety car takes precedence over a VSC
@@ -64,6 +68,7 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
         s.compound = car.compound;
         s.wear = race.tyre_wear_ms[car.compound];
         s.tyre = race.tyre_offset_ms[car.compound] + s.wear * car.age;
+        s.age = car.age;
         s.out_lap = car.out ? race.lap : lap_drawn_from(word0, race.retire_span, race.lap + 1);
 
         if (!car.out && s.out_lap <= race.laps) {
@@ -78,9 +83,17 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
         if (c == q.focus) {  // follows its plan to the lap
             s.plan = plan;
             s.cover_laps = 0;
+            s.sc_age = kNever;
+            s.window = race.focus_window;
         } else {
-            s.plan = car.plan;
+            int stops = 0;
+            while (byte_of(word0, 3) >= car.plan_end[stops]) {
+                ++stops;
+            }
+            s.plan = car.plans[stops];
             s.cover_laps = race.cover_laps;
+            s.sc_age = race.sc_age[byte_of(word1, 3)];
+            s.window = race.stop_window;
             for (int k = 0; k < kMaxStops && s.plan.stops[k].lap != kNoStop; ++k) {
                 int& lap = s.plan.stops[k].lap;
                 lap += race.plan_shift[byte_of(word1, 1 + k)];
@@ -111,14 +124,15 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
     }
 }
 
-Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, std::vector<LapRecord>* laps = nullptr) {
+Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&order)[kMaxCars],
+                 std::vector<LapRecord>* laps = nullptr) {
     const Race& race = q.race;
     const int n = race.num_cars;
     CarState cars[kMaxCars];
     Phase phases[kMaxLaps + 1];
     set_up(q, plan, race_index, cars, phases);
 
-    int order[kMaxCars];  // first to last; equal times in order of index
+    // First to last; equal times in order of index.
     const auto ahead = [&](int a, int b) { return std::make_pair(cars[a].time, a) < std::make_pair(cars[b].time, b); };
     for (int c = 0; c < n; ++c) {
         order[c] = c;
@@ -128,8 +142,13 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, std::vec
     }
     std::sort(order, order + n, ahead);
 
+    bool still_out = race.neutral_phase != kGreen;  // the safety car or VSC of the start
     for (int lap = race.lap + 1; lap <= race.laps; ++lap) {
         const Phase phase = phases[lap];
+        still_out = still_out && phase == race.neutral_phase;
+        const bool comes_out = phase == kSafetyCar && phases[lap - 1] != kSafetyCar;
+        const bool closing_up = phase == kSafetyCar && !comes_out;
+        const bool cheap_stop = comes_out && lap <= race.laps - kMinStint;
         Philox draws[kDrawsPerLap];
         for (int d = 0; d < kDrawsPerLap; ++d) {
             draws[d] = lap_draw(q.seed, race_index, lap, d);
@@ -149,17 +168,17 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, std::vec
                 alone[c] = kOutTime + race.laps - std::max(s.out_lap, race.lap);
                 continue;
             }
-            int cost = race.lap_noise_ms[random_byte(c, 0)];
+            const int window = c == q.focus && still_out ? 0 : s.window[phase];
+            stops[c] = s.plan.stops[0].lap <= lap + window || (cheap_stop && s.age >= s.sc_age);
+            alone[c] = s.time + race.lap_noise_ms[random_byte(c, 0)];
             if (phase == kGreen) {
-                cost += s.pace + s.tyre;
-            } else if (phase == kSafetyCar) {
-                cost -= race.sc_catch_ms;
+                alone[c] += s.pace + s.tyre;
             }
-            if (s.plan.stops[0].lap <= lap + race.stop_window[phase]) {
-                stops[c] = true;
-                cost += race.pit_loss_ms[phase] + race.pit_delay_ms[random_byte(c, 1)];
+            if (stops[c]) {
+                alone[c] += race.pit_loss_ms[phase] + race.pit_delay_ms[random_byte(c, 1)];
+            } else if (closing_up) {
+                alone[c] -= race.sc_catch_ms;
             }
-            alone[c] = s.time + cost;
         }
 
         // In running order, a car that catches the one ahead stays behind it, unless it is fast enough to pass. It can
@@ -198,15 +217,24 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, std::vec
         for (int c = 0; c < n; ++c) {
             CarState& s = cars[c];
             if (stops[c]) {
-                s.compound = s.plan.stops[0].compound;
+                if (phase == kSafetyCar && lap < s.plan.stops[0].lap) {
+                    // Earlier than planned: the best tyres to the finish, but not the same again, so that the rule
+                    // about two compounds is kept.
+                    const int8_t(&best)[2] = race.sc_compound[lap];
+                    s.compound = best[0] != s.compound ? best[0] : best[1];
+                } else {
+                    s.compound = s.plan.stops[0].compound;
+                }
+                s.age = 0;
                 s.wear = race.tyre_wear_ms[s.compound];
                 s.tyre = race.tyre_offset_ms[s.compound];
                 for (int k = 0; k + 1 < kMaxStops; ++k) {
                     s.plan.stops[k] = s.plan.stops[k + 1];
                 }
                 s.plan.stops[kMaxStops - 1].lap = kNoStop;
-            } else if (phase == kGreen) {
-                s.tyre += s.wear;
+            } else {
+                ++s.age;
+                s.tyre += phase == kGreen ? s.wear : 0;
             }
         }
         for (int p = 0; p + 1 < n; ++p) {  // cover a stop by the car right behind
@@ -251,8 +279,9 @@ Result run(const Query& q, int threads) {
         for (long long i = 0; i < q.races; ++i) {
             const uint64_t race_index = static_cast<uint64_t>(q.first_race + i);
             Outcome first = {};
+            int order[kMaxCars];
             for (int k = 0; k < plans; ++k) {
-                const Outcome o = simulate(q, q.plans[static_cast<std::size_t>(k)], race_index);
+                const Outcome o = simulate(q, q.plans[static_cast<std::size_t>(k)], race_index, order);
                 if (k == 0) {
                     first = o;
                 }
@@ -281,8 +310,65 @@ Result run(const Query& q, int threads) {
 std::vector<LapRecord> replay(const Query& q, int plan, long long race_index) {
     check(q.race);
     std::vector<LapRecord> laps;
-    simulate(q, q.plans[static_cast<std::size_t>(plan)], static_cast<uint64_t>(race_index), &laps);
+    int order[kMaxCars];
+    simulate(q, q.plans[static_cast<std::size_t>(plan)], static_cast<uint64_t>(race_index), order, &laps);
     return laps;
+}
+
+Forecast forecast(const Race& race, long long races, uint64_t seed) {
+    check(race);
+    Query q;
+    q.race = race;
+    q.focus = -1;
+    q.seed = seed;
+    const std::size_t n = static_cast<std::size_t>(race.num_cars);
+    const std::size_t to_go = static_cast<std::size_t>(race.laps - race.lap);
+    Forecast sum;
+    sum.finish.assign(n, std::vector<long long>(n));
+    sum.mean_time.assign(to_go, std::vector<double>(n));
+    std::vector<std::vector<long long>> running(to_go, std::vector<long long>(n));
+#pragma omp parallel
+    {
+        Forecast mine = {std::vector<std::vector<long long>>(n, std::vector<long long>(n)),
+                         std::vector<std::vector<double>>(to_go, std::vector<double>(n))};
+        std::vector<std::vector<long long>> mine_running(to_go, std::vector<long long>(n));
+        std::vector<LapRecord> laps;
+#pragma omp for schedule(static)
+        for (long long i = 0; i < races; ++i) {
+            int order[kMaxCars];
+            laps.clear();
+            simulate(q, {}, static_cast<uint64_t>(i), order, &laps);
+            for (std::size_t p = 0; p < n; ++p) {
+                ++mine.finish[static_cast<std::size_t>(order[p])][p];
+            }
+            for (std::size_t l = 0; l < to_go; ++l) {
+                for (std::size_t c = 0; c < n; ++c) {
+                    if (laps[l].time[c] < kOutTime) {
+                        mine.mean_time[l][c] += laps[l].time[c];
+                        ++mine_running[l][c];
+                    }
+                }
+            }
+        }
+#pragma omp critical
+        {
+            for (std::size_t c = 0; c < n; ++c) {
+                for (std::size_t p = 0; p < n; ++p) {
+                    sum.finish[c][p] += mine.finish[c][p];
+                }
+                for (std::size_t l = 0; l < to_go; ++l) {
+                    sum.mean_time[l][c] += mine.mean_time[l][c];
+                    running[l][c] += mine_running[l][c];
+                }
+            }
+        }
+    }
+    for (std::size_t l = 0; l < to_go; ++l) {
+        for (std::size_t c = 0; c < n; ++c) {
+            sum.mean_time[l][c] /= static_cast<double>(running[l][c]);  // NaN for a car that never ran
+        }
+    }
+    return sum;
 }
 
 Result run_cpu_ref(const Query& q) {
