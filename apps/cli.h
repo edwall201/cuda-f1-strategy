@@ -44,7 +44,7 @@ inline long long parse_count(const std::string& s) {
     } else {
         v = parse_double(s);
     }
-    if (v < 1.0 || v > 9.0e15) {
+    if (!(v >= 1.0 && v <= 9.0e15)) {  // also true for NaN
         fail("count out of range: " + s);
     }
     return static_cast<long long>(std::llround(v));

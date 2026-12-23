@@ -1,6 +1,29 @@
 #include "f1/engine.h"
 
+#include <stdexcept>
+
 namespace f1 {
+
+void check(const Query& q) {
+    const auto require = [](bool ok, const char* what) {
+        if (!ok) {
+            throw std::invalid_argument(std::string("query: ") + what);
+        }
+    };
+    check(q.race);
+    require(q.focus >= 0 && q.focus < q.race.num_cars && !q.race.cars[q.focus].out, "the car must be in the race");
+    require(!q.plans.empty(), "needs at least one plan");
+    require(q.races > 0 && q.first_race >= 0, "needs at least one race, counted from 0");
+    for (const Plan& plan : q.plans) {
+        int previous = q.race.lap;
+        for (const Stop& stop : plan.stops) {
+            require(stop.compound >= 0 && stop.compound < kCompounds, "unknown compound");
+            require(stop.lap == kNoStop || (stop.lap > previous && stop.lap < q.race.laps),
+                    "stops must be in order, on laps that are still to come");
+            previous = stop.lap;
+        }
+    }
+}
 
 void Tally::add(const Tally& other) {
     for (int p = 0; p < kMaxCars; ++p) {

@@ -34,7 +34,8 @@ Planner::Best Planner::best(int lap, int compound, int age, bool two_compounds, 
     }
     Best found = {kImpossible, {}};
     const int first = lap + (age == 0 ? kMinStint : 1);
-    for (int stop = first; stop <= laps_ - kMinStint; ++stop) {
+    const int last = two_compounds ? laps_ - kMinStint : laps_ - 1;  // the regulations can ask for a very late stop
+    for (int stop = first; stop <= last; ++stop) {
         for (int next = 0; next < kCompounds; ++next) {
             const bool two = two_compounds || next != compound;
             const long long cost =

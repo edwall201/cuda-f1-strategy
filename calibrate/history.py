@@ -1,11 +1,13 @@
 """What the races before a given one say about it: the tyres, the pit lane and the passing on this circuit, the form of
 the drivers, and how often things go wrong."""
 
+import functools
+import hashlib
 import json
+import pathlib
 
 import numpy as np
 from scipy import optimize
-from scipy.stats import norm
 
 import model
 import race_data as rd
@@ -20,20 +22,24 @@ NOISE = np.array([-4.2, -2.6, -1.5, -1.1, -0.57, 0.07, 0.80, 1.8, 2.8, 5.1, 6.8,
 DELAYS = np.array([-3.5, -2.8, -1.8, -1.5, -0.8, 0.0, 1.3, 4.5, 8.5, 15.0, 22.0, 32.0])  # at model.LEVELS, in s
 LIFE = (0.45, 0.55, 0.70)  # share of the race distance that 95% of the stints stay below
 
-PASS_KNOTS = np.array([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 9.0])  # s
-PASS_WEIGHTS = np.array([0.08, 0.01, 0.10, 0.45, 0.14, 0.01, 0.01, 0.10, 0.10])[1:] / 0.92
-PASS_NOISE = 0.53  # s; sd of the difference between the laps of two cars
+PASS_ANYWAY = 0.002  # chance per lap, because the car ahead makes a mistake; the simulator has slow laps for that
 
 
-def load_summaries(rebuild=False):
-    """model.summarize() of every downloaded race, oldest first, kept in a file."""
+def load_summaries():
+    """model.summarize() of every downloaded race, oldest first. They are kept in a file for as long as the code that
+    makes them stays the same. Call this before starting worker processes, or each of them will make the file."""
     names = rd.names()
+    code = hashlib.sha256(b"".join(pathlib.Path(m.__file__).read_bytes() for m in (model, rd))).hexdigest()
     known = {}
-    if SUMMARIES.exists() and not rebuild:
-        known = {s["name"]: s for s in json.loads(SUMMARIES.read_text(encoding="utf-8"))}
+    if SUMMARIES.exists():
+        kept = json.loads(SUMMARIES.read_text(encoding="utf-8"))
+        if isinstance(kept, dict) and kept["code"] == code:
+            known = {s["name"]: s for s in kept["races"]}
     if any(n not in known for n in names):
         known.update({n: model.summarize(rd.load(n)) for n in names if n not in known})
-        SUMMARIES.write_text(json.dumps([known[n] for n in names], default=float), encoding="utf-8")
+        partial = SUMMARIES.with_suffix(".partial")
+        partial.write_text(json.dumps({"code": code, "races": [known[n] for n in names]}, default=float), encoding="utf-8")
+        partial.replace(SUMMARIES)
     summaries = [known[n] for n in names]
     _add_pace_rows(summaries)
     return summaries
@@ -67,19 +73,19 @@ def _add_pace_rows(summaries):
                           for code, (pace, se, start, team) in s["pace"].items() if se < 0.25 and pace < 2.5]
 
 
-def _pass_basis():
-    """[bin of the overlap][piece of the threshold] chance that the overlap, plus the noise of the two laps, exceeds a
-    threshold drawn evenly from the piece."""
-    x = 0.5 * (model.PASS_BINS[1:] + model.PASS_BINS[:-1])[:, None]
-    a, b = PASS_KNOTS[:-1], PASS_KNOTS[1:]
+def _pass_certain(tries, usual, sd):
+    """The difference between two laps, in s, with which a pass is certain, by these tries (model.passing_tries), if its
+    logarithm is normally distributed around that of `usual` before we look at them."""
+    if not tries:
+        return usual
+    faster, lead, passed = np.array(tries, dtype=float).T
+    passed = passed > 0
 
-    def g(z):
-        return z * norm.cdf(z) + norm.pdf(z)
+    def loss(v):
+        p = np.minimum(model.pass_chance(faster, lead, usual * np.exp(v)) + PASS_ANYWAY, 0.999)
+        return 0.5 * (v / sd) ** 2 - np.log(p[passed]).sum() - np.log(1 - p[~passed]).sum()
 
-    return np.clip(PASS_NOISE / (b - a) * (g((x - a) / PASS_NOISE) - g((x - b) / PASS_NOISE)), 1e-9, 1 - 1e-9)
-
-
-PASS_BASIS = _pass_basis()
+    return usual * float(np.exp(optimize.minimize_scalar(loss, bounds=(-2.0, 4.0), method="bounded").x))
 
 
 class History:
@@ -174,10 +180,14 @@ class History:
         loss, after = np.median(np.array(stops), axis=0)
         return float(loss), float(np.clip(after / loss, 0.0, 1.0))
 
+    @functools.cached_property
     def stop_delays(self):
         """How the losses of the stops spread around the median of their race, in s, at model.LEVELS."""
-        delays = [loss - np.median([x for x, _ in s["losses"]])
-                  for s in self.dry if len(s["losses"]) >= 8 for loss, _ in s["losses"]]
+        delays = []
+        for s in self.dry:
+            if len(s["losses"]) >= 8:
+                losses = np.array(s["losses"])[:, 0]
+                delays += list(losses - np.median(losses))
         found = np.quantile(delays, model.LEVELS) if delays else DELAYS
         return (100 * DELAYS + len(delays) * found) / (100 + len(delays))
 
@@ -192,43 +202,21 @@ class History:
 
     # Traffic
 
+    @functools.cached_property
+    def _usual_pass(self):
+        return _pass_certain([t for s in self.dry[-20:] for t in s["tries"]], model.PASS_CERTAIN, 0.3)
+
     def passing(self, circuit, today):
-        """The distribution of the overlap that it takes to pass, as [(chance, s)]. Its shape is that of all races; how
-        often a big enough overlap leads to a pass depends on the circuit. The chances may end below 1: on some laps
-        nothing is enough."""
-        tries = sum((np.array(s["tries"]) for s in self.dry), np.zeros(len(PASS_BASIS)))
-        passes = sum((np.array(s["passes"]) for s in self.dry), np.zeros(len(PASS_BASIS)))
-        # Start from 2023, as good as two races, and look for the maximum of the likelihood by EM.
-        prior = PASS_BASIS @ PASS_WEIGHTS
-        tries, passes = tries + 1000 / len(prior), passes + 1000 / len(prior) * prior
-        weights = PASS_WEIGHTS.copy()
-        for _ in range(300):
-            p = PASS_BASIS @ weights
-            weights *= ((passes / p) @ PASS_BASIS + ((tries - passes) / (1 - p)) @ (1 - PASS_BASIS)) / tries.sum()
-
-        here = [(np.array(s["tries"]), np.array(s["passes"])) for s in self.at(circuit)] + [today]
-        n, k = sum(t for t, _ in here), sum(p for _, p in here)
-        p = PASS_BASIS @ weights
-
-        def loss(v):  # with a log-normal prior for the factor of the circuit
-            q = np.clip(np.exp(v) * p, 1e-9, 1 - 1e-9)
-            return -(k * np.log(q) + (n - k) * np.log(1 - q)).sum() + 0.5 * (v / 0.5) ** 2
-
-        factor = np.exp(optimize.minimize_scalar(loss, bounds=(-3.0, 0.7), method="bounded").x)
-        out = [(0.0, PASS_KNOTS[0])]
-        for weight, first, last in zip(weights, PASS_KNOTS, PASS_KNOTS[1:]):
-            if weight < 0.002:  # EM never quite reaches 0
-                continue
-            if first > out[-1][1]:
-                out.append((out[-1][0], first))
-            out.append((min(1.0, out[-1][0] + factor * weight), last))
-        return out
+        """How much faster a car's lap must be than that of the next car to pass it for sure, in s. The last 20 races tell
+        what is usual; the races here, and the tries of today, how much this circuit differs."""
+        return _pass_certain([t for s in self.at(circuit) for t in s["tries"]] + list(today), self._usual_pass, 0.5)
 
     # Events
 
     def events(self):
-        """Laps per event, what retirements bring out, and how long that lasts."""
-        races = self.all
+        """Laps per event, what retirements bring out, and how long that lasts. As everything here, this is about races
+        that stay dry and are not stopped: over all races there is a safety car every 100 laps instead of every 120."""
+        races = self.dry
         car_laps = 2 * 650 + sum(s["car_laps"] for s in races)
         retirements = 2 + sum(s["retirements"] for s in races)
         laps = sum(s["laps"] for s in races)

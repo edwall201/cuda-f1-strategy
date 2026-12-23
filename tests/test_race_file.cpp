@@ -112,8 +112,9 @@ void test_later_lap() {
     const f1::RaceFile file = read(kFile);
     const f1::Snapshot& first = file.after_lap.at(10);
     const f1::Snapshot& second = file.after_lap.at(11);
-    expect(second.race.neutral_phase == f1::kSafetyCar && second.race.neutral_laps == 2 && second.race.num_cars == 2,
-           "a safety car that has been out for 2 laps");
+    expect(second.race.neutral_phase == f1::kSafetyCar && second.race.neutral_laps == 2 && second.race.num_cars == 2 &&
+               second.race.neutral_left[0] == 1 && second.race.neutral_left[255] == 1,
+           "a safety car that has been out for 2 laps, of the 3 that they all last");
     expect(first.stop_cost_ms == 25000 && second.stop_cost_ms == 60000 && first.race.pit_loss_ms[0] == 20000 &&
                second.race.pit_loss_ms[0] == 21000,
            "its own parameters replace the common ones, and only for that lap");
@@ -133,6 +134,32 @@ void test_mistakes() {
            "an unknown item");
     expect(error_of(with("1:1000", "1:40000")) == "test:6: value out of range in a table", "a value that is too large");
     expect(!error_of(with("car VER 0", "car VER -5")).empty(), "a race that breaks the limits of the rules");
+    expect(error_of(with("laps 40", "laps 800")) == "test:5: a race has 1 to 80 laps", "a race that is too long");
+    expect(error_of(with("lap 11", "lap 40")) == "test:30: the race has 40 laps", "a lap after which nothing is left");
+}
+
+void test_last_laps() {
+    std::printf("The last laps\n");
+    for (const char* choice : {"", "stop_choice 9000 38000 11000\n"}) {
+        for (const int lap : {33, 35, 37, 38, 39}) {
+            std::string text = with("lap 10\n", choice + ("lap " + std::to_string(lap)) + "\n");
+            text.resize(text.find("lap 11\n"));
+            const f1::Snapshot s = read(text).after_lap.at(lap);
+            const f1::Car& car = s.race.cars[0];  // has only used softs
+            bool stops_in_time = true;
+            for (int k = 0; k <= f1::kMaxStops; ++k) {
+                if (car.plan_end[k] > (k == 0 ? 0 : car.plan_end[k - 1])) {
+                    bool changes = false;
+                    for (const f1::Stop& stop : car.plans[k].stops) {
+                        changes = changes || (stop.lap < 40 && stop.compound != f1::kSoft);
+                    }
+                    stops_in_time = stops_in_time && changes;
+                }
+            }
+            expect(stops_in_time == (lap < 39), "%s lap %d: a car that must still change compound %s", *choice ? "by chance," : "best plan,",
+                   lap, lap < 39 ? "does" : "cannot any more, and goes on");
+        }
+    }
 }
 
 void test_candidates() {
@@ -153,5 +180,5 @@ void test_candidates() {
 }  // namespace
 
 int main() {
-    return testing::run_all(test_values, test_tables, test_later_lap, test_mistakes, test_candidates);
+    return testing::run_all(test_values, test_tables, test_later_lap, test_mistakes, test_last_laps, test_candidates);
 }

@@ -70,11 +70,17 @@ class Host:
 HOSTS = {OPENF1: Host(0.35), JOLPICA: Host(0.5)}
 
 
-def fetch(base, path, target):
+def is_empty(data):
+    return not data or (isinstance(data, dict) and not data["MRData"]["RaceTable"]["Races"])
+
+
+def fetch(base, path, target, may_be_empty=False):
     """Returns the JSON at base/path, from target if it has been downloaded before."""
     if target.exists():
         return json.loads(target.read_text(encoding="utf-8"))
     data = HOSTS[base].get(f"{base}/{path}")
+    if is_empty(data) and not may_be_empty:  # kept, it would never be asked for again
+        raise RuntimeError(f"nothing there yet: {path}")
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".partial")
     partial.write_text(json.dumps(data), encoding="utf-8")
@@ -100,9 +106,9 @@ def calendar():
         sessions = fetch(OPENF1, f"sessions?year={year}&session_name=Race", folder / f"{year}_openf1.json")
         rounds = fetch(JOLPICA, f"{year}.json?limit=100", folder / f"{year}_jolpica.json")
         rounds = rounds["MRData"]["RaceTable"]["Races"]
-        held = [s for s in sessions if not s.get("is_cancelled")
-                and datetime.datetime.fromisoformat(s["date_end"]) < today]
-        countries = [s["country_name"] for s in held]
+        planned = [s for s in sessions if not s.get("is_cancelled")]
+        held = [s for s in planned if datetime.datetime.fromisoformat(s["date_end"]) < today]
+        countries = [s["country_name"] for s in planned]  # all of the year's, so that a race keeps its name
         for s in sorted(held, key=lambda s: s["date_start"]):
             day = datetime.date.fromisoformat(s["date_start"][:10])
             # Las Vegas is raced on Saturday night, which is Sunday in UTC: allow a day of difference.
@@ -120,7 +126,8 @@ def calendar():
 
 def download(name, race):
     folder = CACHE / name
-    openf1 = {table: fetch(OPENF1, f"{table}?session_key={race['session_key']}", folder / f"{table}.json")
+    # The pit table is empty for the first races of 2023.
+    openf1 = {table: fetch(OPENF1, f"{table}?session_key={race['session_key']}", folder / f"{table}.json", table == "pit")
               for table in OPENF1_TABLES}
     base = f"{race['year']}/{race['round']}"
     fetch(JOLPICA, f"{base}/results.json?limit=100", folder / "jolpica_results.json")

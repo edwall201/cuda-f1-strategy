@@ -4,8 +4,10 @@ Nothing here looks ahead: with `upto`, only the laps up to that one count.
 """
 
 import dataclasses
+import math
 
 import numpy as np
+from scipy.special import ndtr
 
 import race_data as rd
 
@@ -23,7 +25,10 @@ SIGMA = 0.28
 # of a table.
 LEVELS = np.array([0.002, 0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.98, 0.99, 0.998])
 
-PASS_BINS = np.linspace(-3.0, 6.0, 181)  # s
+# When its own pace takes a car across the line ahead of the next one, the chance to pass it grows with the difference
+# between their laps, up to this one, from which on it is certain. This is the average circuit of 2023.
+PASS_CERTAIN = 2.6  # s
+PASS_NOISE = 0.45  # s; how far the difference between two laps is from the expected one
 
 
 @dataclasses.dataclass
@@ -60,19 +65,21 @@ class Fit:
         return self.base + self.trend * (lap - self.laps / 2) + self.pace[car] + self.tyre(compound, age)
 
 
-def racing_laps(r):
-    """[car][lap] green laps on dry tyres, neither into nor out of the pits; and the gap to the car ahead, the smaller
-    of those at the start and at the end of the lap, in s."""
+def racing_laps(r, upto=None):
+    """[car][lap] green laps on dry tyres, neither into nor out of the pit lane; and the gap to the car ahead, the
+    smaller of those at the start and at the end of the lap, in s. Laps after `upto` do not count."""
     n, columns = r.time.shape
+    if upto is not None:
+        columns = min(columns, upto + 1)
     lap_ms = r.lap_ms
-    ok = np.zeros((n, columns), dtype=bool)
-    gap = np.full((n, columns), np.inf)
+    ok = np.zeros(r.time.shape, dtype=bool)
+    gap = np.full(r.time.shape, np.inf)
     for lap in range(3, columns):  # the first two are the start
         for l in (lap - 1, lap):
             o = r.order(l)
             gap[o[1:], lap] = np.minimum(gap[o[1:], lap], np.diff(r.time[o, l]) / 1000)
-        ok[:, lap] = ((r.phase[:, lap] == rd.GREEN) & (r.phase[:, lap - 1] == rd.GREEN) & ~r.pits[:, lap]
-                      & ~r.pits[:, lap - 1] & (r.compound[:, lap] <= rd.HARD) & ~np.isnan(lap_ms[:, lap]))
+        ok[:, lap] = ((r.phase[:, lap] == rd.GREEN) & (r.phase[:, lap - 1] == rd.GREEN) & ~r.lane[:, lap]
+                      & ~r.lane[:, lap - 1] & (r.compound[:, lap] <= rd.HARD) & ~np.isnan(lap_ms[:, lap]))
     if ok.any():
         ok &= lap_ms < 1.07 * np.median(lap_ms[ok])
     return ok, gap
@@ -82,9 +89,7 @@ def fit_laps(r, prior, upto=None):
     """Bayesian linear regression of lap times on the car, the tyres and their age, the lap, and an effect that all
     cars share on each lap. Outliers count less (Huber). In traffic a lap counts only when the car was faster than
     expected."""
-    ok, gap = racing_laps(r)
-    if upto is not None:
-        ok[:, upto + 1:] = False
+    ok, gap = racing_laps(r, upto)
     n, columns = r.time.shape
     car, lap = np.nonzero(ok)
     y = r.lap_ms[car, lap] / 1000
@@ -150,7 +155,7 @@ def stop_losses(r, fit, upto=None):
     last = min(r.laps, upto if upto is not None else r.laps)
     for car, lap in zip(*np.nonzero(r.pits)):
         if (lap < 3 or lap + 1 > last or np.isnan(lap_ms[car, lap + 1]) or r.compound[car, lap + 1] > rd.HARD
-                or (r.phase[car, lap - 1:lap + 2] != rd.GREEN).any()):
+                or r.lane[car, [lap - 1, lap + 1]].any() or (r.phase[car, lap - 1:lap + 2] != rd.GREEN).any()):
             continue
         extra = [lap_ms[car, l] / 1000 - fit.expected(car, l, r.compound[car, l], r.age[car, l]) for l in (lap, lap + 1)]
         if sum(extra) < REPAIR:
@@ -158,27 +163,41 @@ def stop_losses(r, fit, upto=None):
     return out
 
 
+def pass_chance(faster, lead, certain):
+    """The chance to pass the next car within a lap, for a car whose own lap is expected to be this much faster and to
+    take it across the line with this lead, both in s, where a lap that is `certain` faster is always enough."""
+    def surplus(faster):  # the mean of the positive part, over the laps that take the car across the line first
+        z = np.minimum(faster, lead) / PASS_NOISE
+        return faster * ndtr(z) + PASS_NOISE * np.exp(-0.5 * z * z) / math.sqrt(2 * math.pi)
+
+    return (surplus(faster) - surplus(faster - certain)) / certain
+
+
 def passing_tries(r, fit, upto=None):
-    """Every lap on which a car was close behind another, by how much it would have run into its following distance if
-    both had driven at their own pace: how many there were, and how many ended ahead, by PASS_BINS."""
-    overlap, passed = [], []
-    last = min(r.laps, upto if upto is not None else r.laps)
-    for lap in range(3, last + 1):
+    """[(how much faster its lap was expected to be, its expected lead, whether it passed)] for every lap that a car
+    started within TRAFFIC of the next one. The next car may be held up as well. So this follows the queue from the
+    front, as the simulator does, with the expected times."""
+    tries = []
+    for lap in range(3, min(r.laps, upto if upto is not None else r.laps) + 1):
         if r.leader_phase[lap] != rd.GREEN or r.leader_phase[lap - 1] != rd.GREEN:
             continue
-        order = r.order(lap - 1)
-        for ahead, car in zip(order, order[1:]):
-            gap = (r.time[car, lap - 1] - r.time[ahead, lap - 1]) / 1000
-            pair = [ahead, car]
-            if (gap > 2.0 or np.isnan(r.time[pair, lap]).any() or r.pits[pair, lap].any() or r.pits[pair, lap - 1].any()
-                    or (r.compound[pair, lap] > rd.HARD).any()):
-                continue
-            cost = [fit.pace[c] + fit.tyre(r.compound[c, lap], r.age[c, lap]) for c in pair]
-            overlap.append(FOLLOW_GAP - gap + cost[0] - cost[1])
-            passed.append(r.time[car, lap] < r.time[ahead, lap])
-    overlap = np.clip(overlap, PASS_BINS[0], PASS_BINS[-1])
-    passed = np.array(passed, dtype=bool)
-    return np.histogram(overlap, PASS_BINS)[0], np.histogram(overlap[passed], PASS_BINS)[0]
+        queue = [c for c in r.order(lap - 1) if not np.isnan(r.time[c, lap]) and not r.lane[c, lap - 1:lap + 1].any()
+                 and r.compound[c, lap] <= rd.HARD]
+        own = fit.pace[queue] + fit.tyre(r.compound[queue, lap], r.age[queue, lap])
+        start, own, end = (r.time[queue, lap - 1] / 1000).tolist(), own.tolist(), r.time[queue, lap].tolist()
+        second, last = -math.inf, -math.inf  # when the last two cars of the queue so far arrive
+        for k in range(len(queue)):
+            alone = start[k] + own[k]
+            faster, lead = own[k - 1] - own[k], last - alone
+            if k > 0 and start[k] - start[k - 1] <= TRAFFIC:
+                tries.append((round(faster, 3), round(lead, 3), end[k] < end[k - 1]))
+            behind, between = max(alone, last + FOLLOW_GAP), max(alone, second + FOLLOW_GAP)
+            if lead < -4 * PASS_NOISE:
+                second, last = last, behind
+            else:  # the mean of what happens when this car stays behind and when it passes
+                p = pass_chance(faster, lead, PASS_CERTAIN)
+                second, last = (1 - p) * last + p * between, (1 - p) * behind + p * max(last, between + FOLLOW_GAP)
+    return tries
 
 
 def neutral_runs(r):
@@ -209,7 +228,6 @@ def summarize(r):
     fit = fit_laps(r, Prior(pace=np.full(n, 0.8), pace_sd=np.full(n, 0.8)))
     reference = np.median(fit.pace)
     residual = fit.residual[~np.isnan(fit.residual)] / fit.sigma
-    tries, passes = passing_tries(r, fit)
     s.update(
         base=fit.base, trend=fit.trend, sigma=fit.sigma, wear=fit.wear.tolist(), offset=fit.offset.tolist(),
         noise=np.quantile(residual, LEVELS).tolist(), clear_laps=len(residual),
@@ -217,7 +235,7 @@ def summarize(r):
         pace={code: [fit.pace[c] - reference, fit.pace_se[c], int(r.grid[c]) or n, r.teams[c]]
               for c, code in enumerate(r.codes)},
         losses=stop_losses(r, fit),
-        tries=tries.tolist(), passes=passes.tolist(),
+        tries=passing_tries(r, fit),
         stints=stint_lengths(r))
     return s
 

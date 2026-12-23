@@ -46,3 +46,15 @@ foreach(test rules race_file)
   target_link_libraries(test_${test} PRIVATE f1_core f1_warnings)
   add_test(NAME ${test} COMMAND test_${test})
 endforeach()
+
+# The calibration is tested with races that the simulator makes up, if there is a Python with the packages it needs.
+find_program(F1_PYTHON NAMES python3 python HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" "${CMAKE_SOURCE_DIR}/.venv/bin"
+             DOC "Python with the packages of calibrate/requirements.txt")
+if(F1_PYTHON)
+  execute_process(COMMAND "${F1_PYTHON}" -c "import numpy, scipy" RESULT_VARIABLE F1_PYTHON_LACKS_PACKAGES
+                  OUTPUT_QUIET ERROR_QUIET)
+  if(NOT F1_PYTHON_LACKS_PACKAGES)
+    add_test(NAME calibration
+             COMMAND "${F1_PYTHON}" "${CMAKE_SOURCE_DIR}/tests/test_fit.py" $<TARGET_FILE:f1_forecast>)
+  endif()
+endif()

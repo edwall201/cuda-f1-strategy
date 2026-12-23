@@ -28,7 +28,7 @@ NAMES = ["SOFT", "MEDIUM", "HARD"]
 PHASES = {rd.GREEN: "green", rd.VSC: "vsc", rd.SC: "sc"}
 
 # Constants from the 2023 season; docs/model.md says how each was found.
-DRIFT = 0.84  # sigmas; how far the pace of a car over the rest of the race is from its pace so far
+DRIFT = 0.4  # sigmas; how far the pace of a car over the rest of the race may be from its pace so far, beyond the fit
 VSC_LOSS, SC_LOSS = 0.59, 0.69  # of a stop, relative to one under green
 SC_CATCH = 17.0  # s per lap, by a car that closes up to the queue behind the safety car
 STOP_CHOICE = (9.0, 38.0, 11.0)  # s; what teams count on top of a stop at half distance, the rise from start to finish,
@@ -54,22 +54,15 @@ def _weights(pairs):
     return " ".join(f"{value}:{weight:g}" for value, weight in pairs)
 
 
-def _pass_line(chances):
-    knots = [(0.0, chances[0][1])]
-    for chance, s in chances[1:]:
-        if chance > knots[-1][0]:
-            knots.append((chance, s))
-        else:
-            knots[-1] = (chance, s)
-        if chance >= 1.0:
-            break
-    if knots[-1][0] < 1.0:
-        knots += [(knots[-1][0], 30.0), (1.0, 30.0)]  # on the other laps nothing is enough
-    return "pass " + " ".join(f"{round(chance, 4):g}:{_ms(s)}" for chance, s in knots)
+def _pass_line(certain):
+    """Any difference between 0 and `certain`, in s, is equally likely to be the one that it takes to pass."""
+    if certain <= 30:
+        return f"pass 0:0 1:{_ms(certain)}"
+    return f"pass 0:0 {30 / certain:.4f}:30000 1:30000"  # the table ends at 32.767 s
 
 
 def header(r, past):
-    events, delays = past.events(), past.stop_delays()
+    events, delays = past.events(), past.stop_delays
     lines = [
         "# Made by calibrate/fit.py from public timing data (OpenF1, Jolpica). Unofficial, not associated with Formula 1.",
         f"race {r.name}", f"title {r.title}", f"date {r.date[:10]}", f"laps {r.laps}", "",
@@ -97,7 +90,6 @@ def after_lap(r, past, lap, prior=None):
     losses = model.stop_losses(r, fit, lap)
     green, after_line = past.pit_loss(r.circuit, losses)
     loss = [green, green * VSC_LOSS, green * SC_LOSS]
-    delays = past.stop_delays()
 
     phase, count = r.leader_phase[lap], 0
     if phase in (rd.VSC, rd.SC):
@@ -107,7 +99,7 @@ def after_lap(r, past, lap, prior=None):
     lines = ["", f"lap {lap}", f"phase {PHASES[phase]} {count}",
              f"lap_noise {_quantiles(fit.sigma * past.noise())}",
              _pass_line(past.passing(r.circuit, model.passing_tries(r, fit, lap))),
-             f"pit_loss {' '.join(str(_ms(v + delays[0])) for v in loss)}  # green, VSC, safety car",
+             f"pit_loss {' '.join(str(_ms(v + past.stop_delays[0])) for v in loss)}  # green, VSC, safety car",
              f"stop_cost {_ms(green)}"]
     for c, life in enumerate(past.tyre_life()):
         lines.append(f"tyre {NAMES[c]} {_ms(offset[c])} {max(1, _ms(fit.wear[c]))} {round(life * r.laps)}")
@@ -115,7 +107,7 @@ def after_lap(r, past, lap, prior=None):
     leader = np.nanmin(r.time[:, lap])
     lines.append("# car, gap, tyres and their laps, compounds used, pace, its uncertainty")
     for c in np.argsort([g or 99 for g in r.grid], kind="stable"):  # in order of the starting grid
-        if np.isnan(r.time[c, lap]) or (r.retired[c] and r.completed[c] == lap):
+        if np.isnan(r.time[c, lap]):
             lines.append(f"car {r.codes[c]} out")
             continue
         gap, compound, age = (r.time[c, lap] - leader) / 1000, r.compound[c, lap], r.age[c, lap] + 1
@@ -147,7 +139,13 @@ def main():
     parser.add_argument("--lap", type=int, help="only this lap")
     parser.add_argument("--out", help="the file to write, for a single race")
     args = parser.parse_args()
-    names = args.races or [s["name"] for s in history.load_summaries() if s["dry"]]
+    dry = {s["name"]: s["dry"] for s in history.load_summaries()}
+    names = args.races or [name for name in dry if dry[name]]
+    for name in names:
+        if name not in dry:
+            parser.error(f"{name} has not been downloaded: run fetch.py")
+        if not dry[name]:
+            parser.error(f"{name} was wet or had a red flag, which the simulator does not know")
     if args.out and len(names) != 1:
         parser.error("--out needs a single race")
     laps = [args.lap] if args.lap else None

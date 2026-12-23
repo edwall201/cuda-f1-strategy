@@ -56,6 +56,7 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
         }
     };
 
+    const Philox common = setup_draw(q.seed, race_index, kSetupRaceSlot / kSetupCarsPerDraw);
     for (int c = 0; c < race.num_cars; ++c) {
         const Philox bits = setup_draw(q.seed, race_index, c / kSetupCarsPerDraw);
         const uint32_t word0 = bits.v[2 * (c % kSetupCarsPerDraw)];
@@ -87,7 +88,7 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
             s.window = race.focus_window;
         } else {
             int stops = 0;
-            while (byte_of(word0, 3) >= car.plan_end[stops]) {
+            while (byte_of(common.v[1], 3) >= car.plan_end[stops]) {
                 ++stops;
             }
             s.plan = car.plans[stops];
@@ -114,13 +115,10 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
     }
 
     // Safety cars and VSCs with other causes, and one that is out already.
-    const Philox bits = setup_draw(q.seed, race_index, kSetupRaceSlot / kSetupCarsPerDraw);
-    neutralize(kSafetyCar, lap_drawn_from(bits.v[0], race.sc_span, race.lap + 1), race.sc_laps[byte_of(bits.v[0], 2)]);
-    neutralize(kVsc, lap_drawn_from(bits.v[1], race.vsc_span, race.lap + 1), race.vsc_laps[byte_of(bits.v[1], 2)]);
-    if (race.neutral_phase == kSafetyCar) {
-        neutralize(kSafetyCar, race.lap + 1, race.sc_laps[byte_of(bits.v[0], 3)] - race.neutral_laps);
-    } else if (race.neutral_phase == kVsc) {
-        neutralize(kVsc, race.lap + 1, race.vsc_laps[byte_of(bits.v[1], 3)] - race.neutral_laps);
+    neutralize(kSafetyCar, lap_drawn_from(common.v[0], race.sc_span, race.lap + 1), race.sc_laps[byte_of(common.v[0], 2)]);
+    neutralize(kVsc, lap_drawn_from(common.v[1], race.vsc_span, race.lap + 1), race.vsc_laps[byte_of(common.v[1], 2)]);
+    if (race.neutral_phase != kGreen) {
+        neutralize(static_cast<Phase>(race.neutral_phase), race.lap + 1, race.neutral_left[byte_of(common.v[0], 3)]);
     }
 }
 
@@ -158,7 +156,7 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
             return byte_of(draws[c / kCarsPerDraw].v[i / 4], i % 4);
         };
 
-        // Each car's time if it had the track to itself.
+        // When each car would arrive if it had the track to itself.
         int alone[kMaxCars];
         bool stops[kMaxCars];
         for (int c = 0; c < n; ++c) {
@@ -168,7 +166,7 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
                 alone[c] = kOutTime + race.laps - std::max(s.out_lap, race.lap);
                 continue;
             }
-            const int window = c == q.focus && still_out ? 0 : s.window[phase];
+            const int window = s.age < kMinStint || (c == q.focus && still_out) ? 0 : s.window[phase];
             stops[c] = s.plan.stops[0].lap <= lap + window || (cheap_stop && s.age >= s.sc_age);
             alone[c] = s.time + race.lap_noise_ms[random_byte(c, 0)];
             if (phase == kGreen) {
@@ -181,13 +179,16 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
             }
         }
 
-        // In running order, a car that catches the one ahead stays behind it, unless it is fast enough to pass. It can
-        // pass one car per lap: `last` and `second` are the times of the last two cars of the queue so far. The safety
-        // car leads the queue at the pace of the car that was in front. Cars in the pit lane hold up nobody.
+        // In running order, a car that catches the last one of the queue so far stays behind it. It passes when its own
+        // pace would take it across the line first, with a lap that is faster than that of the other car by enough. Then
+        // it goes between the last two, `second` and `last`, and the car that it passed has to follow it. So it can pass
+        // one car per lap, and the queue stays in order, with a gap after each car. The safety car leads the queue at the
+        // pace of the car that was in front. Cars in the pit lane hold up nobody.
         const int gap = race.follow_gap_ms[phase];
         const int front = cars[order[0]].time;
         int last = phase == kSafetyCar ? front - gap : kNobody;
         int second = last;
+        int last_car = -1;
         int arrival[kMaxCars];
         for (int p = 0; p < n; ++p) {
             const int c = order[p];
@@ -195,11 +196,15 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
                 arrival[c] = alone[c];
                 continue;
             }
-            const int held_up = last + gap - alone[c];
-            const bool passes = phase == kGreen && held_up > race.pass_ms[random_byte(c, 1)];
-            arrival[c] = std::max(alone[c], (passes ? second : last) + gap);
-            second = std::min(last, arrival[c]);
-            last = std::max(last, arrival[c]);
+            if (phase == kGreen && alone[c] < last &&
+                (alone[last_car] - cars[last_car].time) - (alone[c] - cars[c].time) > race.pass_ms[random_byte(c, 1)]) {
+                second = arrival[c] = std::max(alone[c], second + gap);
+                last = arrival[last_car] = std::max(last, second + gap);
+            } else {
+                second = last;
+                last = arrival[c] = std::max(alone[c], last + gap);
+                last_car = c;
+            }
         }
 
         if (laps != nullptr) {
@@ -240,7 +245,7 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
         for (int p = 0; p + 1 < n; ++p) {  // cover a stop by the car right behind
             CarState& s = cars[order[p]];
             const int behind = order[p + 1];
-            if (stops[behind] && !stops[order[p]] && s.plan.stops[0].lap != kNoStop &&
+            if (stops[behind] && !stops[order[p]] && s.age >= kMinStint && s.plan.stops[0].lap != kNoStop &&
                 cars[behind].time - s.time <= race.cover_gap_ms) {
                 s.plan.stops[0].lap = std::max(lap + 1, s.plan.stops[0].lap - s.cover_laps);
             }
@@ -253,8 +258,10 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
     }
 
     Outcome outcome = {};
-    outcome.finish = static_cast<int>(std::find(order, order + n, q.focus) - order);
-    outcome.retired = cars[q.focus].time >= kOutTime;
+    if (q.focus >= 0) {
+        outcome.finish = static_cast<int>(std::find(order, order + n, q.focus) - order);
+        outcome.retired = cars[q.focus].time >= kOutTime;
+    }
     uint32_t h = 0;
     for (int c = 0; c < n; ++c) {
         h += static_cast<uint32_t>(cars[c].time) * (0x9E3779B1u * static_cast<uint32_t>(2 * c + 1));
@@ -267,7 +274,7 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
 }
 
 Result run(const Query& q, int threads) {
-    check(q.race);
+    check(q);
     const int plans = static_cast<int>(q.plans.size());
     Result result;
     result.plans.resize(q.plans.size());
@@ -311,64 +318,37 @@ std::vector<LapRecord> replay(const Query& q, int plan, long long race_index) {
     check(q.race);
     std::vector<LapRecord> laps;
     int order[kMaxCars];
-    simulate(q, q.plans[static_cast<std::size_t>(plan)], static_cast<uint64_t>(race_index), order, &laps);
+    simulate(q, q.plans.at(static_cast<std::size_t>(plan)), static_cast<uint64_t>(race_index), order, &laps);
     return laps;
 }
 
-Forecast forecast(const Race& race, long long races, uint64_t seed) {
+std::vector<std::vector<long long>> forecast(const Race& race, long long races, uint64_t seed) {
     check(race);
     Query q;
     q.race = race;
-    q.focus = -1;
+    q.focus = -1;  // nobody follows a plan of ours
     q.seed = seed;
     const std::size_t n = static_cast<std::size_t>(race.num_cars);
-    const std::size_t to_go = static_cast<std::size_t>(race.laps - race.lap);
-    Forecast sum;
-    sum.finish.assign(n, std::vector<long long>(n));
-    sum.mean_time.assign(to_go, std::vector<double>(n));
-    std::vector<std::vector<long long>> running(to_go, std::vector<long long>(n));
+    std::vector<std::vector<long long>> count(n, std::vector<long long>(n));
 #pragma omp parallel
     {
-        Forecast mine = {std::vector<std::vector<long long>>(n, std::vector<long long>(n)),
-                         std::vector<std::vector<double>>(to_go, std::vector<double>(n))};
-        std::vector<std::vector<long long>> mine_running(to_go, std::vector<long long>(n));
-        std::vector<LapRecord> laps;
+        std::vector<std::vector<long long>> mine(n, std::vector<long long>(n));
 #pragma omp for schedule(static)
         for (long long i = 0; i < races; ++i) {
             int order[kMaxCars];
-            laps.clear();
-            simulate(q, {}, static_cast<uint64_t>(i), order, &laps);
+            simulate(q, {}, static_cast<uint64_t>(i), order);
             for (std::size_t p = 0; p < n; ++p) {
-                ++mine.finish[static_cast<std::size_t>(order[p])][p];
-            }
-            for (std::size_t l = 0; l < to_go; ++l) {
-                for (std::size_t c = 0; c < n; ++c) {
-                    if (laps[l].time[c] < kOutTime) {
-                        mine.mean_time[l][c] += laps[l].time[c];
-                        ++mine_running[l][c];
-                    }
-                }
+                ++mine[static_cast<std::size_t>(order[p])][p];
             }
         }
 #pragma omp critical
-        {
-            for (std::size_t c = 0; c < n; ++c) {
-                for (std::size_t p = 0; p < n; ++p) {
-                    sum.finish[c][p] += mine.finish[c][p];
-                }
-                for (std::size_t l = 0; l < to_go; ++l) {
-                    sum.mean_time[l][c] += mine.mean_time[l][c];
-                    running[l][c] += mine_running[l][c];
-                }
+        for (std::size_t c = 0; c < n; ++c) {
+            for (std::size_t p = 0; p < n; ++p) {
+                count[c][p] += mine[c][p];
             }
         }
     }
-    for (std::size_t l = 0; l < to_go; ++l) {
-        for (std::size_t c = 0; c < n; ++c) {
-            sum.mean_time[l][c] /= static_cast<double>(running[l][c]);  // NaN for a car that never ran
-        }
-    }
-    return sum;
+    return count;
 }
 
 Result run_cpu_ref(const Query& q) {

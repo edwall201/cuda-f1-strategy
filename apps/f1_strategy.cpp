@@ -109,8 +109,7 @@ int run(const Options& o) {
     }
     f1::Snapshot s = it->second;
     if (o.neutral != f1::kGreen) {
-        s.race.neutral_phase = o.neutral;
-        s.race.neutral_laps = 0;
+        f1::set_neutral(s.race, static_cast<f1::Phase>(o.neutral), 0);
     }
     const int car = s.car(o.car);
     if (car < 0 || s.race.cars[car].out) {
@@ -181,7 +180,9 @@ int run(const Options& o) {
     std::printf("\n%s on %s, %d laps old: when to change to %s?  %lld races per plan, %s, %.1f ms\n\n", o.car.c_str(),
                 f1::to_string(static_cast<f1::Compound>(now.compound)), now.age,
                 f1::to_string(static_cast<f1::Compound>(compound)), o.races, engine->name.c_str(), r.elapsed_ms);
-    std::printf("stop on      win   podium   mean   against stopping on lap %d\n", q.plans[0].stops[0].lap);
+    const int first_lap = q.plans[0].stops[0].lap;
+    std::printf("stop on      win   podium   mean   against %s\n",
+                first_lap == f1::kNoStop ? "no stop" : ("stopping on lap " + std::to_string(first_lap)).c_str());
     std::printf("               %%        %%  place   win, %% points       places         then\n");
     std::size_t best = 0;
     for (std::size_t k = 0; k < q.plans.size(); ++k) {

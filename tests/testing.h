@@ -80,6 +80,9 @@ inline f1::Race quiet_race(int cars, int lap, int laps) {
     race.pit_loss_ms[f1::kVsc] = 13000;
     race.pit_loss_ms[f1::kSafetyCar] = 11000;
     race.sc_catch_ms = 25000;
+    for (int& gap : race.follow_gap_ms) {
+        gap = 1;
+    }
     set_normal(race.normal, 1024.0);
     for (int i = 0; i < 256; ++i) {
         race.sc_laps[i] = 5;

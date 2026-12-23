@@ -39,8 +39,10 @@ struct Car {
     int age = 0;  // laps done by the tyres
     bool out = false;  // retired
 
-    // What it may do. Plan k has k stops, and a race follows the first plan whose plan_end is above a random byte; it
-    // also shifts the stops at random. Unless told otherwise, a car goes to the finish without a stop.
+    // What it may do. Plan k has k stops, and a race follows the first plan whose plan_end is above a random byte. The
+    // byte is the same for all cars, because what makes one team stop once more, such as tyres that last less than
+    // expected, does it to the others too. The stops are then shifted at random, each on its own. Unless told
+    // otherwise, a car goes to the finish without a stop.
     Plan plans[kMaxStops + 1];
     int plan_end[kMaxStops + 1] = {256, 256, 256, 256};
 
@@ -60,7 +62,7 @@ struct Race {
 
     // Tables of 256 equally likely values.
     int16_t lap_noise_ms[256] = {};  // each car, each lap
-    int16_t pass_ms[256] = {};  // how much faster than its queue a car must be to pass the one ahead, each lap
+    int16_t pass_ms[256] = {};  // how much faster a car's lap must be to pass the next one, each lap
     int16_t pit_delay_ms[256] = {};  // each stop
     int16_t normal[256] = {};  // standard normal * 1024, for the pace of the day
     int8_t plan_shift[256] = {};  // laps by which a planned stop moves
@@ -92,9 +94,11 @@ struct Race {
     int sc_per_retirement = 0;  // out of 256
     int vsc_per_retirement = 0;  // out of 256
 
-    // A safety car or VSC that is out at the end of the current lap, and the laps it has lasted. 0: it comes out now.
+    // A safety car or VSC that is out at the end of the current lap: the laps it has lasted (0: it comes out now), and
+    // a table of how many more it will last. set_neutral() fills in all three.
     int neutral_phase = kGreen;
     int neutral_laps = 0;
+    int8_t neutral_left[256] = {};
 };
 
 // Times are relative: a car that laps like the reference car on new tyres of zero offset stays where it is. The
@@ -102,10 +106,16 @@ struct Race {
 constexpr int kTimeOrigin = 1 << 17;
 constexpr int kOutTime = 1 << 22;  // retired cars come after all others, the last to retire first
 
-constexpr int kMinStint = 5;  // laps between two planned stops, and between the last one and the finish
+// Laps between two planned stops, and between the last one and the finish. Tyres that have done less are not changed
+// early, whatever happens.
+constexpr int kMinStint = 5;
 
 // Throws std::invalid_argument when a time could leave that range, or a parameter its own.
 void check(const Race& race);
+
+// A safety car or VSC that has been out for this many laps. It will be as long as one of those in sc_laps or vsc_laps
+// that lasted at least as long.
+void set_neutral(Race& race, Phase phase, int laps);
 
 // Moves every pace by the same amount, which changes no race, so that no car can gain on the reference car by its pace.
 void normalize_pace(Race& race);

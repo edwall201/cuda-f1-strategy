@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <vector>
 
 namespace f1 {
 namespace {
@@ -48,7 +49,8 @@ void check(const Race& race) {
     }
     for (int p = 0; p < kPhases; ++p) {
         require(race.pit_loss_ms[p] >= 0 && race.pit_loss_ms[p] < 1 << 16, "pit losses must be in [0, 65536)");
-        require(race.follow_gap_ms[p] >= 0 && race.follow_gap_ms[p] < 4096, "follow gaps must be in [0, 4096)");
+        // With a gap of at least 1 ms no two cars leave the queue at the same time.
+        require(race.follow_gap_ms[p] >= 1 && race.follow_gap_ms[p] < 4096, "follow gaps must be in [1, 4096)");
         require(race.stop_window[p] >= 0 && race.stop_window[p] < 32 && race.focus_window[p] >= 0 &&
                     race.focus_window[p] < 32,
                 "stop windows must be in [0, 32)");
@@ -58,6 +60,8 @@ void check(const Race& race) {
     }
     require(race.sc_catch_ms >= 0 && race.sc_catch_ms < 1 << 16, "sc_catch_ms must be in [0, 65536)");
     require(race.neutral_phase >= 0 && race.neutral_phase < kPhases && race.neutral_laps >= 0, "phase out of range");
+    require(*std::min_element(std::begin(race.neutral_left), std::end(race.neutral_left)) >= 0,
+            "neutral_left must not be negative");
     require(race.cover_laps >= 0 && race.cover_laps < 32 && race.cover_gap_ms >= 0, "cover out of range");
 
     const int to_go = race.laps - race.lap;
@@ -68,7 +72,8 @@ void check(const Race& race) {
             "pit_delay_ms must not be negative");
 
     // No car can be quicker than the reference car by more than kTimeOrigin over the race, nor lose so much that it
-    // would come after the retired ones, even with the best or worst luck on every lap.
+    // would come after the retired ones, even with the best or worst luck on every lap. (Behind slower cars it could lose
+    // more than this, but never as much as with such luck.)
     const int worst_offset = *std::max_element(std::begin(race.tyre_offset_ms), std::end(race.tyre_offset_ms));
     const int worst_wear = *std::max_element(std::begin(race.tyre_wear_ms), std::end(race.tyre_wear_ms));
     const int worst_stop = *std::max_element(std::begin(race.pit_loss_ms), std::end(race.pit_loss_ms)) +
@@ -86,7 +91,8 @@ void check(const Race& race) {
             continue;
         }
         require(car.gap_ms >= 0, "gaps must not be negative");
-        require(car.compound >= 0 && car.compound < kCompounds && car.age >= 0 && car.age < kMaxLaps,
+        // An age of 127 laps stands for never in sc_age.
+        require(car.compound >= 0 && car.compound < kCompounds && car.age >= 0 && car.age + to_go < 127,
                 "tyres out of range");
         require(car.pace_sd_ms >= 0 && car.pace_sd_ms < 4096, "pace_sd_ms must be in [0, 4096)");
         const long long fastest = kTimeOrigin + static_cast<long long>(to_go) * (fastest_noise + fastest_pace(race, car));
@@ -108,6 +114,22 @@ void check(const Race& race) {
             }
         }
         require(car.plan_end[kMaxStops] == 256, "one of the plans must always be followed");
+    }
+}
+
+void set_neutral(Race& race, Phase phase, int laps) {
+    race.neutral_phase = phase;
+    race.neutral_laps = laps;
+    std::vector<int> left;
+    for (const int length : phase == kSafetyCar ? race.sc_laps : race.vsc_laps) {
+        if (length >= laps) {
+            left.push_back(length - laps);
+        }
+    }
+    std::sort(left.begin(), left.end());
+    for (std::size_t i = 0; i < 256; ++i) {
+        // Longer than any other: one more lap is as good a guess as any.
+        race.neutral_left[i] = left.empty() ? 1 : static_cast<int8_t>(left[i * left.size() / 256]);
     }
 }
 

@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime
+import itertools
 import json
 import pathlib
 
@@ -27,15 +28,15 @@ class Race:
     grid: np.ndarray         # starting position; 0 for a start from the pit lane
     finish: np.ndarray       # position in the results
     completed: np.ndarray    # laps completed
-    retired: np.ndarray      # did not finish
+    retired: np.ndarray      # stopped before the end; a car that was disqualified afterwards did not
     official_ms: np.ndarray  # race time for the cars on the lead lap, otherwise 0
     # [car][lap], lap 0 being the start. NaN where the car did not complete the lap.
     time: np.ndarray         # ms from the start to the end of the lap
     compound: np.ndarray     # the tyres of the lap
     age: np.ndarray          # laps those tyres had done before it
-    pits: np.ndarray         # the car came in at the end of the lap
+    lane: np.ndarray         # the car went into the pit lane at the end of the lap
+    pits: np.ndarray         # and came out on other tyres
     phase: np.ndarray        # GREEN, VSC, SC or RED when the car reached the end of the lap
-    lane_ms: np.ndarray      # time in the pit lane, NaN when unknown
     # [lap]
     leader_phase: np.ndarray  # the phase when the leader reached the end of the lap
     neutral: list             # (phase, first ms, last ms) of each safety car, VSC and red flag period
@@ -124,10 +125,58 @@ def _neutral_periods(messages, start, leader_time):
     return sorted(periods, key=lambda p: p[1])
 
 
+def match(stops, stints):
+    """Pairs the laps of the stops with the first laps of the stints that they began, both in order: [(stop, stint)], by
+    index. The stints can be many laps off, but their order is right. So as many as possible are paired, in the way that
+    fits best."""
+    count = min(len(stops), len(stints))
+    options = itertools.product(itertools.combinations(range(len(stops)), count),
+                                itertools.combinations(range(len(stints)), count))
+    return list(zip(*min(options, key=lambda o: sum(abs(stints[k] - 1 - stops[i]) for i, k in zip(*o)))))
+
+
+def _goes_on(before, stint):
+    """Whether a stint is on the tyres of the one before. The table starts a new one with each pass through the pit lane:
+    behind the safety car, for a penalty, or for repairs."""
+    return (stint["compound"] == before["compound"] and (stint["tyre_age_at_start"] or 0) > 0 and
+            stint["tyre_age_at_start"] == (before["tyre_age_at_start"] or 0) + stint["lap_start"] - before["lap_start"])
+
+
+def tyres(stints, lane, entries, done):
+    """[lap] compound, age and new tyres for one car that completed `done` laps, from its stints, the laps on which it
+    went into the pit lane and, for those that `lane` misses, the entries in the pit table. `lane` is completed."""
+    compound, age, pits = np.full(len(lane), UNKNOWN), np.full(len(lane), -1), np.zeros(len(lane), dtype=bool)
+    stints = [s for s in stints if s["lap_start"] is not None and s["lap_end"] is not None and s["lap_start"] <= done + 1]
+    stints = stints[:1] + [s for before, s in zip(stints, stints[1:]) if not _goes_on(before, s)]
+    if len(stints) - 1 > lane.sum():
+        for lap in entries:
+            if 1 <= lap < done and not lane[lap - 1:lap + 2].any():
+                lane[lap] = True
+    stops = np.flatnonzero(lane)
+    first_lap = {k + 1: stops[i] + 1 for i, k in match(stops, [s["lap_start"] for s in stints[1:]])}
+    for k, s in enumerate(stints):
+        first = first_lap.get(k, max(1, s["lap_start"]))
+        if k in first_lap:
+            pits[first - 1] = True
+        elif k > 0 and s["compound"] == stints[k - 1]["compound"]:
+            continue  # no stop and the same tyres: the table has split a stint in two
+        # Up to the end of the race: the next stint overwrites its part.
+        laps = np.arange(first, len(lane))
+        compound[laps] = COMPOUNDS.get(s["compound"], UNKNOWN)
+        age[laps] = (s["tyre_age_at_start"] or 0) + laps - first
+    return compound, age, pits
+
+
 def load(name):
     folder = CACHE / name
     meta = _load(folder, "race")
-    results = [r for r in _load(folder, "session_result") if not r["dns"] and (r["number_of_laps"] or 0) > 0]
+    lap_table = _load(folder, "laps")
+    results = [r for r in _load(folder, "session_result") if not r["dns"]]
+    for r in results:
+        if r["number_of_laps"] is None:  # as for some of the disqualified cars
+            r["number_of_laps"] = max((l["lap_number"] for l in lap_table if l["driver_number"] == r["driver_number"]
+                                       and l["lap_duration"] is not None), default=0)
+    results = [r for r in results if r["number_of_laps"] > 0]
     results.sort(key=lambda r: r["position"] or 100 - (r["number_of_laps"] or 0) / 100)
     numbers = [r["driver_number"] for r in results]
     row = {number: i for i, number in enumerate(numbers)}
@@ -141,9 +190,8 @@ def load(name):
     total = max(r["number_of_laps"] for r in results)
     duration = np.full((n, total + 2), np.nan)
     began = np.full((n, total + 2), np.nan)
-    # The out-lap flags agree with the pit table, which is empty for the first races of 2023.
-    pits = np.zeros((n, total + 1), dtype=bool)
-    for l in _load(folder, "laps"):
+    lane = np.zeros((n, total + 1), dtype=bool)
+    for l in lap_table:
         if l["driver_number"] in row and l["lap_number"] <= total:
             c = row[l["driver_number"]]
             if l["lap_duration"] is not None:
@@ -151,7 +199,7 @@ def load(name):
             if l["date_start"] is not None:
                 began[c, l["lap_number"]] = _seconds(l["date_start"])
             if l["is_pit_out_lap"] and l["lap_number"] >= 2:
-                pits[c, l["lap_number"] - 1] = True
+                lane[c, l["lap_number"] - 1] = True
 
     # The official time of lap 1 runs from the start signal; OpenF1's starts when the car moves.
     row_of_driver = {by_number[k]["Driver"]["driverId"]: c for k, c in row.items() if k in by_number}
@@ -194,25 +242,11 @@ def load(name):
         found = [p for p, first, last in neutral if first <= ms <= last]
         return max(found, default=GREEN)
 
-    compound = np.full((n, total + 1), UNKNOWN)
-    age = np.full((n, total + 1), -1)
-    for s in sorted(_load(folder, "stints"), key=lambda s: s["stint_number"]):
-        if s["driver_number"] not in row or s["lap_start"] is None or s["lap_end"] is None:
-            continue
-        c = row[s["driver_number"]]
-        first = max(1, s["lap_start"])
-        if first >= 2 and not pits[c, first - 1]:  # in some races the stints are a lap off
-            near = [lap for lap in (first, first - 2) if 1 <= lap <= total and pits[c, lap]]
-            first = near[0] + 1 if near else first
-        # Up to the end of the race: the next stint overwrites its part.
-        laps = np.arange(first, total + 1)
-        compound[c, laps] = COMPOUNDS.get(s["compound"], UNKNOWN)
-        age[c, laps] = (s["tyre_age_at_start"] or 0) + laps - first
-    lane = np.full((n, total + 1), np.nan)
-    for p in _load(folder, "pit"):
-        if p["driver_number"] in row and p["lap_number"] is not None and 1 <= p["lap_number"] <= total:
-            if p["pit_duration"] is not None:
-                lane[row[p["driver_number"]], p["lap_number"]] = 1000 * p["pit_duration"]
+    stints = sorted(_load(folder, "stints"), key=lambda s: s["stint_number"])
+    entries = [(p["driver_number"], p["lap_number"]) for p in _load(folder, "pit") if p["lap_number"] is not None]
+    compound, age, pits = (np.array(rows) for rows in zip(*(
+        tyres([s for s in stints if s["driver_number"] == k], lane[c], [lap for number, lap in entries if number == k],
+              results[c]["number_of_laps"]) for c, k in enumerate(numbers))))
 
     return Race(
         name=name, title=meta["title"], date=meta["date"], circuit=meta["circuit"], year=meta["year"], laps=total,
@@ -221,12 +255,11 @@ def load(name):
         grid=np.array([int(by_number.get(k, {}).get("grid", 0)) for k in numbers]),
         finish=np.array([r["position"] or i + 1 for i, r in enumerate(results)]),
         completed=np.array([r["number_of_laps"] for r in results]),
-        retired=np.array([bool(r["dnf"] or r["dsq"]) for r in results]),
+        retired=np.array([bool(r["dnf"] or r["dsq"] and r["number_of_laps"] < 0.9 * total) for r in results]),
         official_ms=np.array([round(1000 * r["duration"]) if isinstance(r["duration"], (int, float)) else 0
                               for r in results]),
-        time=time, compound=compound, age=age, pits=pits,
+        time=time, compound=compound, age=age, lane=lane, pits=pits,
         phase=np.array([[phase_at(t) if not np.isnan(t) else GREEN for t in car] for car in time]),
-        lane_ms=lane,
         leader_phase=np.array([phase_at(t) for t in leader_time]),
         neutral=neutral)
 
@@ -238,7 +271,8 @@ def names():
 
 
 if __name__ == "__main__":  # a check of every downloaded race
-    print(f"{'race':26} cars laps  holes  largest error  stops  tyres?  neutral periods (first to last lap)")
+    # Passes: through the pit lane without a change of tyres. Changes: of tyres without a stop.
+    print(f"{'race':26} cars laps  holes  largest error  stops  passes  changes  tyres?  neutral periods (first to last lap)")
     for name in names():
         r = load(name)
         done = np.arange(r.laps + 1)[None, :] <= r.completed[:, None]
@@ -246,10 +280,12 @@ if __name__ == "__main__":  # a check of every downloaded race
         timed = (r.official_ms > 0) & (r.completed == r.laps)
         error = np.abs(r.time[timed, r.laps] - r.official_ms[timed])
         unknown = int((done[:, 1:] & (r.compound[:, 1:] == UNKNOWN)).sum())
+        other = (r.compound[:, 2:] != r.compound[:, 1:-1]) | (r.age[:, 2:] != r.age[:, 1:-1] + 1)
+        changes = int((done[:, 2:] & other & ~r.pits[:, 1:-1]).sum())
         leader = np.nanmin(np.where(np.isnan(r.time), np.inf, r.time), axis=0)
         periods = " ".join(
             f"{'- VSC SC RED'.split()[p]}{np.searchsorted(leader, a)}-{np.searchsorted(leader, min(b, leader[-1]))}"
             for p, a, b in r.neutral)
         flags = ("wet " if r.wet else "") + periods
         print(f"{name:26} {len(r.codes):4} {r.laps:4} {holes:6} {np.nanmax(error, initial=0):14.0f} "
-              f"{int(r.pits.sum()):6} {unknown:7}  {flags}")
+              f"{int(r.pits.sum()):6} {int((r.lane & ~r.pits).sum()):7} {changes:8} {unknown:7}  {flags}")

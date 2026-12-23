@@ -23,6 +23,9 @@ struct Query {
     int cpu_threads = 0;  // 0: OpenMP's default
 };
 
+// Throws std::invalid_argument when an engine could not answer. Every engine calls it first.
+void check(const Query& query);
+
 struct Tally {
     long long finish[kMaxCars] = {};  // races in which the car came in this position, from 0
     long long retired = 0;  // of those, races that it did not finish
@@ -55,7 +58,8 @@ const Engine* find_engine(const std::string& name);
 Result run_cpu_ref(const Query& query);
 Result run_cpu_omp(const Query& query);
 
-// One race of cpu_ref lap by lap, for the tests and to make timing data whose true parameters are known.
+// One race of cpu_ref lap by lap, for the tests and to make timing data whose true parameters are known. With focus -1
+// all cars follow their own plans.
 struct LapRecord {
     Phase phase;
     int time[kMaxCars];  // as in the rules: relative to the reference car, from kOutTime on for a retired car
@@ -64,11 +68,7 @@ struct LapRecord {
 };
 std::vector<LapRecord> replay(const Query& query, int plan, long long race_index);
 
-// What becomes of every car when all of them follow their own plans: for the comparison with real races.
-struct Forecast {
-    std::vector<std::vector<long long>> finish;  // [car][position from 0]: races
-    std::vector<std::vector<double>> mean_time;  // [lap - current lap - 1][car], over the races in which it still ran
-};
-Forecast forecast(const Race& race, long long races, uint64_t seed);
+// How often each car comes in each position when all of them follow their own plans: [car][position from 0].
+std::vector<std::vector<long long>> forecast(const Race& race, long long races, uint64_t seed);
 
 }  // namespace f1

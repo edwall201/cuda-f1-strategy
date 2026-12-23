@@ -138,16 +138,23 @@ void make_plans(const Snapshot& s, const Planner& planner, Car& car, bool two_co
         return;
     }
     Planner::Choice choices[kMaxStops + 1];
-    double cheapest = 1e30;
+    double costs[kMaxStops + 1];
+    double cheapest = std::numeric_limits<double>::infinity();
     for (int k = 0; k <= kMaxStops; ++k) {
         choices[k] = planner.with_stops(k, s.race.lap, car.compound, car.age, two_compounds);
-        choices[k].cost += static_cast<long long>(k) * extra;
-        cheapest = std::min(cheapest, static_cast<double>(choices[k].cost));
+        const bool possible = choices[k].cost < Planner::kImpossible;
+        costs[k] = possible ? static_cast<double>(choices[k].cost) + static_cast<double>(k) * extra
+                            : std::numeric_limits<double>::infinity();
+        cheapest = std::min(cheapest, costs[k]);
+    }
+    if (std::isinf(cheapest)) {  // too late for the stop that the regulations ask for
+        car.follow({});
+        return;
     }
     double weights[kMaxStops + 1];
     double total = 0.0;
     for (int k = 0; k <= kMaxStops; ++k) {
-        weights[k] = std::exp((cheapest - static_cast<double>(choices[k].cost)) / s.stop_spread_ms);
+        weights[k] = std::exp((cheapest - costs[k]) / s.stop_spread_ms);
         total += weights[k];
     }
     double sum = 0.0;
@@ -163,6 +170,7 @@ void finish(Snapshot& s, const std::string& where) {
     Race& race = s.race;
     race.num_cars = static_cast<int>(s.codes.size());
     try {
+        set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);
         const Planner planner = s.planner();
         for (int c = 0; c < race.num_cars; ++c) {
             if (!race.cars[c].out && !s.given_plan[static_cast<std::size_t>(c)]) {
@@ -253,6 +261,9 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             file.date = line.word();
         } else if (key == "laps") {
             file.laps = race.laps = line.integer();
+            if (race.laps < 1 || race.laps > kMaxLaps) {
+                line.fail("a race has 1 to " + std::to_string(kMaxLaps) + " laps");
+            }
         } else if (key == "stop_cost") {
             (current != nullptr ? current : &common)->stop_cost_ms = line.integer();
         } else if (key == "stop_choice") {
@@ -299,6 +310,9 @@ RaceFile read_race(std::istream& in, const std::string& path) {
                 finish(*current, path);
             }
             const int lap = line.integer();
+            if (lap < 0 || lap >= file.laps) {
+                line.fail("the race has " + std::to_string(file.laps) + " laps");
+            }
             current = &(file.after_lap[lap] = common);
             current->race.lap = lap;
         } else if (current == nullptr) {

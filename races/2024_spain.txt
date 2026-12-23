@@ -1,0 +1,51 @@
+# Made by calibrate/fit.py from public timing data (OpenF1, Jolpica). Unofficial, not associated with Formula 1.
+race 2024_spain
+title Spanish Grand Prix
+date 2024-06-23
+laps 66
+
+# Times in ms. Tables are given as level:value (quantiles) or as value:weight.
+pit_delay 0:0 0.01:323 0.05:1506 0.1:1774 0.25:2536 0.5:3302 0.75:4569 0.9:7311 0.95:11662 0.98:18272 0.99:23577 1:32000  # on top of the fastest stop
+plan_shift -14:0.0044 -13:0.0079 -12:0.0136 -11:0.0224 -10:0.0355 -9:0.054 -8:0.079 -7:0.1109 -6:0.1497 -5:0.1942 -4:0.242 -3:0.2897 -2:0.3332 -1:0.3683 0:0.391 1:0.3989 2:0.391 3:0.3683 4:0.3332 5:0.2897 6:0.242 7:0.1942 8:0.1497 9:0.1109 10:0.079 11:0.054 12:0.0355 13:0.0224 14:0.0136 15:0.0079 16:0.0044
+sc_laps 3:8 4:5 5:3 6:2 9:1
+vsc_laps 1:7 2:3 3:1
+spans 562 192 503  # retirement, safety car, VSC
+per_retirement 39 27  # of 256: safety car, VSC
+follow_gap 700 700 450  # green, VSC, safety car
+stop_window 0 3 6
+focus_window 0 3 15
+sc_age 0:4 0.03:4 0.15:6 0.45:8 0.6:12 0.7:18 0.9:25 0.901:100 1:100
+stop_choice 9000 38000 11000  # at half distance, rise over the race, spread
+sc_catch 17000
+cover 4000 5
+
+lap 17
+phase green 0
+lap_noise 0:-952 0.01:-656 0.05:-411 0.1:-306 0.25:-152 0.5:24 0.75:217 0.9:482 0.95:777 0.98:1317 0.99:1702 1:2668
+pass 0:0 1:1708
+pit_loss 20302 10624 12985  # green, VSC, safety car
+stop_cost 23604
+tyre SOFT 0 107 30
+tyre MEDIUM 180 82 38
+tyre HARD 304 48 54
+# car, gap, tyres and their laps, compounds used, pace, its uncertainty
+car NOR 837 SOFT 17 1 -992 301
+car VER 19433 MEDIUM 0 2 -738 173
+car HAM 24354 MEDIUM 1 2 -618 266
+car RUS 22535 MEDIUM 2 2 -466 207
+car LEC 4419 SOFT 17 1 -771 267
+car SAI 23993 MEDIUM 2 2 -730 302
+car GAS 30849 MEDIUM 3 2 -236 179
+car OCO 31712 MEDIUM 4 2 -28 180
+car PIA 11069 SOFT 20 1 -450 230
+car ALO 26340 SOFT 17 1 -159 300
+car PER 34059 SOFT 7 1 -427 301
+car BOT 39415 SOFT 9 1 181 247
+car HUL 37019 MEDIUM 5 2 357 191
+car STR 47260 MEDIUM 1 2 422 195
+car ZHO 41088 MEDIUM 8 2 28 275
+car MAG 44945 MEDIUM 7 2 613 214
+car TSU 48311 MEDIUM 8 2 662 237
+car RIC 52493 MEDIUM 1 2 398 213
+car SAR 54964 MEDIUM 3 2 595 268
+car ALB 36770 MEDIUM 17 1 710 261

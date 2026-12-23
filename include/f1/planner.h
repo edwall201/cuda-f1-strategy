@@ -21,7 +21,7 @@ public:
 
     // The best plan from the end of `lap` on with exactly this many stops (0 to kMaxStops), for tyres that have done
     // `age` laps. The regulations ask for two different compounds in a dry race: two_compounds tells whether the car
-    // has used them already.
+    // has used them already. If it has not, it may stop as late as on the last lap but one.
     Choice with_stops(int stops, int lap, int compound, int age, bool two_compounds) const;
 
     // The best of these, when every stop costs extra_ms on top.

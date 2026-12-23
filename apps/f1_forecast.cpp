@@ -1,15 +1,12 @@
 // Forecasts for calibrate/validate.py: simulates each race file from each lap in it, with every car on its own plan.
 //
-//   f1_forecast [--races N] [--plans] FILE...
+//   f1_forecast [--races N] [--plans | --replay R] FILE...
 //
-// Prints one line per file, lap and car: file, lap, car, the chance of each finishing position from 1 on, and the mean
-// time after every later lap, in ms behind the first of the means. With --plans, only the best plans: file, lap, car,
-// number of stops, the time that the plan takes, and lap and compound of each stop.
+// Prints one line per file, lap and car: file, lap, car, and the chance of each finishing position from 1 on. With
+// --plans, only the best plans: file, lap, car, number of stops, the time that the plan takes, and lap and compound of
+// each stop. With --replay, race number R lap by lap: lap, phase, car, time in ms, compound, and 1 for a stop.
 
-#include <algorithm>
-#include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
 #include <string>
 #include <vector>
@@ -39,12 +36,31 @@ void print_plans(const std::string& path, int lap, const f1::Snapshot& s) {
     }
 }
 
+void print_replay(const f1::Snapshot& s, long long race_index) {
+    f1::Query q;
+    q.race = s.race;
+    q.focus = -1;
+    q.plans = {{}};
+    int lap = s.race.lap;
+    for (const f1::LapRecord& record : f1::replay(q, 0, race_index)) {
+        ++lap;
+        for (std::size_t c = 0; c < s.codes.size(); ++c) {
+            if (record.time[c] < f1::kOutTime) {
+                std::printf("%d,%s,%s,%d,%s,%d\n", lap, f1::to_string(record.phase), s.codes[c].c_str(),
+                            record.time[c] - f1::kTimeOrigin, f1::to_string(static_cast<f1::Compound>(record.compound[c])),
+                            record.stopped[c]);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     using namespace f1::cli;
     long long races = 10000;
     bool plans = false;
+    long long replay = -1;
     std::vector<std::string> paths;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -52,9 +68,14 @@ int main(int argc, char** argv) {
             races = parse_count(argv[++i]);
         } else if (arg == "--plans") {
             plans = true;
+        } else if (arg == "--replay" && i + 1 < argc) {
+            replay = static_cast<long long>(parse_seed(argv[++i]));
         } else {
             paths.push_back(arg);
         }
+    }
+    if (paths.empty()) {
+        fail("usage: f1_forecast [--races N] [--plans | --replay R] FILE...");
     }
     try {
         for (const std::string& path : paths) {
@@ -65,20 +86,15 @@ int main(int argc, char** argv) {
                     print_plans(path, lap, s);
                     continue;
                 }
-                const f1::Forecast f = f1::forecast(s.race, races, 1);
-                std::vector<double> first(f.mean_time.size(), 1e30);
-                for (std::size_t l = 0; l < f.mean_time.size(); ++l) {
-                    for (const double t : f.mean_time[l]) {
-                        first[l] = std::isnan(t) ? first[l] : std::min(first[l], t);
-                    }
+                if (replay >= 0) {
+                    print_replay(s, replay);
+                    continue;
                 }
+                const auto finish = f1::forecast(s.race, races, 1);
                 for (std::size_t c = 0; c < n; ++c) {
                     std::printf("%s,%d,%s", path.c_str(), lap, s.codes[c].c_str());
-                    for (const long long count : f.finish[c]) {
+                    for (const long long count : finish[c]) {
                         std::printf(",%.5f", static_cast<double>(count) / static_cast<double>(races));
-                    }
-                    for (std::size_t l = 0; l < f.mean_time.size(); ++l) {
-                        std::printf(",%.0f", f.mean_time[l][c] - first[l]);
                     }
                     std::printf("\n");
                 }
