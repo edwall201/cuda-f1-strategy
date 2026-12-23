@@ -328,10 +328,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
 
   <div class="columns">
     <figure class="card">
-      <figcaption>
-        <h2 id="curve-title"></h2>
-        <ul class="legend" id="curve-legend"></ul>
-      </figcaption>
+      <figcaption><ul class="legend" id="curve-legend"></ul></figcaption>
       <div class="plot" id="curve"></div>
       <span class="slider large"><input type="range" id="stop" min="0" max="0" value="0" aria-label="Lap of the stop"><i></i></span>
       <p class="note" id="curve-note"></p>
@@ -715,8 +712,8 @@ const legend = (id, items) => {
 let curve;  // how the last curve was drawn: its scales, for the pointer
 
 function drawCurve(v) {
-  const {goal, plans, all, best, k} = v, box = $('curve'), width = widths.curve, height = width < 520 ? 250 : 330;
-  say($('curve-title'), `${goals[goal].title} by lap of the stop`);
+  const {goal, plans, all, best, k} = v, box = $('curve'), width = widths.curve;
+  const height = Math.round(Math.min(Math.max(0.78 * width, 250), 380));  // about as high as the card beside it
 
   // Laps are evenly spaced; "never" stands apart from them.
   const laps = plans.map(lapOf), firstLap = laps[0], lastLap = laps.findLast(lap => lap < Infinity) ?? firstLap;
@@ -740,7 +737,7 @@ function drawCurve(v) {
   };
   const at = i => [x(laps[i]), y(all[i].value)];
 
-  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${$('curve-title').textContent}. ${$('verdict').textContent} ${$('why').textContent}`});
+  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${goals[goal].title} by lap of the stop. ${$('verdict').textContent} ${$('why').textContent}`});
   const [cx, cy] = at(k);  // from there a line goes down to the slider, behind the names of the laps
   picture.append(svg('line', {x1: cx, x2: cx, y1: cy, y2: height, stroke: 'var(--chosen)', 'stroke-width': 1.5}));
   for (const t of ticks(axis)) {
@@ -768,17 +765,14 @@ function drawCurve(v) {
       if (words) picture.append(svg('text', {x: middle ? (from + to) / 2 : to, y: 12, 'text-anchor': middle ? 'middle' : 'end'}, words));
     }
   }
-  for (const run of runs) {
-    const edge = (i, side) => `${x(laps[i])},${y(all[i].value + side * all[i].error)}`;
-    picture.append(svg('polygon', {points: [...run.map(i => edge(i, 1)), ...run.toReversed().map(i => edge(i, -1))].join(' '), fill: 'var(--chosen)', opacity: 0.14}));
-  }
+  // One line for all laps, although the way on after the stop may change between two of them: the brackets show where.
+  const drawn = runs.flat(), edge = (i, side) => `${x(laps[i])},${y(all[i].value + side * all[i].error)}`;
+  picture.append(svg('polygon', {points: [...drawn.map(i => edge(i, 1)), ...drawn.toReversed().map(i => edge(i, -1))].join(' '), fill: 'var(--chosen)', opacity: 0.14}));
   const yNow = y(all[0].value), labels = [];
   picture.append(svg('line', {x1: left, x2: width - right, y1: yNow, y2: yNow, stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}));
   const dot = (i, r, color) => svg('circle', {cx: at(i)[0], cy: at(i)[1], r, fill: color, stroke: 'var(--surface)', 'stroke-width': 2});
-  for (const run of runs) {
-    if (run.length === 1) picture.append(dot(run[0], 4, 'var(--chosen)'));
-    picture.append(svg('polyline', {points: run.map(i => at(i).join()).join(' '), fill: 'none', stroke: 'var(--chosen)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
-  }
+  if (drawn.length === 1) picture.append(dot(drawn[0], 4, 'var(--chosen)'));
+  picture.append(svg('polyline', {points: drawn.map(i => at(i).join()).join(' '), fill: 'none', stroke: 'var(--chosen)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
   if (laps[laps.length - 1] === Infinity) picture.append(dot(laps.length - 1, 5, 'var(--chosen)'));
 
   // What the car did in the real race.
@@ -823,12 +817,11 @@ function drawCurve(v) {
   const line = extra => svg('line', {x1: 1, x2: 21, y1: 6, y2: 6, ...extra});
   legend('curve-legend', [
     [key(svg('rect', {x: 1, y: 0, width: 20, height: 12, fill: 'var(--chosen)', opacity: 0.14}), line({stroke: 'var(--chosen)', 'stroke-width': 2})),
-     `± two standard errors of the difference ${isNow(v, 0) ? 'to stopping now' : `to ${shortName(v, 0)}`}`],
+     `${goals[goal].title.toLowerCase()}, ± two standard errors of the difference ${isNow(v, 0) ? 'to stopping now' : `to ${shortName(v, 0)}`}`],
     [key(line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'})), `${shortName(v, 0)}: ${text(goal, all[0].value)}`],
     ...(next ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
   const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
-  const broken = runs.length > 1 ? ' The line breaks where the number of later stops changes.' : '';
-  say($('curve-note'), `Drag the slider or the chart.${broken} ${happened}`);
+  say($('curve-note'), `Drag the slider or the chart. ${happened}`);
   hover();
 }
 
