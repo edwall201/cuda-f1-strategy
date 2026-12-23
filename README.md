@@ -98,7 +98,7 @@ only.
 ```powershell
 build\f1_strategy.exe --lap 17 --car NOR          # the same question on the command line
 build\f1_strategy.exe --lap 17 --car NOR --sc     # and if a safety car comes out now?
-build\f1_bench.exe                                # times every engine
+build\f1_bench.exe                                # times every engine, half a minute
 ```
 
 On Linux it builds with CMake and GCC. CI runs the CPU engines there and compiles the kernels, but the GPU engines have

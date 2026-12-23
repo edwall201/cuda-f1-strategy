@@ -25,7 +25,7 @@ struct Options {
     std::string car = "NOR";
     int lap = 17;
     std::vector<std::string> engines;  // all
-    long long races = 1 << 16;
+    long long races = 0;  // default_races()
     int rounds = 5;
     int warmup = 1;
     int plans = 0;  // all
@@ -41,7 +41,7 @@ void print_usage(const char* prog) {
         "  --race NAME, --lap L, --car CODE   the question (default 2024_spain, 17, NOR): a stop on any lap to come\n"
         "  --plans K         only the first K of its plans\n"
         "  --engines A,B     which engines (default: all); A@N gives this one N races\n"
-        "  --races N         races per plan (default 2^16)\n"
+        "  --races N         races per plan (default 2^16, fewer for cpu_ref and cpu_omp)\n"
         "  --rounds R        times that each engine runs, in turn with the others (default 5)\n"
         "  --warmup W        rounds before that, not counted (default 1)\n"
         "  --block T         threads per block\n"
@@ -100,6 +100,11 @@ struct Entry {
     std::vector<double> ms = {};
 };
 
+// Enough for a steady time. The two engines that are written to be read would need minutes for as many races as the rest.
+long long default_races(const f1::Engine& engine) {
+    return engine.name == "cpu_ref" ? 1 << 9 : engine.name == "cpu_omp" ? 1 << 12 : 1 << 16;
+}
+
 // The standard deviation, over the races, of what a plan wins or loses against the first one: the median plan's.
 double typical_spread(const f1::Result& r, long long races) {
     std::vector<double> errors;
@@ -133,9 +138,10 @@ int run(const Options& o) {
     }
 
     std::vector<Entry> entries;
+    const auto races_for = [&](const f1::Engine& e) { return o.races > 0 ? o.races : default_races(e); };
     if (o.engines.empty()) {
         for (const f1::Engine& e : f1::engines()) {
-            entries.push_back({&e, o.races});
+            entries.push_back({&e, races_for(e)});
         }
     }
     for (const std::string& name : o.engines) {
@@ -144,7 +150,7 @@ int run(const Options& o) {
         if (e == nullptr) {
             fail("no engine " + name.substr(0, at) + " here");
         }
-        entries.push_back({e, at == std::string::npos ? o.races : parse_count(name.substr(at + 1))});
+        entries.push_back({e, at == std::string::npos ? races_for(*e) : parse_count(name.substr(at + 1))});
     }
 
     const int laps = s.race.laps - s.race.lap;
