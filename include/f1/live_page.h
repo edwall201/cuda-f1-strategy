@@ -1,0 +1,33 @@
+// The live page: a web server that only this computer can reach. It serves web/index.html and runs the engines when the
+// page asks. Every answer depends on the request alone, so the page can add up runs, and the same question gets the same
+// answer from every engine.
+//
+//   GET /                the page
+//   GET /api/setup       the engines and the races there are
+//   GET /api/state       ?race=2024_spain&lap=17&neutral=as_it_was&wear=100
+//                        the cars after that lap, and what they are expected to do
+//   GET /api/run         the same and &car=NOR&compound=HARD&engine=gpu_v5&first=0&races=4096
+//                        how the race of that car ends, for a stop on every lap to come
+#pragma once
+
+#include <memory>
+#include <string>
+
+namespace f1 {
+
+class LivePage {
+public:
+    explicit LivePage(const std::string& page);  // path of index.html
+    ~LivePage();
+
+    // Reserves a port on 127.0.0.1, or any free one for 0, and returns it. Throws if it is taken.
+    int bind(int port);
+    void serve();  // until stop() is called from another thread
+    void stop();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace f1

@@ -61,11 +61,22 @@ def _pass_line(certain):
     return f"pass 0:0 {30 / certain:.4f}:30000 1:30000"  # the table ends at 32.767 s
 
 
+def raced(r):
+    """What the cars did in the end. It is there to be compared with, and nothing in the simulator depends on it."""
+    lines = ["# What happened, for comparison: place, or out, and the stops."]
+    for c, code in enumerate(r.codes):
+        stops = [lap for lap in np.flatnonzero(r.pits[c]) if lap < r.completed[c]]
+        tyres = [NAMES[r.compound[c, lap + 1]] if r.compound[c, lap + 1] < len(NAMES) else "UNKNOWN" for lap in stops]
+        lines.append(" ".join([f"raced {code} {'out' if r.retired[c] else r.finish[c]}"] +
+                              [f"{lap} {tyre}" for lap, tyre in zip(stops, tyres)]))
+    return lines
+
+
 def header(r, past):
     events, delays = past.events(), past.stop_delays
     lines = [
         "# Made by calibrate/fit.py from public timing data (OpenF1, Jolpica). Unofficial, not associated with Formula 1.",
-        f"race {r.name}", f"title {r.title}", f"date {r.date[:10]}", f"laps {r.laps}", "",
+        f"race {r.name}", f"title {r.title}", f"date {r.date[:10]}", f"laps {r.laps}", "", *raced(r), "",
         "# Times in ms. Tables are given as level:value (quantiles) or as value:weight.",
         f"pit_delay {_quantiles(np.minimum(delays - delays[0], 32.0))}  # on top of the fastest stop",
         f"plan_shift {_weights((n, round(norm.pdf((n - PLAN_SHIFT[0]) / PLAN_SHIFT[1]), 4)) for n in range(-14, 17))}",

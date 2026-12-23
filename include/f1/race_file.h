@@ -6,6 +6,7 @@
 //   sc_laps 3:9 4:6 5:1             a table by value:weight; also vsc_laps and plan_shift
 //   pit_loss 22400 14000 30000      by phase: green, virtual safety car, safety car; also follow_gap and stop_window
 //   stop_cost, sc_catch, cover (gap, laps), spans (retirement, safety car, VSC), per_retirement (safety car, VSC)
+//   raced NOR 2 23 MEDIUM 47 SOFT   optional: what happened in the end, the place (or out) and the stops
 // and for every lap that a simulation can start from:
 //   lap 17
 //   phase green 0                   or vsc or sc, and the laps it has lasted
@@ -42,17 +43,30 @@ struct Snapshot {
     int stop_extra(int lap) const;
 };
 
+// What a car did in the real race. The simulator does not use it.
+struct Raced {
+    std::string code;
+    int place = 0;  // 0: it did not finish
+    std::vector<Stop> stops;  // compound -1: unknown
+};
+
 struct RaceFile {
     std::string name;
     std::string title;
     std::string date;
     int laps = 0;
+    std::vector<Raced> raced;
     std::map<int, Snapshot> after_lap;
 };
 
 // Throws std::runtime_error with the line of the first mistake.
 RaceFile load_race(const std::string& path);
 RaceFile read_race(std::istream& in, const std::string& path);  // path: for the messages
+
+// Fills in what follows from the rest: what the cars may do, the best tyres behind a safety car, and how long the one
+// that is out may still last. load_race() has done this; it is needed again after a change of a parameter. Throws
+// std::invalid_argument when a value is out of range.
+void prepare(Snapshot& s);
 
 // The plans to compare for one car: a stop at the end of each lap from the next one on for tyres of this compound,
 // followed by what the planner finds best. The last plan is to stay out to the finish. Plans that would end the race

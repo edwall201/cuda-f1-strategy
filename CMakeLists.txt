@@ -78,6 +78,16 @@ foreach(app f1_strategy f1_forecast f1_bench)
   target_link_libraries(${app} PRIVATE f1_core f1_warnings)
 endforeach()
 
+# The live page. cpp-httplib is one header (MIT license).
+add_library(f1_live STATIC src/live_page.cpp)
+target_include_directories(f1_live SYSTEM PRIVATE third_party/httplib)
+target_compile_definitions(f1_live PRIVATE F1_RACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/races")
+find_package(Threads REQUIRED)
+target_link_libraries(f1_live PUBLIC f1_core PRIVATE Threads::Threads f1_warnings)
+add_executable(f1_server apps/f1_server.cpp)
+target_compile_definitions(f1_server PRIVATE F1_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
+target_link_libraries(f1_server PRIVATE f1_live f1_warnings)
+
 enable_testing()
 
 foreach(test rules race_file)

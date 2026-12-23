@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pit now, or later?</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='9.5' fill='%231d1d1d'/%3E%3Ccircle cx='10' cy='10' r='6.5' fill='none' stroke='%23ffd12e' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b);
+  --surface: light-dark(#ffffff, #191919);
+  --ink: light-dark(#191919, #efefef);
+  --ink-2: light-dark(#666666, #9c9c9c);
+  --grid: light-dark(#e7e7e7, #303030);
+  --axis: light-dark(#c2c2c2, #474747);
+  --border: light-dark(rgba(11, 11, 11, .10), rgba(255, 255, 255, .10));
+  --chosen: light-dark(#257de0, #338ced);
+  --now: light-dark(#8f8f8f, #7a7a7a);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 28px 24px 40px; display: grid; gap: 18px; }
+h1, h2, h3, p, figure, fieldset, ul, dl, dd { margin: 0; padding: 0; }
+h1 { font-size: 27px; line-height: 1.2; letter-spacing: -.01em; }
+h2 { font-size: 16px; line-height: 1.35; }
+.soft, .note, .name, .unit, th { color: var(--ink-2); }
+.note, th, .name { font-size: 13px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+.columns { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; }
+.columns.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+[hidden] { display: none !important; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+header { display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: space-between; align-items: baseline; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: end; }
+.controls fieldset { border: 0; min-width: 0; }
+.controls .name { display: block; margin-bottom: 4px; }
+select, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; height: 34px; padding: 0 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled), select:hover { border-color: var(--ink-2); }
+button:disabled { color: var(--ink-2); cursor: default; }
+:focus-visible { outline: 2px solid var(--chosen); outline-offset: 2px; }
+.sliding { display: flex; align-items: center; gap: 10px; height: 34px; }
+.sliding input { width: 150px; margin: 0; accent-color: var(--chosen); }
+.sliding output { min-width: 4.5ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.segments { display: inline-flex; height: 34px; border: 1px solid var(--axis); border-radius: 8px; background: var(--surface); }
+.segments label { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; cursor: pointer; white-space: nowrap; border-radius: 7px; }
+.segments input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.segments label:hover { background: var(--grid); }
+.segments label:has(:checked) { background: var(--ink); color: var(--surface); }
+.segments label:has(:focus-visible) { outline: 2px solid var(--chosen); outline-offset: 2px; }
+
+#problem { border-left: 3px solid var(--ink); }
+#answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 32px; align-items: end; min-height: 92px; }
+#verdict { font-size: 23px; line-height: 1.25; letter-spacing: -.01em; }
+#progress { text-align: right; }
+
+.stale { opacity: .4; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 18px; list-style: none; font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
+.legend li { display: flex; align-items: center; gap: 7px; }
+.key { flex: none; }
+.plot { position: relative; }
+.plot svg { display: block; overflow: visible; }
+#curve svg { cursor: ew-resize; touch-action: pan-y; user-select: none; }
+svg text { font-size: 12px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+svg text.strong { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+svg text.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.tyre text { font-size: 9.5px; font-weight: 700; fill: #fff; }
+.tyre { vertical-align: -4px; flex: none; }
+
+#stop { -webkit-appearance: none; appearance: none; display: block; height: 30px; margin: 0; background: none; cursor: ew-resize; }
+#stop::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--grid); }
+#stop::-moz-range-track { height: 4px; border-radius: 2px; background: var(--grid); }
+#stop::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -9px; border-radius: 50%; border: 3px solid var(--surface); background: var(--chosen); box-shadow: 0 0 0 1px var(--chosen); }
+#stop::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--surface); background: var(--chosen); box-shadow: 0 0 0 1px var(--chosen); }
+
+.hero { font-size: 54px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; margin-top: 6px; }
+.tiles { display: flex; gap: 26px; margin: 12px 0 16px; }
+.tiles dt { font-size: 13px; color: var(--ink-2); }
+.tiles dd { font-size: 19px; font-weight: 600; line-height: 1.3; }
+
+#tip { position: absolute; z-index: 2; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 11px; font-size: 13px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); }
+#tip b { display: block; margin-bottom: 2px; }
+#tip div { display: flex; align-items: center; gap: 7px; }
+#tip strong { min-width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; }
+#tip span { color: var(--ink-2); }
+
+.scroll { overflow-x: auto; margin: 0 -20px; padding: 0 20px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th { font-weight: 400; text-align: left; white-space: nowrap; }
+th, td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); }
+th:last-child, td:last-child { padding-right: 0; }
+tr:last-child td { border-bottom: 0; }
+.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stops { white-space: nowrap; }
+tr.is-chosen td { background: color-mix(in srgb, var(--chosen) 10%, transparent); }
+tr.out { color: var(--ink-2); }
+.pick { height: auto; padding: 1px 7px; border-color: transparent; background: none; font-weight: 600; margin-left: -7px; }
+.pick:hover { border-color: var(--axis); }
+
+#engine-rows label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; font-weight: 600; }
+#engine-rows input { accent-color: var(--chosen); margin: 0; }
+#engine-rows td:first-child { padding-right: 10px; }
+#engine-rows .bar { width: 30%; padding-right: 8px; }
+#engine-rows .speed { width: 3.2em; }
+#engine-rows .same { width: 1.6em; }
+#engine-rows .bar i { display: block; height: 14px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--now); }
+#engine-rows tr.is-chosen .bar i { background: var(--chosen); }
+#engine-rows tr.is-chosen td { background: none; }
+.about { display: block; font-size: 13px; font-weight: 400; color: var(--ink-2); }
+.foot { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 12px; }
+
+details summary { cursor: pointer; }
+details[open] summary { margin-bottom: 10px; }
+footer { display: grid; gap: 8px; max-width: 78ch; }
+
+@media (max-width: 900px) {
+  .columns, .columns.even, #answer { grid-template-columns: minmax(0, 1fr); }
+  #progress { text-align: left; }
+}
+@media (max-width: 560px) {
+  .wrap { padding: 18px 12px 32px; gap: 12px; }
+  .card { padding: 14px; }
+  .scroll { margin: 0 -14px; padding: 0 14px; }
+  .controls { gap: 12px 16px; }
+  .segments label { padding: 0 9px; }
+  .hero { font-size: 46px; }
+  .minor { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Pit now, or later?</h1>
+    <p class="note" id="machine">Starting…</p>
+  </header>
+
+  <form class="controls" id="controls" aria-label="The situation" onsubmit="return false">
+    <label><span class="name">Race</span><select id="race"></select></label>
+    <label><span class="name">Laps done</span>
+      <span class="sliding"><input type="range" id="lap" min="0" max="0" value="0"><output id="lap-text" for="lap"></output></span></label>
+    <label><span class="name">Driver</span><select id="car"></select></label>
+    <fieldset><legend class="name">Change to</legend><span class="segments" id="tyre"></span></fieldset>
+    <fieldset><legend class="name">Track</legend><span class="segments" id="track"></span></fieldset>
+    <label><span class="name">Tyre wear</span>
+      <span class="sliding"><input type="range" id="wear" min="40" max="200" step="5" value="100"><output id="wear-text" for="wear"></output></span></label>
+    <fieldset><legend class="name">What counts</legend><span class="segments" id="goal"></span></fieldset>
+  </form>
+
+  <p class="card" id="problem" role="alert" hidden></p>
+
+  <section class="card" id="answer">
+    <div>
+      <h2 id="verdict">…</h2>
+      <p id="why" class="soft"></p>
+    </div>
+    <p id="progress" class="note"></p>
+    <p id="spoken" class="unseen" aria-live="polite"></p>
+  </section>
+
+  <div class="columns">
+    <figure class="card">
+      <figcaption>
+        <h2 id="curve-title"></h2>
+        <ul class="legend" id="curve-legend"></ul>
+      </figcaption>
+      <div class="plot" id="curve"></div>
+      <input type="range" id="stop" min="0" max="0" value="0" aria-label="Lap of the stop">
+      <p class="note" id="curve-note"></p>
+    </figure>
+
+    <section class="card" id="choice">
+      <h2 id="choice-title"></h2>
+      <p class="note" id="choice-then"></p>
+      <p><span class="hero" id="hero"></span> <span class="unit" id="hero-unit"></span></p>
+      <p id="hero-gain"></p>
+      <dl class="tiles" id="tiles"></dl>
+      <figure>
+        <figcaption>
+          <h2 id="places-title"></h2>
+          <ul class="legend" id="places-legend"></ul>
+        </figcaption>
+        <div class="plot" id="places" tabindex="0" role="group" aria-label="Finishing places: use the arrow keys to read them"></div>
+        <p class="note" id="places-note"></p>
+      </figure>
+    </section>
+  </div>
+
+  <details class="card" id="numbers">
+    <summary>All numbers as tables</summary>
+    <div class="scroll" id="tables"></div>
+  </details>
+
+  <div class="columns even">
+    <section class="card">
+      <h2>Same races, same answer, another engine</h2>
+      <p class="note">Every engine simulates the same races and has to get each of them exactly right. Choose one, and move a slider.</p>
+      <table>
+        <thead><tr><th>Engine</th><th colspan="3">Million races per second</th></tr></thead>
+        <tbody id="engine-rows"></tbody>
+      </table>
+      <div class="foot"><button type="button" id="compare">Time them all</button><span class="note" id="compare-text"></span></div>
+    </section>
+
+    <section class="card">
+      <h2 id="order-title"></h2>
+      <p class="note">What the simulator expects the others to do, and what happened in the race.</p>
+      <div class="scroll"><table>
+        <thead><tr><th class="n">Place</th><th>Driver</th><th class="n">Gap, s</th><th>Tyres, laps</th><th class="n minor">Pace, s per lap</th>
+          <th>Most likely stops</th><th>In the race</th></tr></thead>
+        <tbody id="order"></tbody>
+      </table></div>
+    </section>
+  </div>
+
+  <footer class="note">
+    <p>Each race runs lap by lap to the finish: tyre wear, slow stops, passes that fail, safety cars, retirements and rivals who react.
+      All stop laps face the same luck, so a small difference between them shows after few races. “±” is two standard errors
+      of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.</p>
+    <p>The parameters were fitted to public timing data of OpenF1 and Jolpica-F1, for each lap only to what was known by then.
+      An unofficial project that is not associated with Formula 1.</p>
+  </footer>
+</div>
+<div id="tip" hidden></div>
+
+<script>
+'use strict';
+
+const MOST_RACES = 2 ** 20;  // for each lap of the stop
+const MOST_MS = 10000;       // or this much work, for a slow engine
+const FIRST_MS = 8;          // the first answer should come within a frame,
+const NEXT_MS = 25;          // and no later one may keep the next change waiting for long
+
+const goals = {
+  win: {button: 'Win', title: 'Win chance', unit: 'of the races won', places: 1, tells: v => `wins ${v} of the races`},
+  podium: {button: 'Podium', title: 'Podium chance', unit: 'on the podium', places: 3, tells: v => `is on the podium in ${v} of the races`},
+  top10: {button: 'Top 10', title: 'Chance of the top 10', unit: 'in the top 10', places: 10, tells: v => `is in the top 10 in ${v} of the races`},
+  place: {button: 'Place', title: 'Mean finishing place', unit: 'mean finishing place', places: 0, tells: v => `finishes in place ${v} on average`},
+};
+const tracks = {as_it_was: ['As it was', ''], vsc: ['Virtual safety car', ' now'], sc: ['Safety car', ' now']};  // the end: if there is room
+const tyres = {SOFT: ['S', '#ff3b30'], MEDIUM: ['M', '#ffd12e'], HARD: ['H', '#ffffff'], UNKNOWN: ['?', '#8f8f8f']};
+
+// What the controls say. null: up to the page.
+const want = {race: '2024_spain', lap: 17, car: 'NOR', tyre: null, track: 'as_it_was', wear: 100, goal: null, stop: null, engine: null};
+
+let setup;                  // the engines and the races
+let state, stateKey;        // the cars, and for which question
+let total, totalKey;        // the sums over the races so far
+let shown;                  // what the charts show: {state, total, question, latency}
+let refused;                // a question that has no answer
+let comparing = false;
+let changedAt = 0;          // the last move of a control
+let firstAfter = 0;         // ms from there to the first answer
+let bestStop = null, autoGoal = 'win';
+let wake = () => {};
+const speeds = {}, same = {};  // by engine: races per ms, and whether the result was that of cpu_ref
+
+// ---------------------------------------------------------------- small helpers
+
+const $ = id => document.getElementById(id);
+
+function fill(e, attributes, children) {
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key.startsWith('on')) e.addEventListener(key.slice(2), value);
+    else if (value !== null && value !== false) e.setAttribute(key, value);
+  }
+  e.append(...children);
+  return e;
+}
+const html = (name, attributes = {}, ...children) => fill(document.createElement(name), attributes, children);
+const svg = (name, attributes = {}, ...children) => fill(document.createElementNS('http://www.w3.org/2000/svg', name), attributes, children);
+
+const fixed = (v, digits) => v.toFixed(digits).replace('-', '−');
+const signed = (v, digits) => (Number(v.toFixed(digits)) > 0 ? '+' : '') + fixed(v, digits);
+const digitsFor = error => error >= 0.095 ? 1 : 2;
+const count = n => n < 1e6 ? n.toLocaleString('en') : `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)} million`;
+const ordinal = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+
+function tyre(name) {
+  const [letter, color] = tyres[name];
+  return svg('svg', {class: 'tyre', width: 18, height: 18, viewBox: '0 0 20 20', role: 'img', 'aria-label': name.toLowerCase()},
+    svg('title', {}, name.toLowerCase()),
+    svg('circle', {cx: 10, cy: 10, r: 10, fill: '#1d1d1d'}),
+    svg('circle', {cx: 10, cy: 10, r: 8.2, fill: 'none', stroke: color, 'stroke-width': 1.8}),
+    svg('text', {x: 10, y: 13.4, 'text-anchor': 'middle'}, letter));
+}
+const stopList = stops => stops.length === 0 ? ['none'] : stops.flatMap(([lap, name], i) => [`${i ? ' \u00a0' : ''}${lap} `, tyre(name)]);
+
+async function get(path, parameters = {}) {
+  const response = await fetch(`${path}?${new URLSearchParams(parameters)}`);
+  if (response.ok) return response.json();
+  let reason = `The server answered ${response.status}.`;
+  try { reason = (await response.json()).error; } catch { /* not from the simulator */ }
+  throw Object.assign(new Error(reason), {refused: response.status === 400});
+}
+
+// ---------------------------------------------------------------- the work: one request at a time, always for the latest question
+
+const situation = () => ({race: want.race, lap: want.lap, neutral: want.track, wear: want.wear});
+const focus = () => state.cars.find(car => car.code === want.car);
+
+function changed() {
+  changedAt = performance.now();
+  firstAfter = 0;
+  comparing = false;
+  showControls();
+  remember();
+  wake();
+}
+
+async function work() {
+  for (;;) {
+    try {
+      if (document.hidden || comparing || !await step()) await new Promise(resolve => { wake = resolve; });
+      if (!refused) problem('');
+    } catch (error) {
+      problem(error instanceof TypeError ? 'The server does not answer. Is f1_server still running?' : error.message);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+// Does the next piece of work. False: there is none.
+async function step() {
+  const asked = situation();
+  if (JSON.stringify(asked) !== stateKey) {
+    state = await get('/api/state', asked);
+    stateKey = JSON.stringify(asked);
+    showControls();
+  }
+  const car = focus();
+  if (!car || car.out) return refuse(stateKey, `${want.car} is no longer in the race after lap ${state.lap}. Choose another driver.`);
+  const question = {...asked, car: want.car, compound: want.tyre ?? car.next_compound, engine: want.engine};
+  const key = JSON.stringify(question);
+  if (key === refused) return false;
+  refused = null;
+  if (key !== totalKey) {
+    total = null;
+    totalKey = key;
+  }
+  if (total && finished(total)) return false;
+
+  const done = total ? total.races : 0;
+  let races = 256;
+  if (speeds[want.engine]) {
+    const plans = shown ? shown.total.plans.length : 48;
+    races = Math.max(256, Math.round(speeds[want.engine] * (done ? NEXT_MS : FIRST_MS) / plans / 256) * 256);
+  }
+  races = Math.min(races, MOST_RACES - done);
+  let answer;
+  try {
+    answer = await get('/api/run', {...question, first: done, races});
+  } catch (error) {
+    if (error.refused) return refuse(key, `${want.car} on ${question.compound.toLowerCase()} tyres: ${error.message}.`);
+    throw error;
+  }
+  add(answer);
+  speeds[want.engine] = answer.races * answer.plans.length / answer.ms;
+  if (!firstAfter && changedAt) firstAfter = performance.now() - changedAt;
+  shown = {state, total, question};
+  redraw();
+  return true;
+}
+
+function refuse(key, reason) {
+  refused = key;
+  problem(reason);
+  return false;
+}
+
+function add(answer) {
+  if (!total) {
+    total = {...answer, first: performance.now()};
+    return;
+  }
+  total.races += answer.races;
+  total.ms += answer.ms;
+  total.plans.forEach((plan, k) => {
+    const more = answer.plans[k];
+    plan.finish = plan.finish.map((n, p) => n + more.finish[p]);
+    for (const sum of ['retired', 'wins_gained', 'wins_lost', 'places', 'places_squared']) plan[sum] += more[sum];
+  });
+}
+
+function problem(text) {
+  if ($('problem').textContent !== text) $('problem').textContent = text;
+  $('problem').hidden = text === '';
+  for (const id of ['answer', 'curve', 'choice']) $(id).classList.toggle('stale', text !== '');
+}
+
+// ---------------------------------------------------------------- what the sums say
+
+const lapOf = plan => plan.stops.length ? plan.stops[0][0] : Infinity;  // Infinity: no stop
+
+// The value of a plan, how much better than the first one it is, and two standard errors of that. All plans had the
+// same races, so for the wins and the places only the races that ended differently count. For the podium and the top 10
+// the error is that of independent races, which is more than the true one.
+function measure(goal, k) {
+  const n = shown.total.races, plan = shown.total.plans[k], first = shown.total.plans[0];
+  if (goal === 'place') {
+    const value = plan.finish.reduce((sum, times, p) => sum + times * (p + 1), 0) / n;
+    const gain = plan.places / n;
+    return {value, gain, error: 2 * Math.sqrt(Math.max(plan.places_squared / n - gain * gain, 0) / n)};
+  }
+  const top = t => t.finish.slice(0, goals[goal].places).reduce((sum, times) => sum + times, 0) / n;
+  const p = top(plan), q = top(first);
+  const variance = goal === 'win' ? (plan.wins_gained + plan.wins_lost) / n - (p - q) ** 2 : p * (1 - p) + q * (1 - q);
+  return {value: 100 * p, gain: 100 * (p - q), error: k === 0 ? 0 : 200 * Math.sqrt(Math.max(variance, 0) / n)};
+}
+const text = (goal, value) => goal === 'place' ? fixed(value, 2) : `${fixed(value, 1)}%`;
+const gainText = (goal, m) => {
+  const digits = goal === 'place' ? 2 : digitsFor(m.error);
+  return `${signed(m.gain, digits)} ± ${fixed(m.error, digits)}`;
+};
+const finished = sum => sum.races >= MOST_RACES || sum.ms >= MOST_MS;
+const small = goal => goal === 'place' ? 0.05 : 0.5;  // not worth a word
+
+// The goal that tells the laps apart: a car that never wins may still fight for the top 10.
+function pickGoal() {
+  for (const goal of ['win', 'podium', 'top10']) {
+    if (shown.total.plans.some((_, k) => measure(goal, k).value >= 3)) return goal;
+  }
+  return 'place';
+}
+
+function view() {
+  if (want.goal === null && shown.goalFor !== undefined) autoGoal = shown.goalFor;
+  const goal = want.goal ?? autoGoal;
+  const plans = shown.total.plans, all = plans.map((_, k) => measure(goal, k));
+  // The best lap should not jump about while the numbers settle: it stays until another one is clearly better.
+  let best = all.reduce((b, m, k) => m.gain > all[b].gain ? k : b, 0);
+  const last = plans.findIndex(plan => lapOf(plan) === bestStop);
+  if (!finished(shown.total) && last >= 0 && all[best].gain - all[last].gain < all[best].error) best = last;
+  bestStop = lapOf(plans[best]);
+  const k = want.stop === null ? best : nearest(plans, want.stop);  // unless the user has chosen a lap, the best one is
+  return {goal, plans, all, best, k, state: shown.state, code: shown.question.car, races: shown.total.races};
+}
+const nearest = (plans, lap) => plans.reduce((b, plan, k) => Math.abs(Math.min(lapOf(plan), 1000) - Math.min(lap, 1000))
+                                                           < Math.abs(Math.min(lapOf(plans[b]), 1000) - Math.min(lap, 1000)) ? k : b, 0);
+
+const isNow = (v, k) => lapOf(v.plans[k]) === v.state.lap + 1;
+const withStop = (v, k) => lapOf(v.plans[k]) === Infinity ? 'without a stop' : isNow(v, k) ? 'with a stop now' : `with a stop on lap ${lapOf(v.plans[k])}`;
+const stopName = (v, k) => lapOf(v.plans[k]) === Infinity ? 'No more stops' : isNow(v, k) ? `Stop now, at the end of lap ${lapOf(v.plans[k])}` : `Stop on lap ${lapOf(v.plans[k])}`;
+const shortName = (v, k) => lapOf(v.plans[k]) === Infinity ? 'no stop' : isNow(v, k) ? 'stop now' : `lap ${lapOf(v.plans[k])}`;
+const against = v => isNow(v, 0) ? 'against stopping now' : `against ${shortName(v, 0)}`;
+
+function conclusion(v) {
+  const {goal, all, best, plans, code} = v, least = small(goal);
+  const gains = all.map(m => m.gain), spread = Math.max(...gains) - Math.min(...gains);
+  const says = k => `${code} ${goals[goal].tells(text(goal, all[k].value))} ${withStop(v, k)}`;
+  if (plans.length === 1) return ['There is nothing left to choose.', `${says(0)}.`];
+  if (all[best].error > Math.max(least, all[best].gain) && all[best].error > 0) return ['Too few races yet to tell the laps apart.', `${says(0)} so far.`];
+  if (spread < least) return ['The lap of the stop hardly matters.', `${says(0)}, and much the same on any other lap.`];
+
+  let from = best, to = best;
+  while (from > 0 && all[best].gain - all[from - 1].gain < least) --from;
+  while (to + 1 < plans.length && lapOf(plans[to + 1]) < Infinity && all[best].gain - all[to + 1].gain < least) ++to;
+  const margin = goal === 'place' ? '0.05 places' : 'half a percentage point';
+  if (from === 0) {
+    const wait = to > 0 ? ` Waiting until lap ${lapOf(plans[to])} costs less than ${margin}.` : '';
+    return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`, `${says(0)}, and no later lap is clearly better.${wait}`];
+  }
+  const range = to > from ? ` Laps ${lapOf(plans[from])} to ${lapOf(plans[to])} are within ${margin} of the best.` : '';
+  return [lapOf(plans[best]) === Infinity ? 'Stay out to the end.' : `Stay out until lap ${lapOf(plans[best])}.`,
+          `${says(best)}, and ${text(goal, all[0].value)} ${withStop(v, 0)}.${range}`];
+}
+
+// ---------------------------------------------------------------- drawing
+
+const domains = {};
+
+function niceStep(raw) {
+  const power = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(m => m * power).find(step => step >= raw * 0.999);
+}
+
+// Round limits for an axis. They stay as long as the data fit in well, so that the picture does not jump.
+function domain(name, low, high, least, limits) {
+  const middle = (low + high) / 2, half = Math.max((high - low) * 0.54, least / 2);
+  let from = middle - half, to = middle + half;
+  if (from < limits[0]) [from, to] = [limits[0], Math.max(to, limits[0] + least)];
+  if (to > limits[1]) [from, to] = [Math.min(from, limits[1] - least), limits[1]];
+  const step = niceStep((to - from) / 5);
+  from = Math.max(limits[0], Math.floor(from / step + 1e-9) * step);
+  to = Math.min(limits[1], Math.ceil(to / step - 1e-9) * step);
+  const kept = domains[name];
+  if (kept && kept[0] <= low && kept[1] >= high && to - from > 0.6 * (kept[1] - kept[0])) return kept;
+  return domains[name] = [from, to, step];
+}
+function ticks([from, to, step]) {
+  const list = [];
+  for (let i = Math.ceil(from / step - 1e-9); i * step <= to + 1e-9 * step; ++i) list.push(i * step);
+  return list;
+}
+
+let scheduled = false;
+function redraw() {
+  if (!scheduled && shown) {
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      if (want.goal === null) shown.goalFor ??= pickGoal();
+      const v = view();
+      drawAnswer(v);
+      drawCurve(v);
+      drawChoice(v);
+      drawPlaces(v);
+      if ($('numbers').open) drawTables(v);
+      drawEngines();
+      showGoal(v.goal);
+    });
+  }
+}
+
+function drawAnswer(v) {
+  const [verdict, why] = conclusion(v), sum = shown.total;
+  $('verdict').textContent = verdict;
+  $('why').textContent = why;
+  const races = sum.races * sum.plans.length, seconds = sum.ms / 1000;
+  $('progress').replaceChildren(
+    html('strong', {}, `${count(races)} races`), ` in ${seconds < 0.1 ? `${fixed(sum.ms, 1)} ms` : `${fixed(seconds, 2)} s`} on ${shown.question.engine}`,
+    html('br'), firstAfter ? `first answer ${fixed(firstAfter, 0)} ms after the last change` : '');
+  if (finished(sum)) $('spoken').textContent = `${verdict} ${why}`;
+}
+
+const key = (...marks) => svg('svg', {class: 'key', width: 22, height: 12}, ...marks);
+const legend = (id, items) => $(id).replaceChildren(...items.map(([mark, words]) => html('li', {}, mark, words)));
+
+let curve;  // how the last curve was drawn: its scales, for the pointer
+
+function drawCurve(v) {
+  const {goal, plans, all, best, k} = v, box = $('curve'), width = box.clientWidth, height = width < 520 ? 250 : 330;
+  $('curve-title').textContent = `${goals[goal].title} by lap of the stop`;
+
+  // Laps are evenly spaced; "never" stands apart from them.
+  const laps = plans.map(lapOf), firstLap = laps[0], lastLap = laps.findLast(lap => lap < Infinity) ?? firstLap;
+  const runs = [];  // laps in a row with the same number of stops after them
+  laps.forEach((lap, i) => {
+    if (lap === Infinity) return;
+    const goesOn = i > 0 && laps[i - 1] === lap - 1 && plans[i - 1].stops.length === plans[i].stops.length;
+    if (goesOn) runs[runs.length - 1].push(i); else runs.push([i]);
+  });
+  const left = 44, right = 14, top = runs.length > 1 ? 50 : 26, bottom = height - 24;
+  const place = lap => lap === Infinity ? (lastLap < Infinity ? lastLap - firstLap + 3 : 0) : lap - firstLap;
+  const span = Math.max(place(laps[laps.length - 1]), 1);
+  const x = lap => left + place(lap) / span * (width - left - right);
+  const low = Math.min(...all.map(m => m.value - m.error)), high = Math.max(...all.map(m => m.value + m.error));
+  const limits = goal === 'place' ? [1, shown.state.cars.length] : [0, 100];
+  const axis = domain(`curve ${goal} ${shown.question.car} ${shown.question.race}`, Math.max(low, limits[0]), Math.min(high, limits[1]), goal === 'place' ? 2 : 10, limits);
+  const up = goal !== 'place';  // the first place is on top
+  const y = value => {
+    const t = (Math.min(Math.max(value, axis[0]), axis[1]) - axis[0]) / (axis[1] - axis[0]);
+    return up ? bottom - t * (bottom - top) : top + t * (bottom - top);
+  };
+  const at = i => [x(laps[i]), y(all[i].value)];
+
+  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${$('curve-title').textContent}. ${$('verdict').textContent} ${$('why').textContent}`});
+  for (const t of ticks(axis)) {
+    const digits = axis[2] < 1 ? (axis[2] < 0.1 ? 2 : 1) : 0;
+    picture.append(svg('line', {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: 'var(--grid)'}),
+                   svg('text', {x: left - 8, y: y(t) + 4, 'text-anchor': 'end'}, goal === 'place' ? fixed(t, digits) : `${fixed(t, digits)}%`));
+  }
+  picture.append(svg('line', {x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: 'var(--axis)'}));
+  const every = (width - left - right) / span * 5 >= 26 ? 5 : 10;
+  const tick = (lap, words, dx = 0) => picture.append(svg('text', {x: x(lap) + dx, y: bottom + 17, 'text-anchor': 'middle'}, words));
+  if (isNow(v, 0)) tick(firstLap, 'now');
+  if (laps[laps.length - 1] === Infinity) tick(Infinity, 'never', -4);
+  for (const lap of laps) {
+    const crowded = isNow(v, 0) && x(lap) - x(firstLap) < 24 || laps[laps.length - 1] === Infinity && x(Infinity) - x(lap) < 34;
+    if (lap < Infinity && lap % every === 0 && !crowded) tick(lap, lap);
+  }
+
+  if (runs.length > 1) {
+    for (const run of runs) {  // what follows the stop, above the laps that it is true for
+      const from = x(laps[run[0]]) - 5, to = x(laps[run[run.length - 1]]) + 5, more = plans[run[0]].stops.length - 1;
+      picture.append(svg('path', {d: `M${from} 24 v-5 H${to} v5`, fill: 'none', stroke: 'var(--axis)'}));
+      const start = run === runs[0] ? 0 : from;  // to the left of the first run there is room for its words
+      const words = (more ? [`then ${more} more stop${more > 1 ? 's' : ''}`, `${more} more`] : ['then to the end', 'to the end']).find(w => 6.4 * w.length < to - start);
+      const middle = words && 6.4 * words.length < to - from;
+      if (words) picture.append(svg('text', {x: middle ? (from + to) / 2 : to, y: 12, 'text-anchor': middle ? 'middle' : 'end'}, words));
+    }
+  }
+  for (const run of runs) {
+    const edge = (i, side) => `${x(laps[i])},${y(all[i].value + side * all[i].error)}`;
+    picture.append(svg('polygon', {points: [...run.map(i => edge(i, 1)), ...run.toReversed().map(i => edge(i, -1))].join(' '), fill: 'var(--chosen)', opacity: 0.14}));
+  }
+  const yNow = y(all[0].value);
+  picture.append(svg('line', {x1: left, x2: width - right, y1: yNow, y2: yNow, stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}));
+  const dot = (i, r, color) => svg('circle', {cx: at(i)[0], cy: at(i)[1], r, fill: color, stroke: 'var(--surface)', 'stroke-width': 2});
+  for (const run of runs) {
+    if (run.length === 1) picture.append(dot(run[0], 4, 'var(--chosen)'));
+    picture.append(svg('polyline', {points: run.map(i => at(i).join()).join(' '), fill: 'none', stroke: 'var(--chosen)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+  }
+  if (laps[laps.length - 1] === Infinity) picture.append(dot(laps.length - 1, 5, 'var(--chosen)'));
+
+  // The name of the dashed line goes to its right end, on the side where the curve is not.
+  const near = all.slice(-Math.ceil(all.length / 3)).filter((_, i) => laps[laps.length - Math.ceil(all.length / 3) + i] < Infinity);
+  const above = near.reduce((sum, m) => sum + y(m.value) - yNow, 0) >= 0;
+  if (plans.length > 1) {
+    picture.append(svg('text', {class: 'halo', x: width - right, y: yNow + (above ? -7 : 16), 'text-anchor': 'end'}, `${shortName(v, 0)}: ${text(goal, all[0].value)}`));
+  }
+
+  // What the car did in the real race.
+  const real = shown.state.cars.find(car => car.code === v.code).raced;
+  const next = real?.stops.find(([lap]) => lap > shown.state.lap);
+  if (next && next[0] >= firstLap && next[0] <= lastLap) {
+    const cx = x(next[0]);
+    picture.append(svg('path', {d: `M${cx} ${bottom - 10} l5 9 h-10 z`, fill: 'var(--ink)', stroke: 'var(--surface)', 'stroke-width': 1.5}));
+  }
+
+  const label = (i, words) => {
+    const [cx, cy] = at(i), anchor = cx < left + 50 ? 'start' : cx > width - right - 50 ? 'end' : 'middle';
+    return svg('text', {class: 'strong', x: anchor === 'start' ? Math.max(cx - 8, left + 2) : anchor === 'end' ? Math.min(cx + 8, width - right) : cx, y: Math.max(cy - 13, top - 12), 'text-anchor': anchor}, words);
+  };
+  const [cx, cy] = at(k);
+  picture.append(svg('line', {x1: cx, x2: cx, y1: cy, y2: height, stroke: 'var(--chosen)', 'stroke-width': 1.5}));
+  if (Math.abs(at(best)[0] - cx) > 110 && best !== k) picture.append(dot(best, 4, 'var(--chosen)'), label(best, `best: ${shortName(v, best)}`));
+  picture.append(dot(k, 7, 'var(--chosen)'), label(k, `${k === best && plans.length > 1 ? 'best: ' : ''}${shortName(v, k)}, ${text(goal, all[k].value)}`));
+  const cross = svg('line', {y1: top, y2: bottom, stroke: 'var(--ink-2)', visibility: 'hidden'});
+  picture.append(cross);
+  box.replaceChildren(picture);
+
+  curve = {v, x, laps, top, cross, place};
+  const slider = $('stop'), thumb = 22;
+  slider.max = span;
+  slider.value = place(laps[k]);
+  slider.style.width = `${width - left - right + thumb}px`;
+  slider.style.marginLeft = `${left - thumb / 2}px`;
+  slider.setAttribute('aria-valuetext', `${stopName(v, k)}: ${text(goal, all[k].value)}, ${gainText(goal, all[k])}`);
+
+  const line = extra => svg('line', {x1: 1, x2: 21, y1: 6, y2: 6, ...extra});
+  legend('curve-legend', [
+    [key(svg('rect', {x: 1, y: 0, width: 20, height: 12, fill: 'var(--chosen)', opacity: 0.14}), line({stroke: 'var(--chosen)', 'stroke-width': 2})),
+     `± two standard errors of the difference ${isNow(v, 0) ? 'to stopping now' : `to ${shortName(v, 0)}`}`],
+    [key(line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'})), shortName(v, 0)],
+    ...(next ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
+  const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
+  const broken = runs.length > 1 ? ' The line breaks where the number of later stops changes.' : '';
+  $('curve-note').textContent = `Drag the slider or the chart.${broken} ${happened}`;
+  hover();
+}
+
+function drawChoice(v) {
+  const {goal, plans, all, k} = v;
+  $('choice-title').textContent = stopName(v, k);
+  const [first, ...later] = plans[k].stops;
+  $('choice-then').replaceChildren(...(first ? ['on ', tyre(first[1]), ...(later.length ? [', then ', ...stopList(later)] : ', then to the end')] : ['on the tyres it has now']));
+  $('hero').textContent = text(goal, all[k].value);
+  $('hero-unit').textContent = goals[goal].unit;
+  const m = all[k];
+  $('hero-gain').textContent = k === 0 ? 'The other laps are compared with this one.'
+    : `${gainText(goal, m)} ${goal === 'place' ? 'places' : 'percentage points'} ${against(v)}`;
+  $('tiles').replaceChildren(...Object.keys(goals).filter(other => other !== goal).map(other =>
+    html('div', {}, html('dt', {}, goals[other].button === 'Place' ? 'Mean place' : goals[other].button), html('dd', {}, text(other, measure(other, k).value)))));
+}
+
+let places, atPlace = 0;
+
+function drawPlaces(v) {
+  const {plans, k, code} = v, n = v.races, box = $('places'), width = box.clientWidth, height = 190;
+  const left = 36, right = 2, top = 8, bottom = height - 20;
+  const chosen = plans[k].finish.map(times => 100 * times / n), now = plans[0].finish.map(times => 100 * times / n);
+  $('places-title').textContent = `Where ${code} finishes`;
+  const axis = domain(`places ${shown.question.race}`, 0, Math.max(...chosen, ...now), 20, [0, 100]);
+  const y = value => bottom - value / axis[1] * (bottom - top), slot = (width - left - right) / chosen.length;
+  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `Share of the races that ${code} finishes in each place`});
+  for (const t of ticks(axis)) {
+    picture.append(svg('line', {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: t === 0 ? 'var(--axis)' : 'var(--grid)'}),
+                   svg('text', {x: left - 6, y: y(t) + 4, 'text-anchor': 'end'}, `${fixed(t, 0)}%`));
+  }
+  const pair = k !== 0, w = Math.min(24, Math.max((slot - 3 - (pair ? 2 : 0)) / (pair ? 2 : 1), 1));
+  const column = (x0, value, color) => {
+    const h = bottom - y(value), r = Math.min(4, w / 2, h);
+    return svg('path', {d: `M${x0} ${bottom} v${r - h} q0 ${-r} ${r} ${-r} h${w - 2 * r} q${r} 0 ${r} ${r} v${h - r} z`, fill: color});
+  };
+  const marks = chosen.map((share, p) => {
+    const middle = left + (p + 0.5) * slot;
+    const group = svg('g', {});
+    if (pair) group.append(column(middle - w - 1, now[p], 'var(--now)'), column(middle + 1, share, 'var(--chosen)'));
+    else group.append(column(middle - w / 2, share, 'var(--chosen)'));
+    if (slot >= 20 || p === 0 || (p + 1) % 5 === 0) picture.append(svg('text', {x: middle, y: bottom + 15, 'text-anchor': 'middle'}, p + 1));
+    picture.append(group);
+    return group;
+  });
+  box.replaceChildren(picture);
+  const block = color => key(svg('rect', {x: 5, y: 0, width: 12, height: 12, rx: 2, fill: color}));
+  legend('places-legend', [...(pair ? [[block('var(--now)'), shortName(v, 0)]] : []), [block('var(--chosen)'), shortName(v, k)]]);
+  $('places-note').textContent = `${code} retires in ${fixed(100 * plans[k].retired / n, 1)}% of the races, which counts as a place behind the cars that go on.`;
+  places = {v, chosen, now, pair, left, slot, y, marks};
+  if (tipFor === 'places') showPlace(atPlace);
+}
+
+function drawTables(v) {
+  const names = Object.keys(goals), {plans, k, races} = v, all = Object.fromEntries(names.map(goal => [goal, plans.map((_, i) => measure(goal, i))]));
+  const cell = words => html('td', {class: 'n'}, words), head = (...words) => html('thead', {}, html('tr', {}, ...words.map((w, i) => html('th', {class: i ? 'n' : null}, w))));
+  $('tables').replaceChildren(
+    html('table', {},
+      head('Stop', 'Win', 'Podium', 'Top 10', 'Mean place', `Win, against ${shortName(v, 0)}`, 'Places gained', 'Later stops'),
+      html('tbody', {}, ...plans.map((plan, i) => html('tr', {class: i === k ? 'is-chosen' : null},
+        html('td', {}, shortName(v, i) + (isNow(v, i) ? ` (lap ${lapOf(plan)})` : '')),
+        ...names.map(goal => cell(goal === 'place' ? fixed(all[goal][i].value, 3) : `${fixed(all[goal][i].value, 2)}%`)),
+        cell(i ? `${signed(all.win[i].gain, 2)} ± ${fixed(all.win[i].error, 2)}` : '–'),
+        cell(i ? `${signed(all.place[i].gain, 3)} ± ${fixed(all.place[i].error, 3)}` : '–'),
+        html('td', {class: 'n stops'}, ...(plan.stops.length > 1 ? stopList(plan.stops.slice(1)) : ['–'])))))),
+    html('p', {class: 'note'}, '\u00a0'),
+    html('table', {},
+      head('Finishing place', ...plans[k].finish.map((_, p) => p + 1)),
+      html('tbody', {}, ...[...new Set([k, 0])].map(i => html('tr', {}, html('td', {}, shortName(v, i)), ...plans[i].finish.map(times => cell(`${fixed(100 * times / races, 1)}%`)))))));
+}
+
+// ---------------------------------------------------------------- the pointer and the tooltip
+
+let tipFor = null, hovered = null, dragging = false;
+
+function tip(plot, x, y, title, rows) {
+  const box = $('tip'), area = plot.getBoundingClientRect();
+  box.replaceChildren(html('b', {}, ...[title].flat()), ...rows.map(([mark, value, words]) => html('div', {}, ...(mark ? [mark] : []), html('strong', {}, value), html('span', {}, words))));
+  box.hidden = false;
+  const w = box.offsetWidth, room = document.documentElement.clientWidth;
+  let px = area.left + x + 16;
+  if (px + w > room - 8) px = Math.max(8, area.left + x - 16 - w);
+  box.style.left = `${px + scrollX}px`;
+  box.style.top = `${area.top + y + scrollY}px`;
+}
+function noTip() {
+  tipFor = null;
+  hovered = null;
+  $('tip').hidden = true;
+  curve?.cross.setAttribute('visibility', 'hidden');
+  places?.marks.forEach(mark => mark.removeAttribute('opacity'));
+}
+
+function hover() {
+  if (tipFor !== 'curve' || hovered === null || !curve) return;
+  const {v, x, laps, top, cross} = curve, i = nearest(v.plans, hovered), m = v.all[i];
+  cross.setAttribute('x1', x(laps[i]));
+  cross.setAttribute('x2', x(laps[i]));
+  cross.setAttribute('visibility', 'visible');
+  const later = v.plans[i].stops.slice(1);
+  tip($('curve'), x(laps[i]), top, [stopName(v, i), ...(later.length ? [', then ', ...stopList(later)] : [])], [
+    ...Object.keys(goals).map(goal => [null, text(goal, measure(goal, i).value), goals[goal].button === 'Place' ? 'mean place' : goals[goal].button]),
+    ...(i ? [[null, gainText(v.goal, m), `${v.goal === 'place' ? 'places' : '% points'} ${against(v)}`]] : [])]);
+}
+function lapUnder(event) {
+  const px = event.clientX - $('curve').getBoundingClientRect().left;
+  return curve.laps.reduce((b, lap) => Math.abs(curve.x(lap) - px) < Math.abs(curve.x(b) - px) ? lap : b, curve.laps[0]);
+}
+function chooseStop(lap) {
+  want.stop = lap;
+  remember();
+  redraw();
+}
+
+function showPlace(p) {
+  const {v, chosen, now, pair, left, slot, y, marks} = places;
+  atPlace = Math.min(Math.max(p, 0), chosen.length - 1);
+  tipFor = 'places';
+  marks.forEach((mark, i) => i === atPlace ? mark.removeAttribute('opacity') : mark.setAttribute('opacity', 0.45));
+  const stroke = color => svg('svg', {class: 'key', width: 12, height: 4}, svg('rect', {width: 12, height: 3, rx: 1.5, fill: color}));
+  tip($('places'), left + (atPlace + 0.5) * slot, Math.max(y(Math.max(chosen[atPlace], now[atPlace])) - 60, 0), `Place ${atPlace + 1}`, [
+    ...(pair ? [[stroke('var(--now)'), `${fixed(now[atPlace], 1)}%`, shortName(v, 0)]] : []),
+    [stroke('var(--chosen)'), `${fixed(chosen[atPlace], 1)}%`, shortName(v, v.k)]]);
+}
+
+$('curve').addEventListener('pointerdown', event => {
+  if (!curve || event.button !== 0) return;
+  dragging = true;
+  $('curve').setPointerCapture(event.pointerId);
+  tipFor = 'curve';
+  chooseStop(hovered = lapUnder(event));
+});
+$('curve').addEventListener('pointermove', event => {
+  if (!curve) return;
+  tipFor = 'curve';
+  hovered = lapUnder(event);
+  if (dragging && want.stop !== hovered) chooseStop(hovered); else hover();
+});
+for (const end of ['pointerup', 'pointercancel']) $('curve').addEventListener(end, event => { dragging = false; if (event.pointerType !== 'mouse') noTip(); });
+$('curve').addEventListener('pointerleave', () => { if (!dragging) noTip(); });
+
+$('stop').addEventListener('input', () => {
+  const at = Number($('stop').value);
+  tipFor = 'curve';
+  chooseStop(hovered = curve.laps.reduce((b, lap) => Math.abs(curve.place(lap) - at) < Math.abs(curve.place(b) - at) ? lap : b, curve.laps[0]));
+});
+$('stop').addEventListener('focus', () => { if (curve && $('stop').matches(':focus-visible')) { tipFor = 'curve'; hovered = curve.laps[curve.v.k]; hover(); } });
+$('stop').addEventListener('blur', noTip);
+$('stop').addEventListener('pointerup', noTip);
+
+$('places').addEventListener('pointermove', event => {
+  if (places) showPlace(Math.floor((event.clientX - $('places').getBoundingClientRect().left - places.left) / places.slot));
+});
+$('places').addEventListener('pointerleave', noTip);
+$('places').addEventListener('focus', () => { if (places && $('places').matches(':focus-visible')) showPlace(atPlace); });
+$('places').addEventListener('blur', noTip);
+$('places').addEventListener('keydown', event => {
+  const by = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[event.key];
+  if (by && places) {
+    event.preventDefault();
+    showPlace(atPlace + by);
+  }
+});
+
+// ---------------------------------------------------------------- the engines
+
+function drawEngines() {
+  const fastest = Math.max(...Object.values(speeds), 1);
+  for (const row of $('engine-rows').children) {
+    const name = row.dataset.engine, speed = speeds[name];  // races per ms
+    row.classList.toggle('is-chosen', name === want.engine);
+    row.querySelector('.bar i').style.width = speed ? `${100 * speed / fastest}%` : '0';
+    row.querySelector('.speed').textContent = speed ? fixed(speed / 1000, speed < 1000 ? 2 : 1) : '–';
+    row.querySelector('.same').textContent = same[name] === undefined ? '' : same[name] ? '✓' : '✗ differs';
+  }
+}
+
+async function compare() {
+  if (!shown) return;
+  comparing = true;
+  $('compare').disabled = true;
+  const question = shown.question, races = 4096, plans = shown.total.plans.length;
+  const words = $('compare-text');
+  let reference = null, equal = 0, tried = 0;
+  for (const name in same) delete same[name];
+  try {
+    for (const {name} of setup.engines) {
+      words.textContent = `${name} …`;
+      await get('/api/run', {...question, engine: name, first: 0, races: 256});  // wakes it up
+      if (!comparing) break;
+      let answer = await get('/api/run', {...question, engine: name, first: 0, races});
+      reference ??= answer.checksum;
+      same[name] = answer.checksum === reference;
+      ++tried;
+      equal += same[name];
+      if (comparing && answer.ms < 40) answer = await get('/api/run', {...question, engine: name, first: 0, races: 16 * races});  // too short to time
+      speeds[name] = answer.races * answer.plans.length / answer.ms;
+      drawEngines();
+      if (!comparing) break;
+    }
+    words.textContent = tried < setup.engines.length ? 'Stopped, because a control was moved.'
+      : equal === tried ? `✓ All ${tried} agree on each of ${count(races * plans)} races.` : `Only ${equal} of ${tried} engines agree. That is a bug.`;
+  } catch (error) {
+    words.textContent = error.message;
+  }
+  comparing = false;
+  $('compare').disabled = false;
+  wake();
+}
+
+// ---------------------------------------------------------------- the controls
+
+function segments(id, options, choose) {
+  $(id).replaceChildren(...options.map(([value, ...label]) =>
+    html('label', {}, html('input', {type: 'radio', name: id, value, onchange: () => choose(value)}), ...label)));
+}
+const check = (id, value) => { for (const input of $(id).querySelectorAll('input')) input.checked = input.value === value; };
+const raceOf = name => setup.races.find(race => race.name === name);
+
+function showGoal(goal) {
+  check('goal', goal);
+}
+
+function showControls() {
+  const race = raceOf(want.race), at = race.known_laps.indexOf(want.lap);
+  $('race').value = want.race;
+  $('lap').max = race.known_laps.length - 1;
+  $('lap').value = at;
+  $('lap').disabled = race.known_laps.length < 2;
+  $('lap-text').textContent = `${want.lap} of ${race.laps}`;
+  $('wear').value = want.wear;
+  $('wear-text').textContent = `${want.wear}%`;
+  check('track', want.track);
+  check('engine-rows', want.engine);
+  if (!state) return;
+  const code = want.car, phase = {green: 'green', vsc: 'virtual safety car', sc: 'safety car'}[state.phase];
+  $('track').querySelector('.minor').textContent = want.track === 'as_it_was' ? `: ${phase}` : '';
+  const running = state.cars.filter(car => !car.out);
+  const options = running.map((car, i) => html('option', {value: car.code}, `${i + 1}  ${car.code}`));
+  if (!running.some(car => car.code === code)) options.unshift(html('option', {value: code}, `${code} (out)`));
+  $('car').replaceChildren(...options);
+  $('car').value = code;
+  check('tyre', want.tyre ?? focus()?.next_compound);
+  drawOrder();
+}
+
+function drawOrder() {
+  $('order-title').textContent = `${raceOf(state.race).title} ${raceOf(state.race).date.slice(0, 4)}, after lap ${state.lap} of ${state.laps}`;
+  const lead = Math.min(...state.cars.filter(car => !car.out).map(car => car.gap_ms));
+  $('order').replaceChildren(...state.cars.map((car, i) => {
+    const real = car.raced, rest = real ? real.stops.filter(([lap]) => lap > state.lap) : [];
+    const result = real ? html('td', {class: 'stops'}, real.place ? ordinal(real.place) : 'out', ...(rest.length ? [': ', ...stopList(rest)] : [])) : html('td');
+    if (car.out) return html('tr', {class: 'out'}, html('td', {class: 'n'}, '–'), html('td', {}, car.code), html('td', {colspan: 4}, 'out of the race'), result);
+    return html('tr', {class: car.code === want.car ? 'is-chosen' : null},
+      html('td', {class: 'n'}, i + 1),
+      html('td', {}, html('button', {type: 'button', class: 'pick', title: `Ask for ${car.code}`, onclick: () => chooseCar(car.code)}, car.code)),
+      html('td', {class: 'n'}, i ? `+${fixed((car.gap_ms - lead) / 1000, 1)}` : ''),
+      html('td', {class: 'stops'}, tyre(car.compound), ` ${car.age}`),
+      html('td', {class: 'n minor'}, car.pace_ms ? `+${fixed(car.pace_ms / 1000, 2)}` : 'fastest'),
+      html('td', {class: 'stops'}, ...stopList(car.stops), html('span', {class: 'soft'}, ` \u00a0${fixed(100 * car.chance, 0)}%`)),
+      result);
+  }));
+}
+
+function anew() {  // another car or race: nothing that was chosen for the last one makes sense
+  want.tyre = want.goal = want.stop = null;
+}
+function chooseCar(code) {
+  want.car = code;
+  anew();
+  changed();
+}
+function chooseRace(name, lap) {
+  const {known_laps: known, laps} = raceOf(name), near = lap ?? Math.round(0.26 * laps);
+  want.race = name;
+  want.lap = known.reduce((b, l) => Math.abs(l - near) < Math.abs(b - near) ? l : b, known[0]);
+}
+
+// The address keeps the scenario, so that it survives a reload and can be bookmarked.
+function remember() {
+  const words = {race: want.race, lap: want.lap, car: want.car, engine: want.engine};
+  if (want.tyre) words.tyre = want.tyre;
+  if (want.track !== 'as_it_was') words.track = want.track;
+  if (want.wear !== 100) words.wear = want.wear;
+  if (want.goal) words.goal = want.goal;
+  if (want.stop !== null) words.stop = want.stop === Infinity ? 'never' : want.stop;
+  clearTimeout(remember.timer);  // browsers limit how often the address may change
+  remember.timer = setTimeout(() => history.replaceState(null, '', `#${new URLSearchParams(words)}`), 300);
+}
+function recall() {
+  const words = new URLSearchParams(location.hash.slice(1)), one = (name, options) => options.includes(words.get(name)) ? words.get(name) : null;
+  const whole = name => /^\d{1,3}$/.test(words.get(name) ?? '') ? Number(words.get(name)) : null;
+  chooseRace(one('race', setup.races.map(race => race.name)) ?? raceOf(want.race)?.name ?? setup.races[0].name, whole('lap') ?? (words.get('race') ? undefined : want.lap));
+  if (/^[A-Z]{3}$/.test(words.get('car') ?? '')) want.car = words.get('car');
+  want.tyre = one('tyre', ['SOFT', 'MEDIUM', 'HARD']);
+  want.track = one('track', Object.keys(tracks)) ?? 'as_it_was';
+  want.wear = Math.min(Math.max(whole('wear') ?? 100, 40), 200);
+  want.goal = one('goal', Object.keys(goals));
+  want.stop = words.get('stop') === 'never' ? Infinity : whole('stop');
+  want.engine = one('engine', setup.engines.map(engine => engine.name)) ?? setup.engines[setup.engines.length - 1].name;
+}
+
+async function begin() {
+  for (;;) {
+    try {
+      setup = await get('/api/setup');
+      break;
+    } catch {
+      problem('The server does not answer. Is f1_server still running?');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  problem('');
+  $('machine').textContent = `Running on this computer: ${setup.gpu || 'no CUDA GPU'}, ${setup.threads} CPU threads`;
+  if (setup.races.length === 0) return problem('There are no race files in races/. See the README for how to make them.');
+  const years = [...new Set(setup.races.map(race => race.date.slice(0, 4)))].sort().reverse();
+  $('race').replaceChildren(...years.map(year => html('optgroup', {label: year}, ...setup.races.filter(race => race.date.startsWith(year))
+    .sort((a, b) => a.date < b.date ? -1 : 1).map(race => html('option', {value: race.name}, `${race.title} ${year}`)))));
+  $('engine-rows').replaceChildren(...setup.engines.map(engine => {
+    const row = html('tr', {},
+      html('td', {}, html('label', {}, html('input', {type: 'radio', name: 'engine', value: engine.name, onchange: () => { want.engine = engine.name; changed(); }}),
+        html('span', {}, engine.name, html('span', {class: 'about'}, engine.description)))),
+      html('td', {class: 'bar'}, html('i')), html('td', {class: 'n speed'}), html('td', {class: 'same'}));
+    row.dataset.engine = engine.name;
+    return row;
+  }));
+  segments('tyre', ['SOFT', 'MEDIUM', 'HARD'].map(name => [name, tyre(name), name[0] + name.slice(1).toLowerCase()]), name => { want.tyre = name; changed(); });
+  segments('track', Object.entries(tracks).map(([name, [words, end]]) => [name, html('span', {}, words, html('span', {class: 'minor'}, end))]), name => { want.track = name; changed(); });
+  segments('goal', Object.entries(goals).map(([name, goal]) => [name, goal.button]), name => { want.goal = name; remember(); redraw(); });
+  $('race').addEventListener('change', () => { chooseRace($('race').value); anew(); changed(); });
+  $('lap').addEventListener('input', () => { want.lap = raceOf(want.race).known_laps[Number($('lap').value)]; changed(); });
+  $('car').addEventListener('change', () => chooseCar($('car').value));
+  $('wear').addEventListener('input', () => { want.wear = Number($('wear').value); changed(); });
+  $('compare').addEventListener('click', compare);
+  $('numbers').addEventListener('toggle', redraw);
+  addEventListener('hashchange', () => { recall(); changed(); });
+  document.addEventListener('visibilitychange', () => wake());
+  new ResizeObserver(redraw).observe($('curve'));
+  recall();
+  showControls();
+  work();
+}
+begin();
+</script>
+</body>
+</html>

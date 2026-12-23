@@ -1,0 +1,451 @@
+#include "f1/live_page.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <list>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+#include "f1/engine.h"
+#include "f1/race_file.h"
+#include "httplib.h"
+
+namespace f1 {
+namespace {
+
+// The most that one request may ask for: a slow engine would keep the others waiting.
+constexpr long long kMostRaces = 1 << 20;
+
+// The request is wrong, not the server.
+struct BadRequest : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Writes JSON from front to back, and adds the commas.
+class Json {
+public:
+    Json& open(char bracket) {
+        separate();
+        text_ += bracket;
+        first_ = true;
+        return *this;
+    }
+    Json& close(char bracket) {
+        text_ += bracket;
+        first_ = false;
+        return *this;
+    }
+    Json& key(const char* name) {
+        value(name);
+        text_ += ':';
+        first_ = true;
+        return *this;
+    }
+    Json& value(const std::string& s) {
+        separate();
+        text_ += '"';
+        for (const char c : s) {
+            if (c == '"' || c == '\\') {
+                text_ += '\\';
+            }
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char code[8];
+                std::snprintf(code, sizeof code, "\\u%04x", c);
+                text_ += code;
+            } else {
+                text_ += c;
+            }
+        }
+        text_ += '"';
+        return *this;
+    }
+    Json& value(const char* s) { return value(std::string(s)); }
+    Json& value(bool b) { return raw(b ? "true" : "false"); }
+    Json& value(int v) { return raw(std::to_string(v)); }
+    Json& value(long long v) { return raw(std::to_string(v)); }
+    Json& value(double v) {
+        char number[32];
+        std::snprintf(number, sizeof number, "%.6g", v);
+        return raw(number);
+    }
+    template <typename T>
+    Json& field(const char* name, const T& v) {
+        return key(name).value(v);
+    }
+    const std::string& text() const { return text_; }
+
+private:
+    void separate() {
+        if (!first_) {
+            text_ += ',';
+        }
+        first_ = false;
+    }
+    Json& raw(const std::string& s) {
+        separate();
+        text_ += s;
+        return *this;
+    }
+
+    std::string text_;
+    bool first_ = true;
+};
+
+std::string text_param(const httplib::Request& request, const char* name) {
+    if (!request.has_param(name)) {
+        throw BadRequest(std::string("missing parameter: ") + name);
+    }
+    return request.get_param_value(name);
+}
+
+long long number_param(const httplib::Request& request, const char* name, long long least, long long most) {
+    const std::string text = text_param(request, name);
+    std::size_t used = 0;
+    long long v = least - 1;
+    try {
+        v = std::stoll(text, &used);
+    } catch (const std::exception&) {
+    }
+    if (used != text.size() || v < least || v > most) {
+        throw BadRequest(std::string(name) + " must be a number from " + std::to_string(least) + " to " + std::to_string(most));
+    }
+    return v;
+}
+
+// What the page has to know about a race before it can ask for it.
+struct Listed {
+    std::string title;
+    std::string date;
+    int laps = 0;
+    std::vector<int> known;  // the file has the state after these laps
+};
+
+// By name. A line of a race file starts with what it is about.
+std::map<std::string, Listed> list_races() {
+    std::map<std::string, Listed> races;
+    for (const char* directory : {F1_RACE_DIR "/laps", F1_RACE_DIR}) {
+        std::error_code none;
+        for (const auto& entry : std::filesystem::directory_iterator(directory, none)) {
+            const std::string name = entry.path().stem().string();
+            if (entry.path().extension() != ".txt" || races.count(name) != 0) {
+                continue;
+            }
+            Listed& race = races[name];
+            std::ifstream in(entry.path());
+            for (std::string line; std::getline(in, line);) {
+                const auto is = [&](const char* key) { return line.rfind(key, 0) == 0; };
+                if (is("title ")) {
+                    race.title = line.substr(6);
+                } else if (is("date ")) {
+                    race.date = line.substr(5);
+                } else if (is("laps ")) {
+                    race.laps = std::atoi(line.c_str() + 5);
+                } else if (is("lap ")) {
+                    race.known.push_back(std::atoi(line.c_str() + 4));
+                }
+            }
+        }
+    }
+    return races;
+}
+
+// What the cars are in, and what the page can change about it.
+struct Situation {
+    std::string key;  // of the request
+    std::string race;
+    Snapshot now;
+};
+
+}  // namespace
+
+struct LivePage::Impl {
+    httplib::Server server;
+    std::string page;
+    int port = 0;
+
+    std::mutex mutex;  // of all that follows, and of the engines, which use every core or the whole GPU
+    const std::map<std::string, Listed> races = list_races();
+    std::map<std::string, RaceFile> loaded;
+    std::list<Situation> recent;  // the latest first
+
+    const RaceFile& load(const std::string& name) {
+        const auto it = loaded.find(name);
+        if (it != loaded.end()) {
+            return it->second;
+        }
+        // Only names from the list: a name is not a path.
+        if (races.count(name) == 0) {
+            throw BadRequest("no race called " + name);
+        }
+        return loaded[name] = load_race(find_race(name));
+    }
+
+    const Situation& situation(const httplib::Request& request) {
+        const std::string race = text_param(request, "race");
+        const std::string neutral = text_param(request, "neutral");
+        const int lap = static_cast<int>(number_param(request, "lap", 0, kMaxLaps));
+        const int wear = static_cast<int>(number_param(request, "wear", 0, 300));
+        const std::string key = race + '/' + std::to_string(lap) + '/' + neutral + '/' + std::to_string(wear);
+        const auto known = std::find_if(recent.begin(), recent.end(), [&](const Situation& s) { return s.key == key; });
+        if (known != recent.end()) {
+            recent.splice(recent.begin(), recent, known);
+            return recent.front();
+        }
+
+        const RaceFile& file = load(race);
+        const auto it = file.after_lap.find(lap);
+        if (it == file.after_lap.end()) {
+            throw BadRequest(race + " has no state after lap " + std::to_string(lap));
+        }
+        Situation s = {key, race, it->second};
+        Race& r = s.now.race;
+        for (int& ms : r.tyre_wear_ms) {
+            ms = std::min(static_cast<int>(std::lround(ms * wear / 100.0)), 255);
+        }
+        if (neutral == "sc" || neutral == "vsc") {
+            r.neutral_phase = neutral == "sc" ? kSafetyCar : kVsc;
+            r.neutral_laps = 0;
+        } else if (neutral != "as_it_was") {
+            throw BadRequest("neutral must be as_it_was, vsc or sc");
+        }
+        prepare(s.now);
+        recent.push_front(std::move(s));
+        if (recent.size() > 64) {
+            recent.pop_back();
+        }
+        return recent.front();
+    }
+
+    std::string setup() {
+        Json json;
+        json.open('{').key("engines").open('[');
+        for (const Engine& e : engines()) {
+            json.open('{').field("name", e.name).field("description", e.description).field("gpu", e.gpu).close('}');
+        }
+        json.close(']').key("races").open('[');
+        for (const auto& [name, race] : races) {
+            json.open('{').field("name", name).field("title", race.title).field("date", race.date).field("laps", race.laps);
+            json.key("known_laps").open('[');
+            for (const int lap : race.known) {
+                json.value(lap);
+            }
+            json.close(']').close('}');
+        }
+        json.close(']').field("threads", static_cast<int>(std::thread::hardware_concurrency()));
+#if defined(F1_HAS_CUDA)
+        json.field("gpu", gpu_available() ? gpu_name() : std::string());
+#else
+        json.field("gpu", "");
+#endif
+        return json.close('}').text();
+    }
+
+    std::string state(const httplib::Request& request) {
+        const Situation& s = situation(request);
+        const Race& race = s.now.race;
+        const RaceFile& file = load(s.race);
+        std::vector<int> order;
+        int fastest = 1 << 30;
+        for (int c = 0; c < race.num_cars; ++c) {
+            order.push_back(c);
+            fastest = race.cars[c].out ? fastest : std::min(fastest, race.cars[c].pace_ms);
+        }
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            const Car& x = race.cars[a];
+            const Car& y = race.cars[b];
+            return x.out != y.out ? y.out : !x.out && x.gap_ms < y.gap_ms;
+        });
+
+        Json json;
+        json.open('{').field("race", s.race).field("lap", race.lap).field("laps", race.laps);
+        json.field("phase", to_string(static_cast<Phase>(race.neutral_phase))).field("phase_laps", race.neutral_laps);
+        json.key("tyres").open('[');
+        for (int k = 0; k < kCompounds; ++k) {
+            json.open('{').field("name", to_string(static_cast<Compound>(k))).field("offset_ms", race.tyre_offset_ms[k]);
+            json.field("wear_ms", race.tyre_wear_ms[k]).close('}');
+        }
+        json.close(']').key("cars").open('[');
+        for (const int c : order) {
+            const Car& car = race.cars[c];
+            const std::string& code = s.now.codes[static_cast<std::size_t>(c)];
+            json.open('{').field("code", code).field("out", car.out);
+            for (const Raced& raced : file.raced) {
+                if (raced.code == code) {
+                    json.key("raced").open('{').field("place", raced.place).key("stops");
+                    stops(json, raced.stops);
+                    json.close('}');
+                }
+            }
+            if (!car.out) {
+                int likely = 0;
+                int chance = car.plan_end[0];
+                for (int k = 1; k <= kMaxStops; ++k) {
+                    if (car.plan_end[k] - car.plan_end[k - 1] > chance) {
+                        chance = car.plan_end[k] - car.plan_end[k - 1];
+                        likely = k;
+                    }
+                }
+                json.field("gap_ms", car.gap_ms).field("compound", to_string(static_cast<Compound>(car.compound)));
+                json.field("age", car.age).field("pace_ms", car.pace_ms - fastest);
+                json.field("next_compound", to_string(static_cast<Compound>(next_compound(s.now, c))));
+                json.field("chance", chance / 256.0).key("stops");
+                stops(json, car.plans[likely].stops);
+            }
+            json.close('}');
+        }
+        return json.close(']').close('}').text();
+    }
+
+    template <typename Stops>
+    static void stops(Json& json, const Stops& list) {
+        json.open('[');
+        for (const Stop& stop : list) {
+            if (stop.lap != kNoStop) {
+                json.open('[').value(stop.lap);
+                json.value(stop.compound < 0 ? "UNKNOWN" : to_string(static_cast<Compound>(stop.compound))).close(']');
+            }
+        }
+        json.close(']');
+    }
+
+    std::string run(const httplib::Request& request) {
+        const Situation& s = situation(request);
+        Query q;
+        q.race = s.now.race;
+        q.focus = s.now.car(text_param(request, "car"));
+        if (q.focus < 0 || q.race.cars[q.focus].out) {
+            throw BadRequest(text_param(request, "car") + " is not in the race");
+        }
+        const int compound = parse_compound(text_param(request, "compound"));
+        if (compound < 0) {
+            throw BadRequest("compound must be SOFT, MEDIUM or HARD");
+        }
+        const Engine* const engine = find_engine(text_param(request, "engine"));
+        if (engine == nullptr) {
+            throw BadRequest("no engine called " + text_param(request, "engine"));
+        }
+        q.plans = candidate_plans(s.now, q.focus, compound);
+        if (q.plans.empty()) {
+            throw BadRequest("no legal plan is left with these tyres");
+        }
+        q.races = number_param(request, "races", 1, kMostRaces);
+        q.first_race = number_param(request, "first", 0, 1LL << 40);
+        const Result result = engine->run(q);
+
+        Json json;
+        json.open('{').field("ms", result.elapsed_ms).field("races", q.races).key("plans").open('[');
+        uint64_t checksum = 0;
+        for (std::size_t k = 0; k < q.plans.size(); ++k) {
+            const Tally& t = result.plans[k];
+            json.open('{').key("stops");
+            stops(json, q.plans[k].stops);
+            json.key("finish").open('[');
+            for (int p = 0; p < q.race.num_cars; ++p) {
+                json.value(t.finish[p]);
+            }
+            json.close(']').field("retired", t.retired).field("wins_gained", t.wins_gained).field("wins_lost", t.wins_lost);
+            json.field("places", t.places).field("places_squared", t.places_squared).close('}');
+            checksum = checksum * 0x9E3779B97F4A7C15u + t.checksum;
+        }
+        char hex[17];
+        std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(checksum));
+        return json.close(']').field("checksum", hex).close('}').text();
+    }
+
+    // Other sites that are open in the browser must not reach the engines: neither by a name that they point to this
+    // computer, which shows in Host, nor by a request to it from their pages.
+    bool is_own_request(const httplib::Request& request) const {
+        const std::string host = request.get_header_value("Host");
+        const std::string site = request.get_header_value("Sec-Fetch-Site");
+        const std::string at = ":" + std::to_string(port);
+        return (host == "127.0.0.1" + at || host == "localhost" + at) &&
+               (site.empty() || site == "same-origin" || site == "none");
+    }
+
+    void answer(const char* path, std::function<std::string(const httplib::Request&)> make) {
+        server.Get(path, [this, make = std::move(make)](const httplib::Request& request, httplib::Response& response) {
+            const auto fail = [&](int status, const char* what) {
+                response.status = status;
+                response.set_content(Json().open('{').field("error", what).close('}').text(), "application/json");
+            };
+            try {
+                const std::lock_guard<std::mutex> lock(mutex);
+                response.set_content(make(request), "application/json");
+            } catch (const BadRequest& e) {
+                fail(400, e.what());
+            } catch (const std::invalid_argument& e) {  // a parameter that the rules or an engine cannot take
+                fail(400, e.what());
+            } catch (const std::exception& e) {
+                fail(500, e.what());
+            }
+        });
+    }
+};
+
+LivePage::LivePage(const std::string& page) : impl_(std::make_unique<Impl>()) {
+    Impl& i = *impl_;
+    i.page = page;
+    i.server.set_tcp_nodelay(true);
+    i.server.set_pre_routing_handler([&i](const httplib::Request& request, httplib::Response& response) {
+        if (i.is_own_request(request)) {
+            return httplib::Server::HandlerResponse::Unhandled;
+        }
+        response.status = 403;
+        response.set_content("Open this page at http://127.0.0.1:" + std::to_string(i.port) + "\n", "text/plain");
+        return httplib::Server::HandlerResponse::Handled;
+    });
+    i.server.set_default_headers({{"Cache-Control", "no-store"},
+                                  {"X-Content-Type-Options", "nosniff"},
+                                  {"Referrer-Policy", "no-referrer"},
+                                  {"Content-Security-Policy",
+                                   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+                                   "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}});
+    i.server.Get("/", [&i](const httplib::Request&, httplib::Response& response) {
+        std::ifstream in(i.page, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        if (!in) {
+            response.status = 500;
+            response.set_content("cannot read " + i.page + "\n", "text/plain");
+            return;
+        }
+        response.set_content(text.str(), "text/html; charset=utf-8");
+    });
+    i.answer("/api/setup", [&i](const httplib::Request&) { return i.setup(); });
+    i.answer("/api/state", [&i](const httplib::Request& request) { return i.state(request); });
+    i.answer("/api/run", [&i](const httplib::Request& request) { return i.run(request); });
+}
+
+LivePage::~LivePage() = default;
+
+int LivePage::bind(int port) {
+    impl_->port = port;
+    if (port == 0) {
+        impl_->port = impl_->server.bind_to_any_port("127.0.0.1");
+    }
+    if (impl_->port <= 0 || (port != 0 && !impl_->server.bind_to_port("127.0.0.1", port))) {
+        throw std::runtime_error("cannot open port " + std::to_string(port) + " on this computer: is it in use?");
+    }
+    return impl_->port;
+}
+
+void LivePage::serve() {
+    impl_->server.listen_after_bind();
+}
+
+void LivePage::stop() {
+    impl_->server.stop();
+}
+
+}  // namespace f1

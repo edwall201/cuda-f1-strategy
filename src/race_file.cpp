@@ -167,25 +167,11 @@ void make_plans(const Snapshot& s, const Planner& planner, Car& car, bool two_co
 }
 
 void finish(Snapshot& s, const std::string& where) {
-    Race& race = s.race;
-    race.num_cars = static_cast<int>(s.codes.size());
+    s.race.num_cars = static_cast<int>(s.codes.size());
     try {
-        set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);
-        const Planner planner = s.planner();
-        for (int c = 0; c < race.num_cars; ++c) {
-            if (!race.cars[c].out && !s.given_plan[static_cast<std::size_t>(c)]) {
-                make_plans(s, planner, race.cars[c], s.two_compounds[static_cast<std::size_t>(c)]);
-            }
-        }
-        for (int lap = 1; lap < race.laps; ++lap) {
-            const auto order = planner.to_finish(lap);
-            race.sc_compound[lap][0] = static_cast<int8_t>(order[0]);
-            race.sc_compound[lap][1] = static_cast<int8_t>(order[1]);
-        }
-        normalize_pace(race);
-        check(race);
+        prepare(s);
     } catch (const std::exception& e) {
-        throw std::runtime_error(where + ", lap " + std::to_string(race.lap) + ": " + e.what());
+        throw std::runtime_error(where + ", lap " + std::to_string(s.race.lap) + ": " + e.what());
     }
 }
 
@@ -218,6 +204,24 @@ int Snapshot::stop_extra(int lap) const {
 int Snapshot::car(const std::string& code) const {
     const auto it = std::find(codes.begin(), codes.end(), code);
     return it == codes.end() ? -1 : static_cast<int>(it - codes.begin());
+}
+
+void prepare(Snapshot& s) {
+    Race& race = s.race;
+    set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);
+    const Planner planner = s.planner();
+    for (int c = 0; c < race.num_cars; ++c) {
+        if (!race.cars[c].out && !s.given_plan[static_cast<std::size_t>(c)]) {
+            make_plans(s, planner, race.cars[c], s.two_compounds[static_cast<std::size_t>(c)]);
+        }
+    }
+    for (int lap = 1; lap < race.laps; ++lap) {
+        const auto order = planner.to_finish(lap);
+        race.sc_compound[lap][0] = static_cast<int8_t>(order[0]);
+        race.sc_compound[lap][1] = static_cast<int8_t>(order[1]);
+    }
+    normalize_pace(race);
+    check(race);
 }
 
 RaceFile load_race(const std::string& path) {
@@ -264,6 +268,16 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             if (race.laps < 1 || race.laps > kMaxLaps) {
                 line.fail("a race has 1 to " + std::to_string(kMaxLaps) + " laps");
             }
+        } else if (key == "raced") {
+            Raced car;
+            car.code = line.word();
+            const std::string place = line.word();
+            car.place = place == "out" ? 0 : static_cast<int>(std::lround(line.number(place)));
+            std::istringstream stops(line.rest());
+            for (std::string lap, name; stops >> lap >> name;) {
+                car.stops.push_back({static_cast<int>(std::lround(line.number(lap))), parse_compound(name)});
+            }
+            file.raced.push_back(std::move(car));
         } else if (key == "stop_cost") {
             (current != nullptr ? current : &common)->stop_cost_ms = line.integer();
         } else if (key == "stop_choice") {
