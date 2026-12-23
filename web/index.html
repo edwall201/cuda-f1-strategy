@@ -380,6 +380,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
 
   <footer class="note">
     <p>Each race runs lap by lap to the finish: tyre wear, slow stops, passes that fail, safety cars, retirements and rivals who react.
+      How many stops follow the next one is tried out first, for each lap: none, one or two, whichever is best for what counts.
       All stop laps face the same luck, so a small difference between them shows after few races. “±” is two standard errors
       of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.</p>
     <p>The parameters were fitted to public timing data of OpenF1 and Jolpica-F1, for each lap only to what was known by then.
@@ -417,7 +418,7 @@ let refused;                // a question that has no answer
 let comparing = false;
 let changedAt = 0;          // the last move of a control
 let firstAfter = 0;         // ms from there to the first answer
-let bestStop = null, autoGoal = 'win';
+let bestStop = null;
 let wake = () => {};
 // By engine: races per ms in the last batch and over many, and whether the result was that of cpu_ref.
 const lately = {}, speeds = {}, same = {};
@@ -499,7 +500,7 @@ async function step() {
   }
   const car = focus();
   if (!car || car.out) return refuse(stateKey, `${want.car} is no longer in the race after lap ${state.lap}. Choose another driver.`);
-  const question = {...asked, car: want.car, compound: want.tyre ?? car.next_compound, engine: want.engine};
+  const question = {...asked, car: want.car, compound: want.tyre ?? car.next_compound, goal: want.goal ?? 'auto', engine: want.engine};
   const key = JSON.stringify(question);
   if (key === refused) return false;
   refused = null;
@@ -595,18 +596,8 @@ const gainText = (goal, m) => {
 const finished = sum => sum.races >= MOST_RACES || sum.ms >= MOST_MS;
 const small = goal => goal === 'place' ? 0.05 : 0.5;  // not worth a word
 
-// The goal that tells the laps apart: a car that never wins may still fight for the top 10.
-function pickGoal() {
-  for (const goal of ['win', 'podium', 'top10']) {
-    if (shown.total.plans.some((_, k) => measure(goal, k).value >= 3)) return goal;
-  }
-  return 'place';
-}
-
 function view() {
-  if (want.goal === null && shown.goalFor !== undefined) autoGoal = shown.goalFor;
-  const goal = want.goal ?? autoGoal;
-  const plans = shown.total.plans, all = plans.map((_, k) => measure(goal, k));
+  const {goal, plans} = shown.total, all = plans.map((_, k) => measure(goal, k));
   // The best lap should not jump about while the numbers settle: it stays until another one is clearly better.
   let best = all.reduce((b, m, k) => m.gain > all[b].gain ? k : b, 0);
   const last = plans.findIndex(plan => lapOf(plan) === bestStop);
@@ -680,7 +671,6 @@ function redraw() {
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
-      if (want.goal === null) shown.goalFor ??= pickGoal();
       const v = view();
       drawAnswer(v);
       drawCurve(v);
@@ -688,7 +678,7 @@ function redraw() {
       drawPlaces(v);
       if ($('numbers').open) drawTables(v);
       drawBelow('engines');
-      showGoal(v.goal);
+      check('goal', want.goal ?? v.goal);
     });
   }
 }
@@ -1161,10 +1151,6 @@ const slide = (id, value) => {  // moves a slider, and tells the style how far i
 };
 const raceOf = name => setup.races.find(race => race.name === name);
 
-function showGoal(goal) {
-  check('goal', goal);
-}
-
 function showWants() {
   const race = raceOf(want.race), at = race.known_laps.indexOf(want.lap);
   $('race').value = want.race;
@@ -1276,7 +1262,7 @@ async function begin() {
   }));
   segments('tyre', ['SOFT', 'MEDIUM', 'HARD'].map(name => [name, tyre(name), name[0] + name.slice(1).toLowerCase()]), name => { want.tyre = name; changed(); });
   segments('track', Object.entries(tracks).map(([name, [words, end]]) => [name, html('span', {}, words, html('span', {class: 'minor'}, end))]), name => { want.track = name; changed(); });
-  segments('goal', Object.entries(goals).map(([name, goal]) => [name, goal.button]), name => { want.goal = name; remember(); redraw(); });
+  segments('goal', Object.entries(goals).map(([name, goal]) => [name, goal.button]), name => { want.goal = name; changed(); });
   $('race').addEventListener('change', () => { chooseRace($('race').value); anew(); changed(); });
   $('lap').addEventListener('input', () => { want.lap = raceOf(want.race).known_laps[Number($('lap').value)]; changed(); });
   $('car').addEventListener('change', () => chooseCar($('car').value));

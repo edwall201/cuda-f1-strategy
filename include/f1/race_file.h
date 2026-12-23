@@ -70,7 +70,7 @@ void prepare(Snapshot& s);
 
 // The plans to compare for one car: a stop at the end of each lap from the next one on for tyres of this compound,
 // followed by what the planner finds best. The last plan is to stay out to the finish. Plans that would end the race
-// on a single compound, which the regulations forbid, are left out.
+// on a single compound, which the regulations forbid, are left out. choose_plans() in choice.h knows the traffic too.
 std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound);
 
 // The tyres that the best plan for a car changes to at its next stop. To ask for many cars, make s.planner() only once.

@@ -52,8 +52,9 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.3 million races in 16 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 59 of them, one at a time, in the fastest GPU version, the CPU versions and the server. The tests
-noticed 55. Two do not change any result, and two led to new scenarios.
+**Mistakes on purpose.** 88 of them, one at a time, in the fastest GPU version, the CPU versions, the choice of the later
+stops and the server. The tests noticed 81. Three do not change any result, one only makes the chosen plans look slightly
+better, and three led to new tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. No constant was tuned on them. The score is the mean error in places, and less for a forecast that spreads its
@@ -95,6 +96,10 @@ On the page you can drag the lap of the stop, change the driver, the tyres and t
 switch between all the engines: the answer stays the same, only the waiting changes. The server listens on this computer
 only.
 
+How many stops follow the next one depends on the traffic and on what counts: a win, the podium, the top 10 or the mean
+place. So for each lap the programs first try no, one and two more stops in a short simulation, and keep
+[what is best](docs/model.md#the-plans-that-are-compared).
+
 The controls are glass, in the style of Apple's Liquid Glass. They blur what is behind them and, in Chrome and Edge, bend it
 at the rim as real glass would. *Tinted*, in the corner of the page, makes them nearly opaque.
 
@@ -127,6 +132,7 @@ python -m venv .venv
 | [`src/cpu/cpu_ref.cpp`](src/cpu/cpu_ref.cpp) | the rules of a race, written to be read |
 | [`src/cpu/simd_race.h`](src/cpu/simd_race.h) | the same for vectors of 8 (AVX2) and 16 plans (AVX-512) |
 | [`src/gpu/`](src/gpu) | the GPU versions, one file each (v3 is an option of v2) |
+| [`src/planner.cpp`](src/planner.cpp), [`src/choice.cpp`](src/choice.cpp) | the fastest stops alone on the track, and how many of them are best in traffic |
 | [`src/live_page.cpp`](src/live_page.cpp), [`web/index.html`](web/index.html) | the server and the page |
 | [`calibrate/`](calibrate) | downloads the data, fits the parameters, checks the forecasts |
 | [`tests/`](tests) | rules with known answers, engine against engine, the fit on races that the simulator made up |

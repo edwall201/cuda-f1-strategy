@@ -28,6 +28,7 @@ add_library(f1_core STATIC
   src/race.cpp
   src/planner.cpp
   src/race_file.cpp
+  src/choice.cpp
   src/engines.cpp
   src/cpu/cpu_ref.cpp)
 target_include_directories(f1_core PUBLIC include)
@@ -90,7 +91,7 @@ target_link_libraries(f1_server PRIVATE f1_live f1_warnings)
 
 enable_testing()
 
-foreach(test rules race_file)
+foreach(test rules race_file choice)
   add_executable(test_${test} tests/test_${test}.cpp)
   target_link_libraries(test_${test} PRIVATE f1_core f1_warnings)
   add_test(NAME ${test} COMMAND test_${test})

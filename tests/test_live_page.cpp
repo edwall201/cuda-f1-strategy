@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 
+#include "f1/choice.h"
 #include "f1/engine.h"
 #include "f1/live_page.h"
 #include "f1/race_file.h"
@@ -139,37 +140,52 @@ void tells_the_state() {
 void runs_the_engines() {
     std::printf("The simulation\n");
     Served s;
-    f1::Snapshot now = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
-    f1::Query q;
-    q.race = now.race;
-    q.focus = now.car("NOR");
-    q.plans = f1::candidate_plans(now, q.focus, f1::kHard);
-    q.races = 300;
-    const auto direct = [&] { return tallies(f1::find_engine("cpu_omp")->run(q), q.race.num_cars); };
-    const auto ask = [&](const std::string& what) {
-        return tallies(s.get("/api/run?car=NOR&compound=HARD&engine=" + f1::engines().back().name + '&' + what).body);
+    const f1::Snapshot spain = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    const auto direct = [&](const f1::Snapshot& now, f1::Goal goal, int compound = f1::kHard) {
+        f1::Query q;
+        q.race = now.race;
+        q.focus = now.car("NOR");
+        q.plans = f1::choose_plans(now, q.focus, compound, goal).plans;
+        q.races = 300;
+        return tallies(f1::find_engine("cpu_omp")->run(q), q.race.num_cars);
     };
-    const auto expected = direct();
-    expect(ask(kSituation + "&first=0&races=300") == expected, "300 races as from the engine itself");
-    auto sum = ask(kSituation + "&first=0&races=100");
-    const auto rest = ask(kSituation + "&first=100&races=200");
+    const std::string run = "/api/run?engine=" + f1::engines().back().name + '&';
+    const auto ask = [&](const std::string& what, const char* compound = "HARD") {
+        return tallies(s.get(run + "car=NOR&compound=" + compound + '&' + what).body);
+    };
+    const std::string all = "&first=0&races=300";
+    const auto expected = direct(spain, f1::kWin);
+    expect(ask(kSituation + "&goal=win" + all) == expected, "300 races as from the engine itself");
+    auto sum = ask(kSituation + "&goal=win&first=0&races=100");
+    const auto rest = ask(kSituation + "&goal=win&first=100&races=200");
     for (std::size_t i = 0; i < sum.size() && i < rest.size(); ++i) {
         sum[i] += rest[i];
     }
     expect(sum == expected, "or in two parts");
 
-    f1::set_neutral(q.race, f1::kSafetyCar, 0);
-    expect(ask("race=2024_spain&lap=17&neutral=sc&wear=100&first=0&races=300") == direct(), "a safety car now");
+    const auto podium = ask(kSituation + "&goal=podium" + all);
+    expect(podium != expected && podium == direct(spain, f1::kPodium), "other plans for another goal");
+    expect(ask(kSituation + "&goal=win" + all, "SOFT") == direct(spain, f1::kWin, f1::kSoft), "or for other tyres");
+    const auto goal = [&](const std::string& what) {
+        const std::string json = s.get(run + kSituation + all + "&compound=HARD" + what).body;
+        const std::size_t at = json.find("\"goal\":\"") + 8;
+        return json.substr(at, json.find('"', at) - at);
+    };
+    expect(goal("&car=NOR&goal=auto") == "win" && goal("&car=PIA&goal=auto") == "podium" && goal("&car=PIA&goal=win") == "win",
+           "it says which goal that was");
 
+    f1::Snapshot now = spain;
+    f1::set_neutral(now.race, f1::kSafetyCar, 0);
+    expect(ask("race=2024_spain&lap=17&neutral=sc&wear=100&goal=win" + all) == direct(now, f1::kWin), "a safety car now");
+
+    now = spain;
     for (int& ms : now.race.tyre_wear_ms) {
         ms = (3 * ms + 1) / 2;
     }
     f1::prepare(now);
-    q.race = now.race;
-    q.plans = f1::candidate_plans(now, q.focus, f1::kHard);
-    const auto worn = ask("race=2024_spain&lap=17&neutral=as_it_was&wear=150&first=0&races=300");
-    expect(worn != expected && worn == direct(), "tyres that wear 1.5 times as fast, and new plans for everybody");
-    expect(ask(kSituation + "&first=0&races=300") == expected, "which leaves the race as it was untouched");
+    const auto worn = ask("race=2024_spain&lap=17&neutral=as_it_was&wear=150&goal=win" + all);
+    expect(worn != expected && worn == direct(now, f1::kWin), "tyres that wear 1.5 times as fast, and new plans for everybody");
+    expect(ask(kSituation + "&goal=win" + all) == expected, "which leaves the race as it was untouched");
 }
 
 void refuses_the_rest() {
@@ -180,6 +196,7 @@ void refuses_the_rest() {
         expect(got == status, "%s: %d", what, got);
     };
     const std::string run = "/api/run?" + kSituation + "&first=0";
+    const std::string win = run + "&goal=win";
     refuses("a name that points here", 403, "/", {{"Host", "example.com:" + std::to_string(s.port)}});
     refuses("another port", 403, "/", {{"Host", "127.0.0.1:1"}});
     refuses("a request from another site", 403, "/api/setup", {{"Sec-Fetch-Site", "cross-site"}});
@@ -188,11 +205,13 @@ void refuses_the_rest() {
     refuses("a lap that is no number", 400, "/api/state?race=2024_spain&lap=17x&neutral=sc&wear=100");
     refuses("another kind of safety car", 400, "/api/state?race=2024_spain&lap=17&neutral=red&wear=100");
     refuses("a missing parameter", 400, "/api/state?race=2024_spain&lap=17&neutral=sc");
-    refuses("no races", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=0");
-    refuses("too many races", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1048577");
-    refuses("an unknown car", 400, run + "&car=XYZ&compound=HARD&engine=cpu_omp&races=1");
-    refuses("an unknown engine", 400, run + "&car=NOR&compound=HARD&engine=cpu&races=1");
-    refuses("an unknown compound", 400, run + "&car=NOR&compound=WET&engine=cpu_omp&races=1");
+    refuses("no races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=0");
+    refuses("too many races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=1048577");
+    refuses("an unknown car", 400, win + "&car=XYZ&compound=HARD&engine=cpu_omp&races=1");
+    refuses("an unknown engine", 400, win + "&car=NOR&compound=HARD&engine=cpu&races=1");
+    refuses("an unknown compound", 400, win + "&car=NOR&compound=WET&engine=cpu_omp&races=1");
+    refuses("an unknown goal", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1&goal=points");
+    refuses("no goal", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1");
     refuses("other files", 404, "/CMakeLists.txt");
     refuses("other files by a path", 404, "/../CMakeLists.txt");
 }

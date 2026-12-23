@@ -53,7 +53,7 @@ std::vector<Scenario> scenarios(bool quick) {
     add("the same for the leader", query(busy, 0, thin_out(every_lap(busy, f1::kMedium), 20), 40000));
     add("the same for the last car, 64-bit race numbers and seed", [&] {
         f1::Query q = query(busy, 19, thin_out(every_lap(busy, f1::kSoft), 20), 40000);
-        q.first_race = (1LL << 32) - 12345;
+        q.first_race = (1LL << 41) + (1LL << 32) - 12345;  // choose_plans() begins at 2^41
         q.seed = 0x123456789abcdef0ull;
         return q;
     }());

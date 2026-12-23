@@ -1,6 +1,7 @@
 #include "f1/live_page.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "f1/choice.h"
 #include "f1/engine.h"
 #include "f1/race_file.h"
 #include "httplib.h"
@@ -168,6 +170,7 @@ struct Situation {
     std::string key;  // of the request
     std::string race;
     Snapshot now;
+    std::map<std::array<int, 3>, Candidates> plans;  // that were chosen so far, by car, compound and goal
 };
 
 }  // namespace
@@ -194,7 +197,7 @@ struct LivePage::Impl {
         return loaded[name] = load_race(find_race(name));
     }
 
-    const Situation& situation(const httplib::Request& request) {
+    Situation& situation(const httplib::Request& request) {
         const std::string race = text_param(request, "race");
         const std::string neutral = text_param(request, "neutral");
         const int lap = static_cast<int>(number_param(request, "lap", 0, kMaxLaps));
@@ -211,7 +214,7 @@ struct LivePage::Impl {
         if (it == file.after_lap.end()) {
             throw BadRequest(race + " has no state after lap " + std::to_string(lap));
         }
-        Situation s = {key, race, it->second};
+        Situation s = {key, race, it->second, {}};
         Race& r = s.now.race;
         for (int& ms : r.tyre_wear_ms) {
             ms = std::min(static_cast<int>(std::lround(ms * wear / 100.0)), 255);
@@ -324,7 +327,7 @@ struct LivePage::Impl {
     }
 
     std::string run(const httplib::Request& request) {
-        const Situation& s = situation(request);
+        Situation& s = situation(request);
         Query q;
         q.race = s.now.race;
         q.focus = s.now.car(text_param(request, "car"));
@@ -339,7 +342,16 @@ struct LivePage::Impl {
         if (engine == nullptr) {
             throw BadRequest("no engine called " + text_param(request, "engine"));
         }
-        q.plans = candidate_plans(s.now, q.focus, compound);
+        const int goal = parse_goal(text_param(request, "goal"));
+        if (goal < 0) {
+            throw BadRequest("goal must be win, podium, top10, place or auto");
+        }
+        const std::array<int, 3> asked = {q.focus, compound, goal};
+        auto known = s.plans.find(asked);
+        if (known == s.plans.end()) {
+            known = s.plans.emplace(asked, choose_plans(s.now, q.focus, compound, static_cast<Goal>(goal))).first;
+        }
+        q.plans = known->second.plans;
         if (q.plans.empty()) {
             throw BadRequest("no legal plan is left with these tyres");
         }
@@ -348,7 +360,8 @@ struct LivePage::Impl {
         const Result result = engine->run(q);
 
         Json json;
-        json.open('{').field("ms", result.elapsed_ms).field("races", q.races).key("plans").open('[');
+        json.open('{').field("ms", result.elapsed_ms).field("races", q.races).field("goal", to_string(known->second.goal));
+        json.key("plans").open('[');
         uint64_t checksum = 0;
         for (std::size_t k = 0; k < q.plans.size(); ++k) {
             const Tally& t = result.plans[k];

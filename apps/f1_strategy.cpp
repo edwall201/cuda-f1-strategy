@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "cli.h"
+#include "f1/choice.h"
 #include "f1/engine.h"
 #include "f1/race_file.h"
 #include "f1/stats.h"
@@ -22,6 +23,7 @@ struct Options {
     std::string race = "2024_spain";
     std::string car = "NOR";
     std::string tyre;  // the planner's choice
+    int goal = f1::kWithinReach;
     std::string engine;  // the fastest
     int lap = 0;  // the first that the file has
     long long races = 1 << 16;
@@ -38,6 +40,8 @@ void print_usage(const char* prog) {
         "  --lap L         the race so far: L laps (default: the first that the file has)\n"
         "  --car CODE      whose stop (default NOR)\n"
         "  --tyre T        SOFT, MEDIUM or HARD to change to (default: the planner's choice)\n"
+        "  --goal G        win, podium, top10 or place: what decides how many stops follow (default: the first of\n"
+        "                  these that is within reach)\n"
         "  --races N       simulated races per plan, e.g. 65536 or 2^20 (default 2^16)\n"
         "  --sc, --vsc     a safety car or virtual safety car comes out now\n"
         "  --engine NAME   see --list (default: the last one in the list)\n"
@@ -73,6 +77,12 @@ Options parse_args(int argc, char** argv) {
             o.car = value();
         } else if (arg == "--tyre") {
             o.tyre = value();
+        } else if (arg == "--goal") {
+            const std::string name = value();
+            o.goal = f1::parse_goal(name);
+            if (o.goal < 0) {
+                fail("unknown goal " + name);
+            }
         } else if (arg == "--races") {
             o.races = parse_count(value());
         } else if (arg == "--sc") {
@@ -169,7 +179,8 @@ int run(const Options& o) {
     f1::Query q;
     q.race = s.race;
     q.focus = car;
-    q.plans = f1::candidate_plans(s, car, compound);
+    const f1::Candidates chosen = f1::choose_plans(s, car, compound, static_cast<f1::Goal>(o.goal));
+    q.plans = chosen.plans;
     q.races = o.races;
     q.seed = o.seed;
     if (q.plans.empty()) {
@@ -181,12 +192,14 @@ int run(const Options& o) {
                 f1::to_string(static_cast<f1::Compound>(now.compound)), now.age,
                 f1::to_string(static_cast<f1::Compound>(compound)), o.races, engine->name.c_str(), r.elapsed_ms);
     const int first_lap = q.plans[0].stops[0].lap;
-    std::printf("stop on      win   podium   mean   against %s\n",
+    std::printf("stop on      win   podium   top 10   mean   against %s\n",
                 first_lap == f1::kNoStop ? "no stop" : ("stopping on lap " + std::to_string(first_lap)).c_str());
-    std::printf("               %%        %%  place   win, %% points       places         then\n");
+    std::printf("               %%        %%        %%  place   win, %% points       places         then\n");
+    const char* const mark[] = {"   <- best for a win", "   <- best for the podium", "   <- best for the top 10",
+                                "   <- best mean place"};
     std::size_t best = 0;
     for (std::size_t k = 0; k < q.plans.size(); ++k) {
-        if (f1::mean_position(r.plans[k], o.races).value < f1::mean_position(r.plans[best], o.races).value) {
+        if (f1::score(r.plans[k], o.races, chosen.goal) > f1::score(r.plans[best], o.races, chosen.goal)) {
             best = k;
         }
     }
@@ -195,11 +208,12 @@ int run(const Options& o) {
         const f1::Estimate win = f1::win_gain(t, o.races);
         const f1::Estimate places = f1::places_gain(t, o.races);
         const int lap = q.plans[k].stops[0].lap;
-        std::printf("%-7s %8.2f %8.2f %6.2f   %+6.2f +- %.2f   %+6.3f +- %.3f   %s%s\n",
+        std::printf("%-7s %8.2f %8.2f %8.2f %6.2f   %+6.2f +- %.2f   %+6.3f +- %.3f   %s%s\n",
                     lap == f1::kNoStop ? "never" : ("lap " + std::to_string(lap)).c_str(),
                     100.0 * f1::chance_of_top(t, o.races, 1).value, 100.0 * f1::chance_of_top(t, o.races, 3).value,
-                    f1::mean_position(t, o.races).value, 100.0 * win.value, 100.0 * win.std_error, places.value,
-                    places.std_error, describe(q.plans[k], 1).c_str(), k == best ? "   <- best mean place" : "");
+                    100.0 * f1::chance_of_top(t, o.races, 10).value, f1::mean_position(t, o.races).value, 100.0 * win.value,
+                    100.0 * win.std_error, places.value, places.std_error, describe(q.plans[k], 1).c_str(),
+                    k == best ? mark[chosen.goal] : "");
     }
     return EXIT_SUCCESS;
 }

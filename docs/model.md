@@ -76,6 +76,20 @@ to choose *k* stops falls with the extra time of that plan. Teams stop less ofte
 cost 9 s more at half distance (−10 s at the start, +28 s at the end), and 11 s of extra time make a plan *e* times less
 likely.
 
+### The plans that are compared
+
+They differ in the lap of the next stop. What follows it is up to the simulator. For no, one and two more stops, the
+planner finds the laps and tyres that are the fastest alone on the track. How many stops it should be depends on the
+traffic, so all three are tried in 4,096 races, and the one that is best for the goal is kept: the chance to win, to be on
+the podium or in the top 10, or the mean place. These are not the races of the result, because a plan looks better than it
+is in the races that chose it.
+
+To see what this is worth, every way on was simulated 32,768 times in 2,920 situations: 73 races after 15, 30, 50 and 70%
+of the distance, with and without a safety car, for five cars each. If the planner chose the number of stops too, as it
+does for the rivals, that would cost more than half a percentage point on 2.6% of the laps, and up to 40 points. The number
+that did best in the trial does so on 0.04%, and costs 1.2 points at most. Where the two differ, the trial has fewer stops
+in three of four cases: a car that is alone on the track loses no place by a stop.
+
 ### Constants
 
 These come from the 2023 season (17 races). Their *values* do not use any later race. The *form* of some rules, such as
