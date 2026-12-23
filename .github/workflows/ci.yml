@@ -1,0 +1,73 @@
+# Builds everything and runs the tests that need no GPU. GitHub's runners have none, so the CUDA job compiles the
+# kernels but does not run them: run scripts/build.ps1 (or ctest) on a machine with an NVIDIA GPU for those tests.
+name: CI
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**.md', 'docs/**', 'results/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'results/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows, MSVC, with the calibration
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Python packages
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --quiet -r calibrate\requirements.txt
+      - name: Configure, build and test
+        run: .\scripts\build.ps1 -CpuOnly
+
+  linux-sanitizers:
+    name: Linux, GCC, address and undefined behavior sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DF1_ENABLE_CUDA=OFF
+          -DCMAKE_CXX_FLAGS="-Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --exclude-regex exact --parallel 4
+      - name: Test the engines against the reference, with fewer races
+        run: ./build/test_exact --quick
+
+  linux-cuda:
+    name: Linux, GCC and nvcc (kernels compiled, not run)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CUDA: 12-5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the CUDA compiler
+        run: |
+          repo=https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64
+          key=/usr/share/keyrings/cuda-archive-keyring.gpg
+          sudo curl -fsSL "$repo/cuda-archive-keyring.gpg" -o "$key"
+          echo "deb [signed-by=$key] $repo/ /" | sudo tee /etc/apt/sources.list.d/cuda.list
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends cuda-nvcc-$CUDA cuda-cudart-dev-$CUDA
+          echo "/usr/local/cuda-${CUDA/-/.}/bin" >> "$GITHUB_PATH"
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Test (on the CPU engines)
+        run: ctest --test-dir build --output-on-failure --parallel 4

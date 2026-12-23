@@ -58,6 +58,15 @@ public:
         return text;
     }
 
+    // "lap compound lap compound ...", with -1 for a compound that there is not.
+    std::vector<Stop> stops() {
+        std::vector<Stop> out;
+        for (std::string lap; in_ >> lap;) {
+            out.push_back({static_cast<int>(std::lround(number(lap))), parse_compound(word())});
+        }
+        return out;
+    }
+
     // "a:b c:d ..."
     std::vector<std::pair<double, double>> pairs() {
         std::vector<std::pair<double, double>> out;
@@ -244,6 +253,9 @@ RaceFile read_race(std::istream& in, const std::string& path) {
     std::string where;
     for (std::string text; std::getline(in, text);) {
         ++number;
+        if (!text.empty() && text.back() == '\r') {  // a file from Windows on another system
+            text.pop_back();
+        }
         text = text.substr(0, text.find('#'));
         if (text.find_first_not_of(" \t\r") == std::string::npos) {
             continue;
@@ -273,10 +285,7 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             car.code = line.word();
             const std::string place = line.word();
             car.place = place == "out" ? 0 : static_cast<int>(std::lround(line.number(place)));
-            std::istringstream stops(line.rest());
-            for (std::string lap, name; stops >> lap >> name;) {
-                car.stops.push_back({static_cast<int>(std::lround(line.number(lap))), parse_compound(name)});
-            }
+            car.stops = line.stops();
             file.raced.push_back(std::move(car));
         } else if (key == "stop_cost") {
             (current != nullptr ? current : &common)->stop_cost_ms = line.integer();
@@ -380,17 +389,13 @@ RaceFile read_race(std::istream& in, const std::string& path) {
                 line.fail("no car " + code + " above this line");
             }
             current->given_plan[static_cast<std::size_t>(c)] = true;
-            std::istringstream stops(line.rest());
-            std::string lap;
-            std::string name;
-            Plan plan;
-            for (int k = 0; stops >> lap >> name; ++k) {
-                const int compound = parse_compound(name);
-                if (k == kMaxStops || compound < 0) {
-                    line.fail("expected up to three times a lap and a compound");
-                }
-                plan.stops[k] = {static_cast<int>(std::lround(line.number(lap))), compound};
+            const std::vector<Stop> stops = line.stops();
+            const bool known = std::all_of(stops.begin(), stops.end(), [](const Stop& stop) { return stop.compound >= 0; });
+            if (stops.size() > kMaxStops || !known) {
+                line.fail("expected up to three times a lap and a compound");
             }
+            Plan plan;
+            std::copy(stops.begin(), stops.end(), plan.stops);
             race.cars[c].follow(plan);
         } else {
             line.fail("unknown item " + key);

@@ -3,6 +3,7 @@
 //   f1_bench --engines gpu_v0,gpu_v1 --races 2^16 --rounds 15 --csv results/bench.csv
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -39,7 +40,7 @@ void print_usage(const char* prog) {
         "\n"
         "  --race NAME, --lap L, --car CODE   the question (default 2024_spain, 17, NOR): a stop on any lap to come\n"
         "  --plans K         only the first K of its plans\n"
-        "  --engines A,B     which engines (default: all)\n"
+        "  --engines A,B     which engines (default: all); A@N gives this one N races\n"
         "  --races N         races per plan (default 2^16)\n"
         "  --rounds R        times that each engine runs, in turn with the others (default 5)\n"
         "  --warmup W        rounds before that, not counted (default 1)\n"
@@ -92,13 +93,20 @@ Options parse_args(int argc, char** argv) {
     return o;
 }
 
-// The standard error of the difference in the chance to win between a plan and the first one: the median plan's.
-double typical_error(const f1::Result& r, long long races) {
+// An engine, how many races it gets, and how long it took for them in each round.
+struct Entry {
+    const f1::Engine* engine;
+    long long races;
+    std::vector<double> ms = {};
+};
+
+// The standard deviation, over the races, of what a plan wins or loses against the first one: the median plan's.
+double typical_spread(const f1::Result& r, long long races) {
     std::vector<double> errors;
     for (std::size_t k = 1; k < r.plans.size(); ++k) {
         errors.push_back(f1::win_gain(r.plans[k], races).std_error);
     }
-    return errors.empty() ? 0.0 : median(errors);
+    return errors.empty() ? 0.0 : median(errors) * std::sqrt(static_cast<double>(races));
 }
 
 int run(const Options& o) {
@@ -119,36 +127,35 @@ int run(const Options& o) {
     if (o.plans > 0 && static_cast<std::size_t>(o.plans) < q.plans.size()) {
         q.plans.resize(static_cast<std::size_t>(o.plans));
     }
-    q.races = o.races;
     q.races_per_launch = o.races_per_launch;
     if (o.threads_per_block > 0) {
         q.threads_per_block = o.threads_per_block;
     }
 
-    std::vector<const f1::Engine*> engines;
+    std::vector<Entry> entries;
     if (o.engines.empty()) {
         for (const f1::Engine& e : f1::engines()) {
-            engines.push_back(&e);
+            entries.push_back({&e, o.races});
         }
     }
     for (const std::string& name : o.engines) {
-        const f1::Engine* e = f1::find_engine(name);
+        const std::size_t at = name.find('@');
+        const f1::Engine* e = f1::find_engine(name.substr(0, at));
         if (e == nullptr) {
-            fail("no engine " + name + " here");
+            fail("no engine " + name.substr(0, at) + " here");
         }
-        engines.push_back(e);
+        entries.push_back({e, at == std::string::npos ? o.races : parse_count(name.substr(at + 1))});
     }
 
-    const long long races = q.races * static_cast<long long>(q.plans.size());
     const int laps = s.race.laps - s.race.lap;
-    std::printf("%s, %s after lap %d: %d cars, %d laps to go, %zu plans x %lld races", file.name.c_str(), o.car.c_str(),
-                o.lap, s.race.num_cars, laps, q.plans.size(), q.races);
+    std::printf("%s, %s after lap %d: %d cars, %d laps to go, %zu plans", file.name.c_str(), o.car.c_str(), o.lap,
+                s.race.num_cars, laps, q.plans.size());
 #if defined(F1_HAS_CUDA)
     std::printf(", on a %s", f1::gpu_available() ? f1::gpu_name().c_str() : "computer without a GPU");
 #endif
     std::printf("\n\n");
-    std::vector<std::vector<double>> times(engines.size());
-    double error = 0.0;
+    double spread = 0.0;  // from the engine with the most races
+    long long most = 0;
     std::ofstream csv;
     if (!o.csv.empty()) {
         const bool is_new = !std::ifstream(o.csv).good();
@@ -161,29 +168,35 @@ int run(const Options& o) {
         }
     }
     for (int round = -o.warmup; round < o.rounds; ++round) {
-        for (std::size_t k = 0; k < engines.size(); ++k) {
+        for (std::size_t k = 0; k < entries.size(); ++k) {
             // Each round starts with another engine, so that none always runs on the warmest GPU.
-            const std::size_t e = (k + static_cast<std::size_t>(round + o.warmup)) % engines.size();
-            const f1::Result r = engines[e]->run(q);
+            Entry& e = entries[(k + static_cast<std::size_t>(round + o.warmup)) % entries.size()];
+            q.races = e.races;
+            const f1::Result r = e.engine->run(q);
             if (round < 0) {
                 continue;
             }
-            times[e].push_back(r.elapsed_ms);
-            error = typical_error(r, q.races);
+            e.ms.push_back(r.elapsed_ms);
+            if (e.races > most) {
+                most = e.races;
+                spread = typical_spread(r, e.races);
+            }
             if (csv.is_open()) {
-                csv << engines[e]->name << ',' << file.name << ',' << o.lap << ',' << o.car << ',' << q.plans.size() << ','
+                csv << e.engine->name << ',' << file.name << ',' << o.lap << ',' << o.car << ',' << q.plans.size() << ','
                     << q.races << ',' << laps << ',' << round << ',' << r.elapsed_ms << '\n';
             }
         }
     }
 
-    std::printf("engine            ms   (fastest - slowest)   M races/s   ns per car and lap   ms to +-0.1 %% points\n");
-    for (std::size_t e = 0; e < engines.size(); ++e) {
-        const double ms = median(times[e]);
-        const auto range = std::minmax_element(times[e].begin(), times[e].end());
-        std::printf("%-10s %9.2f   (%.2f - %.2f)   %9.3f   %18.4f   %12.1f\n", engines[e]->name.c_str(), ms, *range.first,
-                    *range.second, static_cast<double>(races) / ms / 1000.0,
-                    1e6 * ms / (static_cast<double>(races) * laps * s.race.num_cars), ms * (error / 0.001) * (error / 0.001));
+    std::printf("engine     races per plan        ms   (fastest - slowest)   M races/s   ns per car and lap   ms to +-0.1 %% points\n");
+    for (const Entry& e : entries) {
+        const double ms = median(e.ms);
+        const auto range = std::minmax_element(e.ms.begin(), e.ms.end());
+        const double races = static_cast<double>(e.races) * static_cast<double>(q.plans.size());
+        const double needed = (spread / 0.001) * (spread / 0.001);  // races per plan, for a standard error of 0.1 points
+        std::printf("%-10s %14lld %9.2f   (%.2f - %.2f)   %9.3f   %18.4f   %12.1f\n", e.engine->name.c_str(), e.races, ms,
+                    *range.first, *range.second, races / ms / 1000.0, 1e6 * ms / (races * laps * s.race.num_cars),
+                    ms * needed / static_cast<double>(e.races));
     }
     return EXIT_SUCCESS;
 }

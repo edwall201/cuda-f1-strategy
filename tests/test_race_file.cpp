@@ -50,6 +50,9 @@ tyre HARD 400 40 40
 car NOR 1600 S 11 1 -200 90
 car VER 0 M 5 2 -100 80
 stops VER 20 HARD 30 SOFT
+raced NOR 2 23 MEDIUM 37 S
+raced VER out
+raced SAR 3 5 UNKNOWN
 )";
 
 f1::RaceFile read(const std::string& text) {
@@ -125,8 +128,29 @@ void test_later_lap() {
     expect(first.race.cars[0].plan_end[0] == 0, "the planner makes up for the others");
 }
 
+void test_what_happened() {
+    std::printf("What happened in the race\n");
+    const auto raced = read(kFile).raced;
+    expect(raced.size() == 3 && raced[0].code == "NOR" && raced[0].place == 2 && raced[0].stops.size() == 2 &&
+               raced[0].stops[1].lap == 37 && raced[0].stops[1].compound == f1::kSoft,
+           "the place and the stops");
+    expect(raced.size() == 3 && raced[1].place == 0 && raced[1].stops.empty() && raced[2].stops.size() == 1 &&
+               raced[2].stops[0].compound == -1,
+           "a car that did not finish, and tyres that nobody knows");
+
+    std::string windows;
+    for (const char* c = kFile; *c != '\0'; ++c) {
+        windows += *c == '\n' ? "\r\n" : std::string(1, *c);
+    }
+    const f1::RaceFile file = read(windows);
+    expect(file.title == "A Race for Testing" && file.after_lap.size() == 2 && file.raced.size() == 3, "line ends from Windows");
+}
+
 void test_mistakes() {
     std::printf("Mistakes\n");
+    expect(error_of(with("30 SOFT", "30")) == "test:39: the line ends too early", "a stop without tyres");
+    expect(error_of(with("30 SOFT", "30 WET")) == "test:39: expected up to three times a lap and a compound",
+           "a stop for tyres that the simulator does not have");
     expect(error_of(with("tyre SOFT 0", "tyre SOFTER 0")) == "test:23: unknown compound SOFTER", "an unknown compound");
     expect(error_of(with("car NOR 1500", "car NOR fast")) == "test:26: not a number: fast", "a word for a number");
     expect(error_of(with("spans 500 200 300", "spans 500 200")) == "test:17: the line ends too early", "a missing number");
@@ -180,5 +204,5 @@ void test_candidates() {
 }  // namespace
 
 int main() {
-    return testing::run_all(test_values, test_tables, test_later_lap, test_mistakes, test_last_laps, test_candidates);
+    return testing::run_all(test_values, test_tables, test_later_lap, test_what_happened, test_mistakes, test_last_laps, test_candidates);
 }

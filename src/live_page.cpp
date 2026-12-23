@@ -144,6 +144,9 @@ std::map<std::string, Listed> list_races() {
             Listed& race = races[name];
             std::ifstream in(entry.path());
             for (std::string line; std::getline(in, line);) {
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
                 const auto is = [&](const char* key) { return line.rfind(key, 0) == 0; };
                 if (is("title ")) {
                     race.title = line.substr(6);
