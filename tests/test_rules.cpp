@@ -19,7 +19,7 @@ namespace {
 f1::Query one_plan(const f1::Race& race, const f1::Plan& plan = {}) {
     f1::Query q;
     q.race = race;
-    q.plans = {plan};
+    q.plans.assign(1, plan);
     return q;
 }
 
