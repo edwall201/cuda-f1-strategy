@@ -46,8 +46,13 @@ if ($Clean -and (Test-Path $build)) {
     Remove-Item -Recurse -Force $build
 }
 
-$cuda = if ($CpuOnly) { @('-DF1_ENABLE_CUDA=OFF') } else { @('-DF1_ENABLE_CUDA=ON', "-DCMAKE_CUDA_ARCHITECTURES=$CudaArch") }
-cmake -S $root -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Config" @cuda
+$options = @("-DCMAKE_BUILD_TYPE=$Config")
+if ($CpuOnly) {
+    $options += '-DF1_ENABLE_CUDA=OFF'
+} else {
+    $options += '-DF1_ENABLE_CUDA=ON', "-DCMAKE_CUDA_ARCHITECTURES=$CudaArch"
+}
+cmake -S $root -B $build -G Ninja @options
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 cmake --build $build
