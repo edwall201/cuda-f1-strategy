@@ -51,6 +51,7 @@ const std::vector<Engine>& engines() {
                 {"gpu_v1", "a car in 16 bytes, one pass per lap", true, run_gpu_v1},
                 {"gpu_v2", "the running order in registers", true, run_gpu_v2},
                 {"gpu_v3", "tables in shared memory", true, run_gpu_v3},
+                {"gpu_warp", "a warp runs one race, its lanes the cars", true, run_gpu_warp},
                 {"gpu_v4", "a warp runs one race, its lanes the plans", true, run_gpu_v4},
                 {"gpu_v5", "less arithmetic per car", true, run_gpu_v5},
             };
