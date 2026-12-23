@@ -34,6 +34,21 @@ target_include_directories(f1_core PUBLIC include)
 target_compile_definitions(f1_core PRIVATE F1_RACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/races")
 target_link_libraries(f1_core PUBLIC OpenMP::OpenMP_CXX PRIVATE f1_warnings)
 
+# The vectorized CPU engines. Each instruction set has a file of its own, which only runs on a CPU that has it.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+  target_sources(f1_core PRIVATE src/cpu/cpu_simd.cpp src/cpu/cpu_avx2.cpp src/cpu/cpu_avx512.cpp)
+  target_compile_definitions(f1_core PUBLIC F1_HAS_SIMD)
+  if(MSVC)
+    set(F1_AVX2_FLAGS /arch:AVX2)
+    set(F1_AVX512_FLAGS /arch:AVX512)
+  else()
+    set(F1_AVX2_FLAGS -mavx2)
+    set(F1_AVX512_FLAGS -mavx512f -mavx512cd -mavx512bw -mavx512dq -mavx512vl)
+  endif()
+  set_source_files_properties(src/cpu/cpu_avx2.cpp PROPERTIES COMPILE_OPTIONS "${F1_AVX2_FLAGS}")
+  set_source_files_properties(src/cpu/cpu_avx512.cpp PROPERTIES COMPILE_OPTIONS "${F1_AVX512_FLAGS}")
+endif()
+
 if(F1_ENABLE_CUDA)
   if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
     set(CMAKE_CUDA_ARCHITECTURES 86)  # RTX 30 series
