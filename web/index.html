@@ -644,12 +644,17 @@ function view() {
   bestStop = lapOf(plans[best]);
   const k = want.stop === null ? best : nearest(plans, want.stop);  // unless the user has chosen a lap, the best one is
   // The laps around the best one that are as good. If the next one is among them, that is the advice. While the numbers settle,
-  // a lap is as good until it is clearly worse, or the verdict would change back and forth.
-  const least = small(goal) + (finished(shown.total) ? 0 : all[best].error);
-  let from = best, to = best;
-  while (from > 0 && all[best].gain - all[from - 1].gain < least) --from;
-  while (to + 1 < plans.length && lapOf(plans[to + 1]) < Infinity && all[best].gain - all[to + 1].gain < least) ++to;
-  const v = {goal, plans, all, best, from, to, advice: from === 0 ? 0 : best, k, state: shown.state, code: shown.question.car, races: shown.total.races};
+  // a lap is as good until it is clearly worse, or the verdict would change back and forth. But the page only names laps whose
+  // numbers are as good.
+  const around = (gain, least) => {
+    let from = best, to = best;
+    while (from > 0 && gain - all[from - 1].gain < least) --from;
+    while (to + 1 < plans.length && lapOf(plans[to + 1]) < Infinity && gain - all[to + 1].gain < least) ++to;
+    return [from, to];
+  };
+  const [from, to] = around(all[best].gain, small(goal) + (finished(shown.total) ? 0 : all[best].error));
+  const most = Math.max(...all.map(m => m.gain)), named = most - all[best].gain < small(goal) ? around(most, small(goal)) : [best, best];
+  const v = {goal, plans, all, best, from, to, named, advice: from === 0 ? 0 : best, k, state: shown.state, code: shown.question.car, races: shown.total.races};
   return Object.assign(v, {sure: plans.length > 1 ? surety(v) : null});
 }
 const nearest = (plans, lap) => plans.reduce((b, plan, k) => Math.abs(Math.min(lapOf(plan), 1000) - Math.min(lap, 1000))
@@ -663,20 +668,21 @@ const shortName = (v, k) => lapName(v, lapOf(v.plans[k]));
 const against = v => isNow(v, 0) ? 'against stopping now' : `against ${shortName(v, 0)}`;
 
 function conclusion(v) {
-  const {goal, all, best, from, to, plans, code} = v, least = small(goal);
+  const {goal, all, best, from, to, named, plans, code} = v, least = small(goal);
   const gains = all.map(m => m.gain), spread = Math.max(...gains) - Math.min(...gains);
   const says = k => `${code} ${goals[goal].tells(text(goal, all[k].value))} ${withStop(v, k)}`;
   if (plans.length === 1) return ['Nothing left to choose.', `${says(0)}.`];
   if (all[best].error > Math.max(least, all[best].gain) && all[best].error > 0) return ['Too few races yet.', `${says(0)} so far, and no lap is clearly better.`];
   if (spread < least) return ['The lap hardly matters.', `${says(0)}, and much the same on any other lap.`];
 
-  const margin = goal === 'place' ? '0.05 places' : 'half a percentage point';
+  const margin = goal === 'place' ? '0.05 places' : 'half a percentage point', [first, last] = named.map(k => lapOf(plans[k]));
   if (from === 0) {
     if (to === 0) return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`, `${says(0)}, and ${text(goal, all[1].value)} ${lapOf(plans[1]) < Infinity ? 'one lap later' : 'without a stop'}.`];
     return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`,
-            `${says(0)}, and no later lap is clearly better. Up to lap ${lapOf(plans[to])}, all are within ${margin} of the best.`];
+            `${says(0)}, and no later lap is clearly better.${named[0] === 0 && named[1] > 0 ? ` Up to lap ${last}, all are within ${margin} of the best.` : ''}`];
   }
-  const range = to > from ? ` Laps ${lapOf(plans[from])} to ${lapOf(plans[to])} are within ${margin} of the best.` : '';
+  const range = first === last ? '' : last === Infinity ? ` A stop from lap ${first} on costs less than ${margin}.`
+    : ` Laps ${first} to ${last} are within ${margin} of the best.`;
   return [lapOf(plans[best]) === Infinity ? 'Stay out to the end.' : `Stay out until lap ${lapOf(plans[best])}.`,
           `${says(best)}, and ${text(goal, all[0].value)} ${withStop(v, 0)}.${range}`];
 }

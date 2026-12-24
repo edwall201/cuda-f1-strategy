@@ -53,7 +53,7 @@ async function open(question, { at = address, ...options } = {}) {
   }
   await page.route(at, async route => {
     const answer = await route.fetch(), text = await answer.text();
-    const body = text.replace(/(const (?:MOST|CASE)_RACES) = [^;]+/g, `$1 = ${RACES}`);
+    const body = text.replace(/const ((?:MOST|CASE)_RACES) = [^;]+/g, `let $1 = ${RACES}`);
     await route.fulfill({ response: answer, body });
   });
   await page.goto(`${at}#race=2024_spain&lap=17&${question}`);
@@ -122,8 +122,25 @@ async function saysWhatTheCommandLineSays() {
     const [from, to] = (why.match(words) ?? []).slice(1).map(lap => Number(lap) || rows[0][0]);
     expect(from < to && rows.filter(([lap]) => lap >= from && lap <= to).every(good) && !rows.filter(([lap]) => lap === from - 1 || lap === to + 1).some(good),
       `the laps that it calls as good are, and no more: ${from} to ${to}`, `${why} ${JSON.stringify(rows.filter(good).map(([lap]) => lap))}`);
+    const before = await page.evaluate(() => {  // the same numbers, if there were more to come
+      MOST_RACES *= 2;
+      const [, why] = conclusion(view());
+      MOST_RACES /= 2;
+      return why;
+    });
+    const sentence = why => why.match(words)?.[0];
+    expect(sentence(before) === undefined || sentence(before) === sentence(why), 'and no others while the numbers settle', before);
     await page.close();
   }
+
+  const late = await settled(await open('car=VER&goal=win')), [verdict, why] = await late.evaluate(() => {
+    const {plans, races} = shown.total;  // as if every lap that the stop comes later were worth 0.4 points
+    plans.forEach((plan, k) => plan.finish = plan.finish.map((_, p) => p ? 0 : races * (0.3 + 0.004 * k)));
+    return conclusion(view());
+  });
+  expect(verdict === 'Stay out to the end.' && why.endsWith('. A stop from lap 65 on costs less than half a percentage point.'),
+    'and it has words for no stop at all', `${verdict} ${why}`);
+  await late.close();
 
   const page = await judged(await open('car=NOR&tyre=HARD')), answer = ask('--car', 'NOR', '--tyre', 'HARD', '--wear');
   const [, best, holds] = answer.match(/stop on lap (\d+)\. It holds in (\d+) of 20/);
