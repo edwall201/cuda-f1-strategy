@@ -176,7 +176,7 @@ def has_practice(name):
 
 def long_runs(laps, stints):
     """What the cars did in practice to try the tyres for the race: in each stint the longest row of laps at a steady
-    pace, if it is long enough. Laps in traffic, or at full speed for the starting grid, break a row."""
+    pace, if it is long enough. Laps in traffic, at full speed for the starting grid, or without a time break a row."""
     times = {(l["session_key"], l["driver_number"], l["lap_number"]): l["lap_duration"] for l in laps
              if l["lap_duration"] is not None and not l["is_pit_out_lap"]}
     runs = []
@@ -189,7 +189,8 @@ def long_runs(laps, stints):
             continue
         time = np.array([times[(*car, n)] for n in timed])
         steady = np.abs(time / np.median(time) - 1) < STEADY
-        rows = [list(row) for same, row in itertools.groupby(range(len(timed)), key=lambda i: steady[i]) if same]
+        rows = [list(row) for (same, _), row in itertools.groupby(range(len(timed)), key=lambda i: (steady[i], timed[i] - i))
+                if same]
         row = max(rows, key=len, default=[])
         if len(row) >= LONG_RUN:
             age = (s["tyre_age_at_start"] or 0) + np.array(timed) - s["lap_start"]

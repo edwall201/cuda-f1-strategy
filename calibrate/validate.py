@@ -53,6 +53,12 @@ def finishing_order(r):
 def _override(constants):
     for name, value in constants.items():
         setattr(next(m for m in (fit, model, history) if hasattr(m, name)), name, value)
+    if constants:  # the summaries of the earlier races may depend on them, and those for daily use should stay
+        history.SUMMARIES = history.SUMMARIES.with_name("summaries_set.json")
+
+
+def workers(constants):
+    return concurrent.futures.ProcessPoolExecutor(6, initializer=_override, initargs=(constants,))
 
 
 def names_of(years):
@@ -132,13 +138,13 @@ def _write(job):
     return outcomes(name)
 
 
-def cases(years, constants=None, races=10000, advice=False, known=()):
+def cases(years, constants, races, advice=False, known=()):
     """The outcomes together with the chances that the simulation gave to every finishing position, with hindsight of what
     is `known`. And if asked for, one tuple per piece of advice: (race, in which share of the cases it holds, whether it
     does for the real wear)."""
     names = names_of(years)
     with tempfile.TemporaryDirectory() as folder:
-        with concurrent.futures.ProcessPoolExecutor(6, initializer=_override, initargs=(constants or {},)) as pool:
+        with workers(constants) as pool:
             rows = [row for part in pool.map(_write, [(n, folder, known) for n in names], chunksize=2) for row in part]
         paths = [str(pathlib.Path(folder) / f"{n}.txt") for n in names]
 
@@ -198,8 +204,8 @@ def neighbours(name):
     return pairs
 
 
-def report_neighbours(names):
-    with concurrent.futures.ProcessPoolExecutor(6) as pool:
+def report_neighbours(names, constants):
+    with workers(constants) as pool:
         pairs = np.array([pair for part in pool.map(neighbours, names, chunksize=2) for pair in part])
     # A slow stop says nothing about when to stop.
     normal = np.abs(pairs[:, 2] - pairs[:, 1]) < 8
@@ -230,8 +236,8 @@ def wear_errors(name):
     return rows
 
 
-def report_wear(names):
-    with concurrent.futures.ProcessPoolExecutor(6) as pool:
+def report_wear(names, constants):
+    with workers(constants) as pool:
         rows = np.array([row for part in pool.map(wear_errors, names, chunksize=2) for row in part])
     print("\nThe wear in the rest of the race against the expected one. If the claimed uncertainty is right, 64% are "
           "within one sd of it, and 90% within two\n   known until   races   mean error   typical error   claimed   "
@@ -303,15 +309,16 @@ def main():
     parser.add_argument("--years", nargs=2, type=int, default=(2024, 2100))
     parser.add_argument("--races", type=int, default=10000, help="simulated races per forecast")
     parser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
-                        help="constants of fit.py, model.py or history.py that the forecasts use")
+                        help="other values for constants of fit.py, model.py or history.py")
     parser.add_argument("--advice", action="store_true", help="also compare the advice with its claims, best with a GPU")
     parser.add_argument("--hindsight", action="store_true", help="also repeat the forecasts, knowing how the unknowns turned out")
     args = parser.parse_args()
     constants = {name: eval(value) for name, value in (item.split("=", 1) for item in args.set)}  # noqa: S307
+    _override(constants)
     rows, claims = cases(args.years, constants, args.races, args.advice)
     report(rows, [row for name in names_of((2023, 2023)) for row in outcomes(name)])
-    report_neighbours(names_of(args.years))
-    report_wear(names_of(args.years))
+    report_neighbours(names_of(args.years), constants)
+    report_wear(names_of(args.years), constants)
     if claims:
         report_claims(claims)
     if args.hindsight:

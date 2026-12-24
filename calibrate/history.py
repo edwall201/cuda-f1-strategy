@@ -33,11 +33,12 @@ PASS_ANYWAY = 0.002  # chance per lap, because the car ahead makes a mistake; th
 
 
 def load_summaries():
-    """model.summarize() of every downloaded race, oldest first. They are kept in a file for as long as the code that
-    makes them stays the same, and until practice sessions are there that were not before. Call this before starting
-    worker processes, or each of them will make the file."""
+    """model.summarize() of every downloaded race, oldest first. They are kept in a file for as long as the code and the
+    constants that make them stay the same, and until practice sessions are there that were not before. Call this before
+    starting worker processes, or each of them will make the file."""
     names = rd.names()
-    code = hashlib.sha256(b"".join(pathlib.Path(m.__file__).read_bytes() for m in (model, rd))).hexdigest()
+    constants = repr({name: value for name, value in vars(model).items() if name.isupper()}).encode()
+    code = hashlib.sha256(b"".join(pathlib.Path(m.__file__).read_bytes() for m in (model, rd)) + constants).hexdigest()
     known = {}
     if SUMMARIES.exists():
         kept = json.loads(SUMMARIES.read_text(encoding="utf-8"))

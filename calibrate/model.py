@@ -42,14 +42,15 @@ PASS_NOISE = 0.45  # s; how far the difference between two laps is from the expe
 class Prior:
     pace: np.ndarray  # by car, s per lap
     pace_sd: np.ndarray
-    wear: np.ndarray = dataclasses.field(default_factory=WEAR.copy)
+    # Without history: the constants, as they are when the prior is made. validate.py --set can change them.
+    wear: np.ndarray = dataclasses.field(default_factory=lambda: WEAR.copy())
     wear_cov: np.ndarray = dataclasses.field(default_factory=lambda: 0.030**2 * np.eye(3))
-    offset: np.ndarray = dataclasses.field(default_factory=OFFSET.copy)
+    offset: np.ndarray = dataclasses.field(default_factory=lambda: OFFSET.copy())
     offset_sd: np.ndarray = dataclasses.field(default_factory=lambda: np.full(3, 0.20))
-    trend: float = TREND
+    trend: float = dataclasses.field(default_factory=lambda: TREND)
     trend_sd: float = 0.012
-    sigma: float = SIGMA
-    field_step: float = FIELD_STEP  # with 1 s, only cars that are on the same lap are compared
+    sigma: float = dataclasses.field(default_factory=lambda: SIGMA)
+    field_step: float = dataclasses.field(default_factory=lambda: FIELD_STEP)  # 1 s: compares only cars on the same lap
 
 
 @dataclasses.dataclass

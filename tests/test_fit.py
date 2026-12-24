@@ -25,6 +25,7 @@ from scipy.stats import norm  # noqa: E402
 import history  # noqa: E402
 import model  # noqa: E402
 import race_data as rd  # noqa: E402
+import validate  # noqa: E402
 
 CARS, LAPS = 20, 60
 SIGMA = 0.32  # s
@@ -153,6 +154,7 @@ def test_long_runs():
            "the longest row, if a fast lap comes in between")
     expect(found(run([None, *steady[:5]]), run([None, *steady[:3], 96.0, *steady[:5]], first=20)) == [],
            "nothing that is too short, or that traffic has cut")
+    expect(found(run([None, *steady[:3], None, *steady[3:]])) == [], "nor two short runs with a stop in the garage in between")
     expect(found(run([None, *steady], compound="INTERMEDIATE")) == [], "nothing on tyres for a wet track")
     expect(len(found(run([None, *steady]), run([None, *steady], "SOFT", session=2))) == 2,
            "two sessions with the same lap numbers")
@@ -270,6 +272,20 @@ def test_summaries():
         history.load_summaries()
         history.load_summaries()
         expect(made == ["a", "b", "b"], "and again for a race whose practice sessions came later")
+        with mock.patch.object(model, "TRAFFIC", 1.5):
+            history.load_summaries()
+        expect(made[3:] == ["a", "b"], "or with another value of a constant")
+
+
+def test_set():
+    print("Constants from the command line of validate.py")
+    file = history.SUMMARIES
+    with (mock.patch.object(model, "FIELD_STEP", model.FIELD_STEP), mock.patch.object(model, "WEAR", model.WEAR),
+          mock.patch.object(history, "SUMMARIES", file)):
+        validate._override({"FIELD_STEP": 0.5, "WEAR": 2 * model.WEAR})
+        prior = model.Prior(pace=np.zeros(CARS), pace_sd=np.ones(CARS))
+        expect(prior.field_step == 0.5 and (prior.wear == model.WEAR).all(), "count in the prior")
+        expect(history.SUMMARIES != file, "and get their own summaries")
 
 
 def test_lap_times(races):
@@ -354,6 +370,7 @@ def main():
     test_wear_ahead(spread)
     test_wear_of_the_field(spread)
     test_summaries()
+    test_set()
     test_lap_times(spread)
     test_passing(close)
     test_retirements(spread)
