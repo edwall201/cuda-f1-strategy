@@ -1,0 +1,325 @@
+// The page in a real browser, with the programs that were just built: does it say what f1_strategy says, and does it follow
+// the pointer, the keys, the address and a server that goes away?
+//
+//   npm ci --prefix tests/browser                       once: gets playwright-core, which drives an installed browser
+//   node tests/browser/test_page.mjs build [chrome]     the folder of the programs, and the browser: Edge on Windows
+//
+// It asks only about the race that is in the repository, and the page stops after a few races here. So it needs no GPU.
+
+import { chromium } from 'playwright-core';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import path from 'node:path';
+
+const windows = process.platform === 'win32';
+const [folder = 'build', channel = windows ? 'msedge' : 'chrome'] = process.argv.slice(2);
+const program = name => path.resolve(folder, windows ? `${name}.exe` : name);
+const RACES = 4096;  // for each lap of the stop
+
+let passed = 0, failed = 0;
+function expect(ok, what, seen = '') {
+  console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${what}${ok ? '' : `: ${seen}`}`);
+  ok ? ++passed : ++failed;
+}
+
+// ---------------------------------------------------------------- the server and the browser
+
+async function freePort() {
+  const probe = createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address();
+  probe.close();
+  return port;
+}
+
+async function serve(port) {
+  const server = spawn(program('f1_server'), ['--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await Promise.race([once(server.stdout, 'data'), once(server, 'exit').then(() => { throw new Error('f1_server has stopped'); })]);
+  return server;
+}
+
+const browser = await chromium.launch({ channel });
+const port = await freePort(), server = await serve(port), address = `http://127.0.0.1:${port}/`;
+const complaints = [];  // of the browser
+
+async function open(question, { at = address, ...options } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ...options });
+  if (at === address) {
+    page.on('console', message => { if (message.type() === 'error') complaints.push(message.text()); });
+    page.on('pageerror', error => complaints.push(error.message));
+  }
+  await page.route(at, async route => {
+    const answer = await route.fetch(), text = await answer.text();
+    const body = text.replace(/(const (?:MOST|CASE)_RACES) = [^;]+/g, `$1 = ${RACES}`);
+    await route.fulfill({ response: answer, body });
+  });
+  await page.goto(`${at}#race=2024_spain&lap=17&${question}`);
+  return page;
+}
+
+const frame = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+// Until the page shows the full answer to what its controls ask.
+async function settled(page) {
+  await page.waitForFunction(() => shown && finished(shown.total) && stateKey === JSON.stringify(situation())
+    && totalKey === JSON.stringify(shown.question) && shown.question.car === want.car && shown.question.engine === want.engine
+    && shown.question.goal === (want.goal ?? 'auto') && [null, shown.question.compound].includes(want.tyre));
+  await frame(page);
+  return page;
+}
+
+// And until it says whether the advice holds for other tyre wear.
+async function judged(page) {
+  await settled(page);
+  await page.waitForFunction(() => document.querySelectorAll('#wears circle').length > 0 && !document.querySelector('.sure.stale'));
+  return page;
+}
+
+const text = (page, selector) => page.locator(selector).first().innerText();
+const choose = (page, control, words) => page.locator(`#${control} label`, { hasText: words }).click();
+
+// ---------------------------------------------------------------- the parts
+
+const ask = (...options) => execFileSync(program('f1_strategy'), ['--lap', '17', '--races', String(RACES), ...options], { encoding: 'utf8' });
+
+// [the lap, the numbers in the row, the stops that follow] for each lap of the stop: as printed, and as in the table.
+const numbers = words => (words.match(/[+−-]?\d+(\.\d+)?/g) ?? []).map(n => Number(n.replace('−', '-')));
+const later = words => (words.match(/\d+ [SMH]\b/g) ?? []).join();
+const printed = answer => answer.split('\n').filter(line => /^(lap|never) /.test(line)).map(line => {
+  const [lap, win, podium, top10, place, gain, error, places, placesError] = numbers(line.replace(/^never/, 'lap 0'));
+  return [lap, [win, podium, top10, place, gain, 2 * error, places, 2 * placesError], later(line)];
+});
+async function table(page) {
+  if (!await page.evaluate(() => document.getElementById('numbers').open)) await page.locator('#numbers summary').click();
+  await page.waitForFunction(() => document.querySelector('#tables tr'));
+  await frame(page);
+  const rows = await page.locator('#tables table').first().locator('tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell =>
+    cell.textContent.replace(/soft|medium|hard/g, '').replace(/\s+/g, ' '))));
+  return rows.map(([lap, ...cells]) => [numbers(lap)[0] ?? 0, numbers(cells.slice(0, -1).join(' ')), later(cells.at(-1))]);
+}
+
+async function saysWhatTheCommandLineSays() {
+  console.log('The numbers');
+  for (const [question, options] of [['car=NOR&tyre=HARD', '--car NOR --tyre HARD'], ['car=HAM&tyre=HARD&track=sc&goal=podium', '--car HAM --tyre HARD --sc --goal podium'],
+    ['car=ALB&tyre=MEDIUM&track=vsc&goal=place', '--car ALB --tyre MEDIUM --vsc --goal place']]) {
+    const page = await settled(await open(question)), rows = await table(page), lines = printed(ask(...options.split(' ')));
+    const near = (a, b) => Math.abs(a - b) < (Math.abs(b) < 40 && String(a).length > 5 ? 0.011 : 0.016);
+    const wrong = lines.filter(([lap, values, stops], i) => {
+      const [itsLap, itsValues, itsStops] = rows[i] ?? [];
+      return itsLap !== lap || itsStops !== stops || itsValues.length !== (i ? 8 : 4) || !itsValues.every((v, k) => near(v, values[k]));
+    });
+    expect(lines.length > 40 && rows.length === lines.length && wrong.length === 0, `as in f1_strategy ${options}`, `${rows.length} rows, ${lines.length} lines; ${JSON.stringify(wrong[0])}`);
+    await page.close();
+  }
+
+  const page = await judged(await open('car=NOR&tyre=HARD')), answer = ask('--car', 'NOR', '--tyre', 'HARD', '--wear');
+  const [, best, holds] = answer.match(/stop on lap (\d+)\. It holds in (\d+) of 20/);
+  expect(await text(page, '#verdict') === `Stay out until lap ${best}.`, 'the same advice', await text(page, '#verdict'));
+  const dots = await page.locator('#wears circle').evaluateAll(dots => dots.map(dot => dot.getAttribute('fill') === 'var(--chosen)'));
+  expect(dots.length === 20 && dots.filter(Boolean).length === Number(holds) && (await text(page, '#sure-text')).includes(`holds in ${holds} of 20`),
+    'which holds for the wear in as many of the 20 cases', `${dots.filter(Boolean).length} of ${dots.length}, not ${holds}: ${await text(page, '#sure-text')}`);
+  await page.close();
+}
+
+async function movesTheStop() {
+  console.log('The lap of the stop');
+  const page = await judged(await open('car=NOR'));
+  let asked = 0;
+  page.on('request', () => ++asked);
+  const plot = await page.locator('#curve svg').boundingBox(), titles = new Set(), values = new Set();
+  await page.mouse.move(plot.x + 150, plot.y + 120);
+  await page.mouse.down();
+  for (let x = 150; x <= 600; x += 30) {
+    await page.mouse.move(plot.x + x, plot.y + 120);
+    await frame(page);
+    titles.add(await text(page, '#choice-title'));
+    values.add(await text(page, '#hero'));
+  }
+  await page.mouse.up();
+  expect(titles.size === 16 && values.size > 12, 'the lap and its chance follow the pointer', `${titles.size} laps, ${values.size} values`);
+  await page.mouse.click(plot.x + await page.evaluate(() => curve.x(40)), plot.y + 120);
+  await frame(page);
+  expect(await text(page, '#choice-title') === 'Stop on lap 40', 'a click chooses the lap under it', await text(page, '#choice-title'));
+  expect(asked === 0, 'without a word from the server', `${asked} requests`);
+  await page.locator('#stop').focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  await frame(page);
+  expect(await text(page, '#choice-title') === 'Stop on lap 19', 'the arrow keys move it by a lap', await text(page, '#choice-title'));
+  await page.keyboard.press('End');
+  await frame(page);
+  expect(await text(page, '#choice-title') === 'Stop on lap 65', 'as far as the last lap but one', await text(page, '#choice-title'));
+  await page.close();
+}
+
+async function answersTheLastQuestion() {
+  console.log('The controls');
+  const page = await settled(await open('car=NOR'));
+  await page.route('**/api/run*', async route => {  // a slow server
+    await new Promise(done => setTimeout(done, 100));
+    await route.continue().catch(() => {});
+  });
+  await page.locator('#car').selectOption('HAM');
+  await page.locator('#car').selectOption('VER');
+  await choose(page, 'track', /^Safety car/);
+  await choose(page, 'tyre', 'Medium');
+  await choose(page, 'goal', 'Podium');
+  await page.unroute('**/api/run*');
+  await settled(page);
+  const rows = JSON.stringify((await table(page)).map(([lap, [win, podium]]) => [lap, win, podium]));
+  const lines = printed(ask('--car', 'VER', '--tyre', 'MEDIUM', '--sc', '--goal', 'podium')).map(([lap, [win, podium]]) => [lap, win, podium]);
+  expect(JSON.parse(rows).every(([lap, win, podium], i) => lap === lines[i][0] && Math.abs(win - lines[i][1]) < 0.011 && Math.abs(podium - lines[i][2]) < 0.011),
+    'the answer is the one to the last question', rows);
+  expect(/^VER is on the podium in /.test(await text(page, '#why')), 'and says so', await text(page, '#why'));
+
+  await page.waitForFunction(() => location.hash.includes('goal=podium'));
+  await page.reload();
+  await settled(page);
+  const again = JSON.stringify((await table(page)).map(([lap, [win, podium]]) => [lap, win, podium]));
+  expect(again === rows, 'the address has the whole question', await page.evaluate(() => location.hash));
+  await page.close();
+
+  const other = await settled(await open('car=XYZ&tyre=WOOD&track=snow&wear=999&goal=glory&engine=steam&stop=-4').then(async page => {
+    await page.waitForFunction(() => !document.getElementById('problem').hidden);
+    await page.locator('#car').selectOption('NOR');
+    return page;
+  }));
+  expect(await other.evaluate(() => want.wear === 200 && want.track === 'as_it_was' && want.tyre === null), 'nonsense in the address does no harm',
+    await other.evaluate(() => JSON.stringify(want)));
+  await other.close();
+}
+
+async function getsTheSameFromEveryEngine() {
+  console.log('The engines');
+  const page = await settled(await open('car=NOR')), first = JSON.stringify(await table(page));
+  const names = await page.locator('input[name=engine]').evaluateAll(all => all.map(input => input.value)), wrong = [];
+  for (const name of names) {
+    await page.locator(`input[value=${name}]`).check();
+    await settled(page);
+    if (JSON.stringify(await table(page)) !== first) wrong.push(name);
+  }
+  expect(names.length > 1 && wrong.length === 0, 'they fill the same tables', wrong.join());
+  await page.locator('#compare').click();
+  await page.waitForFunction(() => !document.getElementById('compare').disabled);
+  expect((await text(page, '#compare-text')).includes(`All ${names.length} agree`), 'and agree on every race', await text(page, '#compare-text'));
+  await page.close();
+}
+
+async function saysWhatIsWrong() {
+  console.log('When there is no answer');
+  const page = await browser.newPage();
+  await page.route('**/api/state*', async route => {
+    const answer = await route.fetch(), state = await answer.json();
+    state.cars.find(car => car.code === 'HAM').out = true;
+    await route.fulfill({ response: answer, json: state });
+  });
+  await page.goto(`${address}#race=2024_spain&lap=17&car=HAM`);
+  await page.locator('#problem').waitFor();
+  expect((await text(page, '#problem')).startsWith('HAM is no longer in the race'), 'a car that is out', await text(page, '#problem'));
+  await page.close();
+
+  const itsPort = await freePort(), at = `http://127.0.0.1:${itsPort}/`;
+  let itsServer = await serve(itsPort);
+  const other = await settled(await open('car=NOR', { at }));
+  itsServer.kill();
+  await once(itsServer, 'exit');
+  await other.locator('#car').selectOption('VER');
+  await other.locator('#problem').waitFor();
+  expect((await text(other, '#problem')).startsWith('The server does not answer'), 'a server that has gone', await text(other, '#problem'));
+  itsServer = await serve(itsPort);
+  await settled(other);
+  expect(await other.locator('#problem').isHidden() && (await text(other, '#why')).includes('VER'), 'it goes on when the server is back', await text(other, '#why'));
+  itsServer.kill();
+  await other.close();
+}
+
+async function canBeUsedWithoutAMouse() {
+  console.log('Keys and fingers');
+  const page = await judged(await open('car=NOR')), at = [];
+  await page.locator('#goal input').first().focus();
+  for (let i = 0; i < 3; ++i) {
+    await page.keyboard.press('Tab');
+    await frame(page);
+    const said = await text(page, '#tip');
+    await page.keyboard.press('ArrowRight');
+    await frame(page);
+    at.push(await page.evaluate(() => document.activeElement.id) + (await text(page, '#tip') === said ? ' without news' : ''));
+  }
+  expect(at.join() === 'wears,stop,places', 'Tab goes from the controls to the charts, and the arrow keys read them', at.join());
+  await page.close();
+
+  const phone = await judged(await open('car=NOR', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
+  await phone.locator('#curve').scrollIntoViewIfNeeded();
+  const plot = await phone.locator('#curve svg').boundingBox(), session = await phone.context().newCDPSession(phone);
+  const touch = (type, x, y) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const swipe = async (dx, dy) => {
+    await touch('touchStart', plot.x + 150, plot.y + 200);
+    for (let i = 1; i <= 10; ++i) {
+      await touch('touchMove', plot.x + 150 + dx * i / 10, plot.y + 200 + dy * i / 10);
+      await frame(phone);
+    }
+    await touch('touchEnd');
+    await frame(phone);
+  };
+  const now = () => phone.evaluate(() => [curve.laps[curve.v.k], scrollY]);
+  await phone.touchscreen.tap(plot.x + 150, plot.y + 200);
+  await frame(phone);
+  const [lap, top] = await now();
+  await swipe(120, 2);
+  const [moved, still] = await now();
+  expect(moved > lap + 5 && still === top, 'a finger that moves sideways moves the stop', `from lap ${lap} to ${moved}, scrolled by ${still - top}`);
+  await swipe(3, -150);
+  await phone.waitForTimeout(200);
+  const [, scrolled] = await now();
+  expect(scrolled > top + 50, 'and one that moves up scrolls the page', `by ${scrolled - top}`);
+  await phone.close();
+}
+
+async function fitsTheWindow() {
+  console.log('The layout');
+  for (const [width, colorScheme] of [[1920, 'light'], [1280, 'dark'], [1000, 'light'], [768, 'dark'], [390, 'light']]) {
+    const page = await judged(await open('car=NOR', { viewport: { width, height: 900 }, colorScheme }));
+    const wrong = await page.evaluate(() => {
+      const out = [], box = e => e.getBoundingClientRect(), wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      if (wide > 0) out.push(`${wide} px too wide`);
+      const labels = [...document.querySelectorAll('#curve text, #places text, #wears text')];
+      for (const label of labels) {
+        const [a, card] = [box(label), box(label.closest('.card'))];
+        if (a.left < card.left || a.right > card.right) out.push(`"${label.textContent}" is cut off`);
+        for (const other of labels.slice(labels.indexOf(label) + 1)) {
+          const b = box(other);
+          if (a.left < b.right && b.left < a.right && a.top + 2 < b.bottom && b.top + 2 < a.bottom) out.push(`"${label.textContent}" is on "${other.textContent}"`);
+        }
+      }
+      return out;
+    });
+    expect(wrong.length === 0, `${width} px, ${colorScheme}`, wrong.join('; '));
+    await page.close();
+  }
+  const page = await settled(await open('car=NOR'));
+  const plates = await page.evaluate(() => [...document.querySelectorAll('.glass')].map(plate => getComputedStyle(plate, '::before').backdropFilter));
+  expect(plates.length > 0 && plates.every((filter, i) => filter.includes(`#lens-${i}`)), 'every control is a lens', plates.join());
+  await choose(page, 'look', 'Tinted');
+  await page.reload();
+  await settled(page);
+  expect(await page.evaluate(() => document.documentElement.dataset.glass) === 'tinted', 'it remembers the kind of glass');
+  await page.close();
+}
+
+try {
+  await saysWhatTheCommandLineSays();
+  await movesTheStop();
+  await answersTheLastQuestion();
+  await getsTheSameFromEveryEngine();
+  await saysWhatIsWrong();
+  await canBeUsedWithoutAMouse();
+  await fitsTheWindow();
+  console.log('The browser');
+  expect(complaints.length === 0, 'has nothing to complain about', [...new Set(complaints)].join('; '));
+} finally {
+  await browser.close();
+  server.kill();
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exitCode = failed ? 1 : 0;

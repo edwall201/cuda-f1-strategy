@@ -1,0 +1,8 @@
+{
+  "name": "test-page",
+  "private": true,
+  "description": "Tests the live page in a browser: see test_page.mjs",
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

@@ -115,6 +115,15 @@ target_link_libraries(test_exact PRIVATE f1_core f1_warnings)
 add_test(NAME exact COMMAND test_exact WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(exact PROPERTIES SKIP_RETURN_CODE 77)
 
+# The page is tested in a browser, if there is Node with the package that drives one.
+find_program(F1_NODE node DOC "Node, for the test of the page in a browser")
+if(F1_NODE AND EXISTS "${CMAKE_SOURCE_DIR}/tests/browser/node_modules")
+  add_test(NAME page COMMAND "${F1_NODE}" "${CMAKE_SOURCE_DIR}/tests/browser/test_page.mjs" $<TARGET_FILE_DIR:f1_server>
+           WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+else()
+  message(STATUS "Without the test of the page in a browser: it needs npm ci --prefix tests/browser")
+endif()
+
 # The calibration is tested with races that the simulator makes up, if there is a Python with the packages it needs.
 find_program(F1_PYTHON NAMES python3 python NAMES_PER_DIR
              HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" "${CMAKE_SOURCE_DIR}/.venv/bin"

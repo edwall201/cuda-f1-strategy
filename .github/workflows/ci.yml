@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows, MSVC, with the calibration
+    name: Windows, MSVC, with the calibration and the page
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -28,10 +28,14 @@ jobs:
         run: |
           python -m venv .venv
           .venv\Scripts\python -m pip install --quiet -r calibrate\requirements.txt
+      - name: What the test of the page needs
+        run: npm ci --prefix tests/browser
       - name: Configure, build and test
         run: .\scripts\build.ps1 -CpuOnly
-      - name: See that the calibration was among the tests
-        run: if (-not (ctest --test-dir build -N | Select-String calibration)) { throw 'CMake found no Python for it' }
+      - name: See that nothing was left out
+        run: |
+          $tests = ctest --test-dir build -N | Out-String
+          foreach ($test in 'calibration', 'page') { if ($tests -notmatch ": $test\b") { throw "CMake left out $test" } }
       - name: Pack it for another computer
         run: .\scripts\package.ps1 -CpuOnly -NoTest
 

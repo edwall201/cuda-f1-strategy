@@ -57,9 +57,9 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.4 million races in 18 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 205 of them, one at a time, in the engines, the choice of the later stops, the server and the fits.
-The tests noticed 181. Five do not change any result, one only makes the chosen plans look slightly better, and eighteen
-led to better tests.
+**Mistakes on purpose.** 242 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
+the fits. The tests noticed 216. Five do not change any result, one only makes the chosen plans look slightly better, and
+twenty led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -133,6 +133,8 @@ build\f1_bench.exe                                # times every engine, half a m
 `scripts\package.ps1` packs the programs, the page and the race in Spain into a zip of 3 MB for another Windows computer. It
 needs no compiler, CUDA toolkit or Python there, and without an NVIDIA GPU the CPU does the work.
 
+If there is Node, `npm ci --prefix tests\browser` adds a test of the page in Edge.
+
 On Linux it builds with CMake and GCC. CI runs the CPU engines there and compiles the kernels, but the GPU engines have
 only been run on Windows.
 
@@ -159,7 +161,7 @@ python -m venv .venv
 | [`src/planner.cpp`](src/planner.cpp), [`src/choice.cpp`](src/choice.cpp) | the fastest stops alone on the track, and how many of them are best in traffic |
 | [`src/live_page.cpp`](src/live_page.cpp), [`web/index.html`](web/index.html) | the server and the page |
 | [`calibrate/`](calibrate) | downloads the data, fits the parameters, checks the forecasts |
-| [`tests/`](tests) | rules with known answers, engine against engine, the fit on races that the simulator made up |
+| [`tests/`](tests) | rules with known answers, engine against engine, the fit on races that the simulator made up, the page in a browser |
 
 ## Data and credits
 

@@ -8,6 +8,7 @@ CMakeUserPresets.json
 
 .venv/
 __pycache__/
+node_modules/
 
 # Timing data as downloaded, and the lap-by-lap tables made from it. Neither is ours to redistribute.
 calibrate/cache/
