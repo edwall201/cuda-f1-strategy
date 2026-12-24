@@ -40,10 +40,13 @@ while ($todo.Count) {
     $names = dumpbin /nologo /dependents "$package\$file" | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
     foreach ($dll in $names) {
         if (Test-Path "$package\$dll") { continue }
-        $runtime = Get-ChildItem "$env:VCToolsRedistDir\x64\*\$dll" | Select-Object -First 1
+        $runtime = Get-ChildItem "$env:VCToolsRedistDir\x64\*\$dll" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($runtime) {
             Copy-Item $runtime.FullName $package
             $todo.Enqueue($dll)
+        } elseif ($dll -match '^(msvcp|vcruntime|concrt|vcomp)') {
+            # This computer has it, or nothing would run here. The next one may not.
+            throw "$file needs $dll, but the Build Tools were installed without the files to pass on (VC\Redist)."
         } elseif ($dll -notlike 'api-ms-win-*' -and -not (Test-Path "$env:WINDIR\System32\$dll")) {
             throw "$file needs $dll, which is neither part of Windows nor of Visual C++."
         }

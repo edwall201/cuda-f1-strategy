@@ -76,8 +76,8 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.4 million races in 18 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 250 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
-the fits. The tests noticed 222. Five do not change any result, one only makes the chosen plans look slightly better, and 22
+**Mistakes on purpose.** 258 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
+the fits. The tests noticed 227. Five do not change any result, one only makes the chosen plans look slightly better, and 25
 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
