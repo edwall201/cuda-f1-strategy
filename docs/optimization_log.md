@@ -117,6 +117,45 @@ time in v4.
 **Correctness:** 20 deliberate mistakes in this kernel. The tests noticed 17. Two of the others do not change any result.
 The third showed a gap in the tests, a car that leaves the pits ahead of several others, which has its own scenario now.
 
+## Roofline: how close each version is to the limits
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="roofline_dark.svg">
+  <img src="roofline_light.svg" width="760" alt="Roofline of the GPU engines. The table below has the numbers.">
+</picture>
+
+The line is the most that this GPU can do, measured with loops that do nothing else (`f1_ceilings`): on the left the
+bandwidth of the DRAM, on the right the instructions. There is no floating-point arithmetic in a race to count. So a dot
+counts all instructions, one for each lane that takes part, like the
+[instruction roofline](https://escholarship.org/uc/item/7q73n52w) of Ding and Williams. This is how much of each limit the
+versions use:
+
+| Version | Instructions per race | Instructions | Loads and stores | L2 | DRAM |
+|---|---:|---:|---:|---:|---:|
+| `gpu_v0` | 150,067 | 4% | 18% | 24% | **67%** |
+| `gpu_v1` | 104,709 | 10% | 22% | 25% | **63%** |
+| `gpu_v2` | 67,650 | 13% | 9% | 7% | 7% |
+| `gpu_v3` | 67,606 | 22% | 22% | 12% | 12% |
+| `gpu_v4` | 56,974 | **60%** | 24% | 1% | 0% |
+| `gpu_v5` | 46,515 | **60%** | 28% | 4% | 0% |
+| `gpu_warp` | 897,301 | **65%** | 60% | 2% | 2% |
+| The limit | | 6.36e12/s | every cycle | 1,378 GB/s | 384 GB/s |
+
+- **v0 and v1** wait for the DRAM.
+- **v2** is far from every limit. For each warp that issues an instruction, 8.6 wait for a table in constant memory, and then
+  only 15 of 32 lanes take part. v3 takes care of the first, v4 of the second.
+- **v5** stands no higher than v4. It is faster because a race takes 18% fewer instructions, and that is what a roofline does
+  not show. `gpu_warp` is the extreme case: the highest dot of all, and slower than v1.
+- **Above v5** 40% are left, but they are not simply there to be had. v5 issues an instruction in 65% of the cycles, for 25
+  of 32 lanes. That is half of the slots, but at a higher clock than the loop has: to stay within 85 W, the GPU runs the
+  adds and multiply-adds at 1,230-1,305 MHz, and v5 at 1,470-1,515 MHz.
+
+**How it was measured:** Nsight Compute counted what one launch of each engine executes and moves, with launches as large as
+in the timed runs (`results/ncu.csv`). Times the speed in the summary, that makes a dot. Each loop ran for 3 s in 3 processes
+(`results/ceilings.csv`). The first second does not count, because the clock falls until the GPU keeps to its 85 W. The loops
+do what they should: the first one issues an instruction in 99.4% of the cycles, the others move as many bytes as they say
+to within 0.2%, and the L1 cache answers none of their loads. `scripts/plot_roofline.py` prints the table.
+
 ## Where it stops: the power limit
 
 During v5 the GPU sits at its 85 W limit, at 1,470-1,515 MHz of 2,100 and 61-64 C, without thermal throttling. The speed is

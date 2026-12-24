@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" width="760" height="420" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">
+<text x="0" y="18" font-size="15" font-weight="600" fill="#191919">Trillion instructions per second, counted for each lane</text>
+<text x="0" y="39" fill="#666666">The line is the most that this GPU can do, the percentage how much of that an engine reaches.</text>
+<path d="M34,372.0 H572 M586,372.0 H760" stroke="#c2c2c2" stroke-opacity="1"/>
+<text x="26" y="376.5" text-anchor="end" fill="#666666">0.1</text>
+<path d="M34,300.4 H572 M586,300.4 H760" stroke="#c2c2c2" stroke-opacity="0.35"/>
+<text x="26" y="304.9" text-anchor="end" fill="#666666">0.3</text>
+<path d="M34,222.0 H572 M586,222.0 H760" stroke="#c2c2c2" stroke-opacity="0.35"/>
+<text x="26" y="226.5" text-anchor="end" fill="#666666">1</text>
+<path d="M34,150.4 H572 M586,150.4 H760" stroke="#c2c2c2" stroke-opacity="0.35"/>
+<text x="26" y="154.9" text-anchor="end" fill="#666666">3</text>
+<path d="M34,72.0 H572 M586,72.0 H760" stroke="#c2c2c2" stroke-opacity="0.35"/>
+<text x="26" y="76.5" text-anchor="end" fill="#666666">10</text>
+<path d="M113.9,372 v5" stroke="#c2c2c2"/>
+<text x="113.9" y="392" text-anchor="middle" fill="#666666">1</text>
+<path d="M266.6,372 v5" stroke="#c2c2c2"/>
+<text x="266.6" y="392" text-anchor="middle" fill="#666666">10</text>
+<path d="M419.3,372 v5" stroke="#c2c2c2"/>
+<text x="419.3" y="392" text-anchor="middle" fill="#666666">100</text>
+<path d="M572.0,372 v5" stroke="#c2c2c2"/>
+<text x="572.0" y="392" text-anchor="middle" fill="#666666">1,000</text>
+<text x="303.0" y="414" text-anchor="middle" fill="#666666">Instructions per byte read from DRAM or written to it</text>
+<text x="674.0" y="392" text-anchor="middle" fill="#666666">next to no DRAM</text>
+<path d="M34,362.7 L299.9,101.5 H572 M586,101.5 H760" fill="none" stroke="#191919" stroke-width="2"/>
+<text x="305.9" y="92.5" fill="#666666">Adds and multiply-adds, within 85 W: 6.4</text>
+<text transform="translate(149.0,249.7) rotate(-44.5)" y="-9" text-anchor="middle" fill="#666666">DRAM: 384 GB/s</text>
+<path d="M109.2,314.5 V288.8" stroke="#666666" stroke-dasharray="1.5 3.5"/>
+<path d="M176.3,253.4 V222.9" stroke="#666666" stroke-dasharray="1.5 3.5"/>
+<path d="M340.6,201.5 V101.5" stroke="#666666" stroke-dasharray="1.5 3.5"/>
+<path d="M519.9,129.1 V101.5" stroke="#666666" stroke-dasharray="1.5 3.5"/>
+<path d="M630.0,134.4 V101.5" stroke="#666666" stroke-dasharray="1.5 3.5"/>
+<path d="M718.0,134.3 V101.5" stroke="#666666" stroke-dasharray="1.5 3.5"/>
+<path d="M109.2,314.5 L176.3,253.4 L337.6,235.8 L340.6,201.5 L630.0,134.4 L718.0,134.3" fill="none" stroke="#257de0" stroke-width="1.5" stroke-opacity="0.6"/>
+<circle cx="109.2" cy="314.5" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="119.2" y="329.5" text-anchor="start" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_v0</tspan> 67%</text>
+<circle cx="176.3" cy="253.4" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="186.3" y="268.4" text-anchor="start" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_v1</tspan> 63%</text>
+<circle cx="337.6" cy="235.8" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="347.6" y="250.8" text-anchor="start" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_v2</tspan> 13%</text>
+<circle cx="340.6" cy="201.5" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="350.6" y="216.5" text-anchor="start" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_v3</tspan> 22%</text>
+<circle cx="519.9" cy="129.1" r="6" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<text x="506.9" y="133.6" text-anchor="end" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_warp</tspan> 65%</text>
+<circle cx="630.0" cy="134.4" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="630.0" y="158.4" text-anchor="middle" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_v4</tspan> 60%</text>
+<circle cx="718.0" cy="134.3" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="718.0" y="158.3" text-anchor="middle" fill="#666666"><tspan font-weight="600" fill="#191919">gpu_v5</tspan> 60%</text>
+</svg>

@@ -48,6 +48,18 @@ turns in 3 processes with 15 rounds each ([`results/speed.csv`](results/speed.cs
   cycle than v5. It is still 18 times slower, because it needs 17 times as many instructions.
 - **v5 runs into the power limit** of the laptop. From there on only less work helps, not fewer idle cycles.
 
+**How close is that to the limits of the GPU?** The line in this roofline is the most that the GPU can do, measured with
+[loops that do nothing else](apps/f1_ceilings.cu). On the left the DRAM sets the limit, on the right the instructions.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/roofline_dark.svg">
+  <img src="docs/roofline_light.svg" width="760" alt="Roofline: instructions per second over instructions per byte of DRAM traffic. gpu_v0 and gpu_v1 stand under the slope of the DRAM, at 67% and 63% of it. The others stand under the flat part: gpu_v2 at 13%, gpu_v3 at 22%, gpu_warp at 65%, gpu_v4 and gpu_v5 at 60%.">
+</picture>
+
+v0 and v1 use about two thirds of what the DRAM can deliver. The others hardly need it. What counts for them is how many
+instructions the GPU gets to run: 13% of the limit in v2, 60% in v4. v5 stands no higher. It is faster because it needs fewer
+instructions for a race, and that is what a roofline does not show: `gpu_warp` stands highest of all, and is slower than v1.
+
 The [optimization log](docs/optimization_log.md) has the measurements of each step, and the experiments that did not pay.
 
 ## How it is checked

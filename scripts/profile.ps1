@@ -1,16 +1,16 @@
 # Profiles one launch of each engine with Nsight Compute, saves the reports under profiles\ (not tracked), and writes the
 # metrics that matter to results\ncu.csv, one line per engine.
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\profile.ps1 -Engines gpu_v0,gpu_v1 [-Races 2^14] [-ExportOnly]
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\profile.ps1 -Engines gpu_v0,gpu_v1 [-Races 2^16] [-ExportOnly]
 #
 # ncu locks the clock of the GPU at its base value and runs the kernel several times. So compare its times only with each
-# other, and take the speed from f1_bench.
+# other, and take the speed from f1_bench. With 2^16 races, a launch is as large as in the runs of time_engines.ps1.
 #
 # Needs access to the GPU's counters: NVIDIA Control Panel > Desktop > Enable Developer Settings, then Developer > Manage
 # GPU Performance Counters > Allow access to all users. Or run it from an elevated terminal.
 
 param(
     [Parameter(Mandatory = $true)][string]$Engines,
-    [string]$Races = '2^14',
+    [string]$Races = '2^16',
     [string]$BenchArgs = '',
     [string]$Kernel = 'race_kernel',
     [int]$Skip = 0,
@@ -45,6 +45,10 @@ $metrics = @(
     @('shared_stores_m',        'smsp__sass_inst_executed_op_shared_st.sum',                                           1e6, 2),
     @('l1_hit_pct',             'l1tex__t_sector_hit_rate.pct',                                                   1,   1),
     @('dram_read_gb',           'dram__bytes_read.sum',                                                           1e9, 3),
+    # For the roofline: instructions counted for each lane that takes part, and what passes through each memory.
+    @('lane_instructions_m',    'smsp__thread_inst_executed_pred_on.sum',                                         1e6, 1),
+    @('l2_gb',                  'lts__t_bytes.sum',                                                               1e9, 3),
+    @('dram_gb',                'dram__bytes.sum',                                                                1e9, 3),
     @('branches_uniform_pct',   'smsp__sass_average_branch_targets_threads_uniform.pct',                          1,   1),
     # Warps that wait, per warp that issues an instruction, by reason.
     @('wait_constants',         'smsp__average_warps_issue_stalled_imc_miss_per_issue_active.ratio',              1,   2),
@@ -61,6 +65,8 @@ $metrics = @(
     @('ready_not_selected',     'smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio',          1,   2)
 )
 
+$names = ($metrics | ForEach-Object { $_[1] }) -join ','
+
 $rows = @()
 foreach ($engine in $Engines -split ',') {
     $report = Join-Path $profiles $engine
@@ -68,14 +74,14 @@ foreach ($engine in $Engines -split ',') {
         $start = Get-Date
         $extra = @($BenchArgs -split '\s+' | Where-Object { $_ })
         # --import-source keeps the sources in the report, so that its line numbers stay right after an edit.
-        & $ncu --set full --import-source yes --kernel-name "regex:$Kernel" --launch-skip $Skip --launch-count 1 --force-overwrite `
-            -o $report (Join-Path $root 'build\f1_bench.exe') --engines $engine --races $Races --rounds 1 --warmup 0 @extra | Out-Null
+        & $ncu --set full --metrics $names --import-source yes --kernel-name "regex:$Kernel" --launch-skip $Skip --launch-count 1 `
+            --force-overwrite -o $report (Join-Path $root 'build\f1_bench.exe') --engines $engine --races $Races --rounds 1 `
+            --warmup 0 @extra | Out-Null
         $written = Get-Item "$report.ncu-rep" -ErrorAction SilentlyContinue
         if ($LASTEXITCODE -ne 0 -or -not $written -or $written.LastWriteTime -lt $start) {
             throw "ncu wrote no report for $engine."
         }
     }
-    $names = ($metrics | ForEach-Object { $_[1] }) -join ','
     $csv = & $ncu --import "$report.ncu-rep" --csv --page raw --print-units base --metrics $names
     $header = ($csv | Select-String -Pattern '^"ID"' | Select-Object -First 1).LineNumber
     $table = $csv[($header - 1)..($csv.Count - 1)] | ConvertFrom-Csv

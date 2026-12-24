@@ -81,6 +81,11 @@ if(F1_ENABLE_CUDA)
     target_compile_options(f1_gpu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo>)
   endif()
   target_link_libraries(f1_core PUBLIC f1_gpu)
+
+  # What the GPU can do at most, for the roofline.
+  add_executable(f1_ceilings apps/f1_ceilings.cu)
+  target_include_directories(f1_ceilings PRIVATE include src/gpu)
+  target_link_libraries(f1_ceilings PRIVATE CUDA::cudart_static)
 endif()
 
 foreach(app f1_strategy f1_forecast f1_bench)
