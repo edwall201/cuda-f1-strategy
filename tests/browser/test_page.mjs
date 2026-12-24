@@ -115,6 +115,16 @@ async function saysWhatTheCommandLineSays() {
     await page.close();
   }
 
+  for (const [question, words] of [['car=NOR&goal=win', /Laps (\d+) to (\d+) are within half a percentage point of the best\.$/],
+    ['car=PIA&goal=win', /Up to lap ()(\d+), all are within half a percentage point of the best\.$/]]) {
+    const page = await settled(await open(question)), why = await text(page, '#why'), rows = await table(page);
+    const best = Math.max(...rows.map(([, [win]]) => win)), good = ([, [win]]) => best - win < 0.5;
+    const [from, to] = (why.match(words) ?? []).slice(1).map(lap => Number(lap) || rows[0][0]);
+    expect(from < to && rows.filter(([lap]) => lap >= from && lap <= to).every(good) && !rows.filter(([lap]) => lap === from - 1 || lap === to + 1).some(good),
+      `the laps that it calls as good are, and no more: ${from} to ${to}`, `${why} ${JSON.stringify(rows.filter(good).map(([lap]) => lap))}`);
+    await page.close();
+  }
+
   const page = await judged(await open('car=NOR&tyre=HARD')), answer = ask('--car', 'NOR', '--tyre', 'HARD', '--wear');
   const [, best, holds] = answer.match(/stop on lap (\d+)\. It holds in (\d+) of 20/);
   expect(await text(page, '#verdict') === `Stay out until lap ${best}.`, 'the same advice', await text(page, '#verdict'));

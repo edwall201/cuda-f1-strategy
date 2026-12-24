@@ -674,7 +674,7 @@ function conclusion(v) {
   if (from === 0) {
     if (to === 0) return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`, `${says(0)}, and ${text(goal, all[1].value)} ${lapOf(plans[1]) < Infinity ? 'one lap later' : 'without a stop'}.`];
     return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`,
-            `${says(0)}, and no later lap is clearly better. Waiting until lap ${lapOf(plans[to])} costs less than ${margin}.`];
+            `${says(0)}, and no later lap is clearly better. Up to lap ${lapOf(plans[to])}, all are within ${margin} of the best.`];
   }
   const range = to > from ? ` Laps ${lapOf(plans[from])} to ${lapOf(plans[to])} are within ${margin} of the best.` : '';
   return [lapOf(plans[best]) === Infinity ? 'Stay out to the end.' : `Stay out until lap ${lapOf(plans[best])}.`,
