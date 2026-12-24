@@ -1,8 +1,8 @@
 // v5: v4 with less arithmetic.
 //
-// A key is never taken apart: the time of a car alone, the end of the queue and the gap behind it are all keys, with the
-// time in the upper bits and the car in the lower ones. And the pass over the field does only what every car needs. The
-// rest (stops, retirements, passes) is behind one branch per place, which the warp takes when any of its lanes has to.
+// Times are not taken out of the keys: a key is the time in 1/256 of a millisecond, with the car in the bits that this
+// leaves free, and the pass over the field works in the same unit. It does only what every car needs. The rest (stops,
+// retirements, passes) is behind one branch per place, which the warp takes when any of its lanes has to.
 #include <memory>
 
 #include "packed.cuh"
@@ -17,6 +17,7 @@ __constant__ Race g_race;
 // The running order starts with a place for nobody, whom no car can catch.
 constexpr int kNobody = -(1 << 30) | 0xf8;
 __constant__ int g_start[1 + kMaxCars];
+__constant__ int g_wake;  // wake_ms << kKeyShift
 
 // A key is time << 8 | car << 3, and fits a signed integer.
 constexpr int kKeyShift = 8;
@@ -24,9 +25,18 @@ constexpr int kOutKey = static_cast<int>(static_cast<uint32_t>(kOutTime) << kKey
 __device__ __forceinline__ int key_of(int time, int car) {
     return time << kKeyShift | car << 3;
 }
-// This time for that car.
-__device__ __forceinline__ int with_car(int key, int car_bits) {
-    return (key & ~0xff) | car_bits;
+// This time for the car of that other key. Written like this it is one instruction; the compiler would take two.
+__device__ __forceinline__ int with_car(int key, int other) {
+    int merged;
+    asm("lop3.b32 %0, %1, %2, 0xff, 0xd8;" : "=r"(merged) : "r"(key), "r"(other));
+    return merged;
+}
+// car << 3. The compiler does not see how it comes about, and so uses it for both addresses that depend on it, instead of
+// doing half of the work twice.
+__device__ __forceinline__ int car_bits(int key) {
+    int bits;
+    asm("and.b32 %0, %1, 0xf8;" : "=r"(bits) : "r"(key));
+    return bits;
 }
 
 // The state of a car: next stop (7 bits) | pace + kPaceBias (17) | wear (8).
@@ -52,7 +62,9 @@ struct Draws {
 
 // What is drawn for the lap. A warp has one of these for each race that its lanes are in.
 struct Slot {
-    int2 luck[kMaxCars];  // (lap_noise_ms - kPaceBias) << kKeyShift, and the same + pass_ms << kKeyShift
+    // Both << kKeyShift: lap_noise_ms - kPaceBias, minus the bits of the car, so that its key plus this is only a time;
+    // and lap_noise_ms - kPaceBias + pass_ms.
+    int2 luck[kMaxCars];
     int16_t pit_delay_ms[kMaxCars];
 };
 
@@ -137,7 +149,7 @@ __device__ void draw_lap(uint64_t seed, int lap, const Tables& tables, const Ent
         const uint32_t word = i < 4 ? (i < 2 ? draw.v[0] : draw.v[1]) : (i < 6 ? draw.v[2] : draw.v[3]);
         const uint32_t bytes = word >> (16 * (c & 1));
         const int noise = (tables.lap_noise_ms[bytes & 255u] - kPaceBias) * (1 << kKeyShift);
-        slot.luck[c] = make_int2(noise, noise + tables.pass_ms[bytes >> 8 & 255u] * (1 << kKeyShift));
+        slot.luck[c] = make_int2(noise - (c << 3), noise + tables.pass_ms[bytes >> 8 & 255u] * (1 << kKeyShift));
         slot.pit_delay_ms[c] = tables.pit_delay_ms[bytes >> 8 & 255u];
     }
     __syncwarp();
@@ -217,6 +229,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
         const uint32_t laps_worn = is_green ? green << kKeyShift : 0;
         const uint32_t pace_mask = is_green ? 0x01ffff00u : 0;
         const uint32_t no_pace = is_green ? 0 : (kPaceBias - catch_up) << kKeyShift;
+        const int wake_cost = is_green ? g_race.wake_cost : 0;
         const uint32_t due = static_cast<uint32_t>(lap + 1) << 25;
         const int pit_loss = g_race.pit_loss_ms[phase] + catch_up;
         int last = phase == kSafetyCar ? with_car(key[1] - gap, 0xf8) : kNobody;
@@ -228,17 +241,17 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
 #pragma unroll
         for (int p = 1; p < kPlaces; ++p) {
             const int k = key[p];
-            const int bits = k & 0xf8;
+            const int bits = car_bits(k);
             const uint32_t s = *reinterpret_cast<const uint32_t*>(reinterpret_cast<const char*>(lane.states) + bits * 16);
             const int2 luck = *reinterpret_cast<const int2*>(reinterpret_cast<const char*>(slot.luck) + bits);
             const int cost = static_cast<int>((s & 0xffu) * laps_worn + ((s & pace_mask) | no_pace));
             const int alone = k + cost + luck.x;
-            const int behind = with_car(last, bits);
+            const int closer = (last + g_wake - alone) >> kKeyShift;  // than wake_ms, in ms
             int placed = last;
-            int next_last = max(alone, behind + gap);
+            int next_last = with_car(max(alone + max(closer, 0) * wake_cost, last + gap), k);
             int next_own = cost + luck.x;
             const bool leaves = s < due;
-            const bool passes = alone < behind && last_own > cost + luck.y;
+            const bool passes = closer > g_race.wake_ms && last_own > cost + luck.y;
             if (__any_sync(0xffffffffu, leaves || passes)) {
                 // The last car that was put in its place and is still racing.
                 const int ahead = key[p > 1 ? p - 2 : 0];
@@ -255,7 +268,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                         if (retires >> c & 1u) {
                             placed = key_of(kOutTime + laps - lap, c);
                         } else {
-                            placed = alone + ((pit_loss + slot.pit_delay_ms[c]) << kKeyShift);
+                            placed = with_car(alone + ((pit_loss + slot.pit_delay_ms[c]) << kKeyShift), k);
                             disorder = disorder || placed < last;
                             const int next_ahead = key[p - 1];
                             if (p > 1 && (k >> kKeyShift) - (next_ahead >> kKeyShift) <= g_race.cover_gap_ms) {
@@ -264,8 +277,8 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                         }
                     }
                 } else if (passes && is_green) {
-                    placed = max(alone, with_car(ahead_stopped ? before_stop : ahead, bits) + gap);
-                    next_last = max(last, with_car(placed + gap, last & 0xff));
+                    placed = with_car(max(alone, (ahead_stopped ? before_stop : ahead) + gap), k);
+                    next_last = max(last, with_car(placed + gap, last));
                     next_own = last_own;
                 }
             }
@@ -427,6 +440,8 @@ Result run(const Query& q) {
     const int group = std::max(max_threads / 2, 32);
 
     CUDA_CHECK(cudaMemcpyToSymbol(g_race, &q.race, sizeof(Race)));
+    const int wake = q.race.wake_ms << kKeyShift;
+    CUDA_CHECK(cudaMemcpyToSymbol(g_wake, &wake, sizeof wake));
     int start[1 + kMaxCars] = {kNobody};
     for (int c = 0; c < kMaxCars; ++c) {
         const Car& car = q.race.cars[c];

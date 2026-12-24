@@ -148,6 +148,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
         draw_lap(seed, lap, tables, all);
         const int phase = slot.phases.at(lap);
         const int gap = g_race.follow_gap_ms[phase];
+        const int wake_cost = phase == kGreen ? g_race.wake_cost : 0;
         still_out = still_out && phase == g_race.neutral_phase;
         const bool comes_out = phase == kSafetyCar && before != kSafetyCar;
         const int catch_up = phase == kSafetyCar && !comes_out ? g_race.sc_catch_ms : 0;
@@ -225,8 +226,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                         last = max(last, second + gap);
                         open = make_key(last, car_of(open));
                     } else {
+                        const int closer = max(last + g_race.wake_ms - alone, 0);  // than wake_ms
                         second = last;
-                        last = max(alone, last + gap);
+                        last = max(alone + (closer * wake_cost >> 8), last + gap);
                         last_own = own;
                         open = make_key(last, c);
                     }

@@ -110,7 +110,7 @@ __device__ __forceinline__ PackedCar draw_car(const Race& race, int c, uint32_t 
     const Car& car = race.cars[c];
     const int pace = car.pace_ms + (race.normal[byte_of(word1, 0)] * car.pace_sd_ms >> 10);
     const int wear = race.tyre_wear_ms[car.compound];
-    out_lap = car.out ? race.lap : min(lap_drawn_from(word0, race.retire_span, race.lap + 1), kNever);
+    out_lap = car.out ? race.lap : min(lap_drawn_from(word0, car.retire_span, race.lap + 1), kNever);
     if (!car.out && out_lap <= race.laps) {
         const int cause = byte_of(word0, 2);
         if (cause < race.sc_per_retirement) {

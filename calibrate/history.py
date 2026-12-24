@@ -235,6 +235,13 @@ class History:
 
     # Events
 
+    def retire_spans(self, field):
+        """For the leader, the second, ... of a field: a car in this position retires once in how many laps?"""
+        retirements = 2 + sum(s["retirements"] for s in self.dry)
+        # How many laps in the lead have the same risk as all the laps that the cars did?
+        laps = sum(np.cumsum(model.retire_risk(s["field"]))[np.array(s["running"]) - 1].sum() for s in self.dry)
+        return (2 * 1400 + laps) / retirements / model.retire_risk(field)
+
     def events(self):
         """Laps per event, what retirements bring out, and how long that lasts. As everything here, this is about races
         that stay dry and are not stopped: over all races there is a safety car every 100 laps instead of every 120."""

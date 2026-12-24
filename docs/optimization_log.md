@@ -13,34 +13,35 @@ listed too.
   two plans is known to +-0.1 percentage points
 - Timing: `scripts/time_engines.ps1` for the summary. All engines take turns for 15 rounds, in 3 processes; a number is the
   middle one of the 3 medians (`results/speed.csv`). The numbers in the sections are older: medians of 5 rounds, taken when
-  the version was written, on the race file of that time. On the present one, the GPU versions are 1 to 3% slower. The clock
-  of a laptop GPU depends on its recent load, too, so compare them only within a section
+  the version was written, with the rules and the race file of that time. The rules of today have more to do on every lap
+  ([dirty air](#dirty-air-a-rule-for-every-car-on-every-lap)). The clock of a laptop GPU depends on its recent load, too, so
+  compare numbers only within a section
 
 ## Summary
 
 | Version | M races/s | ms to 0.1 pp | What it changes |
 |---|---:|---:|---|
-| `cpu_ref` | 0.074 | 163,079 | the rules as written, one thread |
-| `cpu_omp` | 0.29 | 41,972 | the reference on 8 threads |
-| `cpu_avx2` | 3.6 | 3,370 | the design of v5 on 8 threads, vectors of 8 plans |
-| `cpu_avx512` | 7.6 | 1,593 | the same with 16 plans |
-| `gpu_v0` | 1.6 | 7,572 | the reference line by line, one thread per race |
-| `gpu_v1` | 5.9 | 2,046 | a car in 16 bytes, one pass per lap |
-| `gpu_v2` | 12.2 | 988 | the running order in registers |
-| `gpu_v3` | 21.0 | 573 | tables in shared memory |
-| `gpu_warp` | 7.8 | 1,554 | comparison: a warp runs one race, its lanes the cars |
-| `gpu_v4` | 69.2 | 174 | a warp runs one race, its lanes the plans |
-| `gpu_v5` | 83.7 | 144 | less arithmetic, less shared memory |
+| `cpu_ref` | 0.071 | 172,386 | the rules as written, one thread |
+| `cpu_omp` | 0.29 | 41,349 | the reference on 8 threads |
+| `cpu_avx2` | 3.6 | 3,387 | the design of v5 on 8 threads, vectors of 8 plans |
+| `cpu_avx512` | 7.2 | 1,704 | the same with 16 plans |
+| `gpu_v0` | 1.6 | 7,567 | the reference line by line, one thread per race |
+| `gpu_v1` | 5.9 | 2,066 | a car in 16 bytes, one pass per lap |
+| `gpu_v2` | 12.0 | 1,019 | the running order in registers |
+| `gpu_v3` | 20.3 | 601 | tables in shared memory |
+| `gpu_warp` | 4.6 | 2,629 | comparison: a warp runs one race, its lanes the cars |
+| `gpu_v4` | 67.3 | 181 | a warp runs one race, its lanes the plans |
+| `gpu_v5` | 82.7 | 148 | less arithmetic, less shared memory |
 
 `cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
-design of v5 and uses the whole CPU. Against that, v5 is 11.1 times as fast in these runs, and 10.3 times when each of them
-starts on a cool computer (8.6 and 89 M races/s): the CPU slows down when the laptop is warm.
+design of v5 and uses the whole CPU. Against that, v5 is 11.6 times as fast in these runs, and 10.1 times when each of them
+starts on a cool computer (8.4 and 84.7 M races/s): the CPU slows down when the laptop is warm.
 
 v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They move so much data that they reach the 85 W
 limit too, and on a warm laptop (70 C) their clock falls to about 1,360 MHz.
 
 **Correctness.** Every engine must reproduce the races of `cpu_ref` to the millisecond: `test_exact` compares all tallies
-and a hash of all final times in 16 scenarios, then with other block and launch sizes. All versions pass.
+and a hash of all final times in 18 scenarios, then with other block and launch sizes. All versions pass.
 
 ---
 
@@ -86,7 +87,8 @@ another entry.
 
 **Result:** 7.8 M races/s, a tenth of v5 in the same run. 26.6 lanes are active and the issue rate is 70%, so the usual
 numbers look good. But it takes 404 warp instructions per race and lap where v5 takes 36.8: talking between lanes costs
-more than the work that they share out.
+more than the work that they share out. With the rules of today it is 664 against 38.0. The time that a car loses in dirty air
+depends on where the queue ahead of it ends, so the maximum has to be repeated until nothing changes.
 
 ## v4: a warp runs one race, its lanes are plans
 
@@ -131,7 +133,28 @@ set by the energy per race, so filling idle cycles brings almost nothing. That f
 | Own work, shared Philox runs and more in one rewrite | 50 | a `goto` out of the unrolled pass moved the running order to local memory |
 
 Rejected on paper: simulating the laps before the first stop only once. A safety car can bring a stop forward by up to 15
-laps, so 2,104 of 2,352 lane-laps remain, at most 1.12x before the cost of saving and loading the state.
+laps (22 today), so 2,104 of 2,352 lane-laps remain, at most 1.12x before the cost of saving and loading the state.
+
+## Dirty air: a rule for every car on every lap
+
+**Why:** the model got a new rule. A car that arrives less than 4 s behind another loses time on that lap
+([docs/model.md](model.md#a-lap)). That is work at every place of the running order, in the one part of v5 that has no
+branch. All engines got the rule. This is what it took to make it cheap in v5, in warp instructions per place of the pass,
+with all speeds measured in turns:
+
+| Step | Instructions | M races/s | |
+|---|---:|---:|---|
+| Before the rule | 25.5 | 84.1 | |
+| Written down plainly | 34 | 78.0 | -7.2% |
+| Two instructions written in PTX | 29 | 81.2 | One `lop3` puts the time of one key together with the car of another. The compiler took two for that, and worked out twice where the data of a car is |
+| How close, in ms and not in 1/256 ms | 28 | 82.4 | Then the lost time is one multiply-add. To make that possible, the bits of a car are taken out of its luck, once per lap instead of at every place |
+| One mask less | 28 | 82.6 | -1.9%. A mistake on purpose there changed no result, so nothing needed it |
+
+Two more ideas did not pay. The set of the cars that stop, in shared memory instead of a register, saves one more
+instruction but no time. And if the lanes already meet again inside the rare branch, the kernel is 9% slower.
+
+**Correctness:** 46 deliberate mistakes in the GPU versions, the CPU versions and the reading of the race file. The tests
+noticed 43. Two of the others do not change any result, and the third led to a better test.
 
 ## cpu_avx2 and cpu_avx512: v5 on the CPU
 

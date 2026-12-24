@@ -6,35 +6,35 @@
 <text x="331.5" y="58.5" font-weight="600" fill="#191919">0.29</text>
 <text x="0" y="88.5" font-weight="600" fill="#191919">cpu_avx2</text>
 <text x="86" y="88.5" fill="#666666">vectors of 8 plans</text>
-<path d="M322,74 h12.2 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.2 z" fill="#8f8f8f"/>
-<text x="346.2" y="88.5" font-weight="600" fill="#191919">3.6</text>
+<path d="M322,74 h12.5 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.5 z" fill="#8f8f8f"/>
+<text x="346.5" y="88.5" font-weight="600" fill="#191919">3.6</text>
 <text x="0" y="118.5" font-weight="600" fill="#191919">cpu_avx512</text>
 <text x="86" y="118.5" fill="#666666">vectors of 16 plans</text>
-<path d="M322,104 h30.2 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-30.2 z" fill="#8f8f8f"/>
-<text x="364.2" y="118.5" font-weight="600" fill="#191919">7.6</text>
+<path d="M322,104 h28.7 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-28.7 z" fill="#8f8f8f"/>
+<text x="362.7" y="118.5" font-weight="600" fill="#191919">7.2</text>
 <text x="0" y="148.5" font-weight="600" fill="#191919">gpu_v0</text>
 <text x="86" y="148.5" fill="#666666">one thread per race</text>
-<path d="M322,134 h3.6 a3.6,3.6 0 0 1 3.6,3.6 v12.8 a3.6,3.6 0 0 1 -3.6,3.6 h-3.6 z" fill="#257de0"/>
-<text x="337.2" y="148.5" font-weight="600" fill="#191919">1.6</text>
+<path d="M322,134 h3.7 a3.7,3.7 0 0 1 3.7,3.7 v12.6 a3.7,3.7 0 0 1 -3.7,3.7 h-3.7 z" fill="#257de0"/>
+<text x="337.4" y="148.5" font-weight="600" fill="#191919">1.6</text>
 <text x="0" y="178.5" font-weight="600" fill="#191919">gpu_v1</text>
 <text x="86" y="178.5" fill="#666666">small cars, one pass per lap</text>
-<path d="M322,164 h22.6 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-22.6 z" fill="#257de0"/>
-<text x="356.6" y="178.5" font-weight="600" fill="#191919">5.9</text>
+<path d="M322,164 h23.0 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-23.0 z" fill="#257de0"/>
+<text x="357.0" y="178.5" font-weight="600" fill="#191919">5.9</text>
 <text x="0" y="208.5" font-weight="600" fill="#191919">gpu_v2</text>
 <text x="86" y="208.5" fill="#666666">running order in registers</text>
-<path d="M322,194 h51.1 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-51.1 z" fill="#257de0"/>
-<text x="385.1" y="208.5" font-weight="600" fill="#191919">12.2</text>
+<path d="M322,194 h50.7 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-50.7 z" fill="#257de0"/>
+<text x="384.7" y="208.5" font-weight="600" fill="#191919">12.0</text>
 <text x="0" y="238.5" font-weight="600" fill="#191919">gpu_v3</text>
 <text x="86" y="238.5" fill="#666666">tables in shared memory</text>
-<path d="M322,224 h91.0 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-91.0 z" fill="#257de0"/>
-<text x="425.0" y="238.5" font-weight="600" fill="#191919">21.0</text>
+<path d="M322,224 h88.7 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-88.7 z" fill="#257de0"/>
+<text x="422.7" y="238.5" font-weight="600" fill="#191919">20.3</text>
 <text x="0" y="268.5" font-weight="600" fill="#191919">gpu_v4</text>
 <text x="86" y="268.5" fill="#666666">a warp runs one race under 32 plans</text>
-<path d="M322,254 h308.7 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-308.7 z" fill="#257de0"/>
-<text x="642.7" y="268.5" font-weight="600" fill="#191919">69.2</text>
+<path d="M322,254 h303.9 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-303.9 z" fill="#257de0"/>
+<text x="637.9" y="268.5" font-weight="600" fill="#191919">67.3</text>
 <text x="0" y="298.5" font-weight="600" fill="#191919">gpu_v5</text>
 <text x="86" y="298.5" fill="#666666">less arithmetic, less shared memory</text>
 <path d="M322,284 h374.0 a4.0,4.0 0 0 1 4.0,4.0 v12.0 a4.0,4.0 0 0 1 -4.0,4.0 h-374.0 z" fill="#257de0"/>
-<text x="708.0" y="298.5" font-weight="600" fill="#191919">83.7</text>
+<text x="708.0" y="298.5" font-weight="600" fill="#191919">82.7</text>
 <path d="M322,39 V313" stroke="#c2c2c2"/>
 </svg>

@@ -2,30 +2,58 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
 
 #include "f1/stats.h"
 
 namespace f1 {
 namespace {
 
-// In 2,920 situations of 73 real races, a choice after so many races costs more than half a percentage point on one lap in
-// 2000. That of the planner does on one in 38.
+// Every way on is tried in so many races. Where the choice changes from one lap to the next, two of them are about as good.
+// So these two get more races for some laps before and after the change. In 2,920 situations of 73 real races, the choice
+// costs more than half a percentage point on one lap in 9000. That of the planner does on one in 40.
 constexpr int kRaces = 4096;
-// The first of them. No question reaches so far: the races that chose a plan would make it look better than it is.
+constexpr int kMoreRaces = 4 * kRaces;
+constexpr std::size_t kLapsAround = 4;
+// The first of these races. No question reaches so far: the races that chose a plan would make it look better than it is.
 constexpr long long kFirstRace = 1LL << 41;
 
 const char* const kNames[] = {"win", "podium", "top10", "place", "auto"};
 
+// A plan, and how its races went.
+struct Trial {
+    Plan plan;
+    Tally tally;
+    long long races = 0;
+};
+
+// Adds the next races for some of the trials.
+void run(std::vector<Trial>& trials, const std::set<int>& which, Query& q, int races) {
+    q.plans.clear();
+    for (const int k : which) {
+        q.plans.push_back(trials[static_cast<std::size_t>(k)].plan);
+    }
+    q.races = races;
+    // All engines agree on every race, so the fastest does this for the others too.
+    const std::vector<Tally> tallies = engines().back().run(q).plans;
+    std::size_t next = 0;
+    for (const int k : which) {
+        trials[static_cast<std::size_t>(k)].tally.add(tallies[next++]);
+        trials[static_cast<std::size_t>(k)].races += races;
+    }
+    q.first_race += races;
+}
+
 // The score as a chance. A place is worth ten percentage points where it is the goal. Elsewhere it is worth half a point,
 // which decides between plans with nearly the same chance.
-double value(const Tally& t, Goal goal) {
-    const double place = score(t, kRaces, kPlace);
-    return goal == kPlace ? 0.1 * place : score(t, kRaces, goal) + 0.005 * place;
+double value(const Trial& t, Goal goal) {
+    const double place = score(t.tally, t.races, kPlace);
+    return goal == kPlace ? 0.1 * place : score(t.tally, t.races, goal) + 0.005 * place;
 }
 
 // The ways on after a stop at the end of one lap, by the number of later stops.
 struct Lap {
-    int plan[kMaxStops];  // which of the simulated ones; -1: there is none
+    int trial[kMaxStops];  // -1: there is no such way
     double sum[kMaxStops];  // of the values from this lap to the last one, when the laps after it do their best
 };
 
@@ -43,6 +71,43 @@ int best_after(const Lap& lap, int previous) {
         }
     }
     return best;
+}
+
+// The best number of later stops for each lap.
+std::vector<int> best_ways(std::vector<Lap>& laps, const std::vector<Trial>& trials, Goal goal) {
+    for (std::size_t i = laps.size(); i-- > 0;) {
+        for (int later = 0; later < kMaxStops; ++later) {
+            double& sum = laps[i].sum[later];
+            if (laps[i].trial[later] < 0) {
+                sum = -std::numeric_limits<double>::infinity();
+                continue;
+            }
+            sum = value(trials[static_cast<std::size_t>(laps[i].trial[later])], goal);
+            if (i + 1 < laps.size()) {
+                sum += sum_after(laps[i + 1], best_after(laps[i + 1], later), later);
+            }
+        }
+    }
+    std::vector<int> ways;
+    for (const Lap& lap : laps) {
+        ways.push_back(best_after(lap, ways.empty() ? -1 : ways.back()));
+    }
+    return ways;
+}
+
+// The trials of both ways on the laps around each change.
+std::set<int> close_calls(const std::vector<Lap>& laps, const std::vector<int>& ways) {
+    std::set<int> which;
+    for (std::size_t i = 1; i < laps.size(); ++i) {
+        if (ways[i] == ways[i - 1]) {
+            continue;
+        }
+        for (std::size_t k = i - std::min(i, kLapsAround); k < std::min(i + kLapsAround, laps.size()); ++k) {
+            which.insert({laps[k].trial[ways[i - 1]], laps[k].trial[ways[i]]});
+        }
+    }
+    which.erase(-1);
+    return which;
 }
 
 }  // namespace
@@ -66,65 +131,59 @@ Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal) {
     const bool may_stay_out = s.two_compounds[static_cast<std::size_t>(car)];
     const bool two = may_stay_out || compound != s.race.cars[car].compound;
 
-    Query q;
-    q.race = s.race;
-    q.focus = car;
-    q.races = kRaces;
-    q.first_race = kFirstRace;
+    std::vector<Trial> trials;
     std::vector<Lap> laps;
     for (int stop = s.race.lap + 1; stop < s.race.laps; ++stop) {
         Lap lap = {};
-        const std::size_t before = q.plans.size();
+        const std::size_t before = trials.size();
         for (int later = 0; later < kMaxStops; ++later) {
             const Planner::Choice rest = planner.with_stops(later, stop, compound, 0, two);
-            lap.plan[later] = -1;
+            lap.trial[later] = -1;
             if (rest.cost < Planner::kImpossible) {
-                Plan plan;
-                plan.stops[0] = {stop, compound};
-                std::copy_n(rest.plan.stops, later, plan.stops + 1);
-                lap.plan[later] = static_cast<int>(q.plans.size());
-                q.plans.push_back(plan);
+                Trial trial;
+                trial.plan.stops[0] = {stop, compound};
+                std::copy_n(rest.plan.stops, later, trial.plan.stops + 1);
+                lap.trial[later] = static_cast<int>(trials.size());
+                trials.push_back(trial);
             }
         }
-        if (q.plans.size() > before) {
+        if (trials.size() > before) {
             laps.push_back(lap);
         }
     }
     if (may_stay_out) {
-        q.plans.push_back({});
+        trials.emplace_back();
     }
-    if (q.plans.empty()) {
+    if (trials.empty()) {
         return {goal, {}};
     }
-    // All engines agree on every race, so the fastest does this for the others too.
-    const std::vector<Tally> tallies = engines().back().run(q).plans;
+    Query q;
+    q.race = s.race;
+    q.focus = car;
+    q.first_race = kFirstRace;
+    std::set<int> which;
+    for (std::size_t k = 0; k < trials.size(); ++k) {
+        which.insert(static_cast<int>(k));
+    }
+    run(trials, which, q, kRaces);
 
     if (goal == kWithinReach) {
-        const auto reached = [&](const Tally& t) { return score(t, kRaces, goal) >= 0.03; };
+        const auto reached = [&](const Trial& t) { return score(t.tally, t.races, goal) >= 0.03; };
         goal = kWin;
-        while (goal != kPlace && std::none_of(tallies.begin(), tallies.end(), reached)) {
+        while (goal != kPlace && std::none_of(trials.begin(), trials.end(), reached)) {
             goal = static_cast<Goal>(goal + 1);
         }
     }
-
-    for (std::size_t i = laps.size(); i-- > 0;) {
-        for (int later = 0; later < kMaxStops; ++later) {
-            double& sum = laps[i].sum[later];
-            if (laps[i].plan[later] < 0) {
-                sum = -std::numeric_limits<double>::infinity();
-                continue;
-            }
-            sum = value(tallies[static_cast<std::size_t>(laps[i].plan[later])], goal);
-            if (i + 1 < laps.size()) {
-                sum += sum_after(laps[i + 1], best_after(laps[i + 1], later), later);
-            }
-        }
+    std::vector<int> ways = best_ways(laps, trials, goal);
+    which = close_calls(laps, ways);
+    if (!which.empty()) {
+        run(trials, which, q, kMoreRaces);
+        ways = best_ways(laps, trials, goal);
     }
+
     Candidates chosen = {goal, {}};
-    int later = -1;
-    for (const Lap& lap : laps) {
-        later = best_after(lap, later);
-        chosen.plans.push_back(q.plans[static_cast<std::size_t>(lap.plan[later])]);
+    for (std::size_t i = 0; i < laps.size(); ++i) {
+        chosen.plans.push_back(trials[static_cast<std::size_t>(laps[i].trial[ways[i]])].plan);
     }
     if (may_stay_out) {
         chosen.plans.push_back({});

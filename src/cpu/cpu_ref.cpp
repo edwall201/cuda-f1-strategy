@@ -70,7 +70,7 @@ void set_up(const Query& q, const Plan& plan, uint64_t race_index, CarState (&ca
         s.wear = race.tyre_wear_ms[car.compound];
         s.tyre = race.tyre_offset_ms[car.compound] + s.wear * car.age;
         s.age = car.age;
-        s.out_lap = car.out ? race.lap : lap_drawn_from(word0, race.retire_span, race.lap + 1);
+        s.out_lap = car.out ? race.lap : lap_drawn_from(word0, car.retire_span, race.lap + 1);
 
         if (!car.out && s.out_lap <= race.laps) {
             const int cause = byte_of(word0, 2);
@@ -184,6 +184,9 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
         // it goes between the last two, `second` and `last`, and the car that it passed has to follow it. So it can pass
         // one car per lap, and the queue stays in order, with a gap after each car. The safety car leads the queue at the
         // pace of the car that was in front. Cars in the pit lane hold up nobody.
+        //
+        // A car that comes close to the last one of the queue, but not past it, loses time in its dirty air: the more, the
+        // closer it would come.
         const int gap = race.follow_gap_ms[phase];
         const int front = cars[order[0]].time;
         int last = phase == kSafetyCar ? front - gap : kNobody;
@@ -201,8 +204,9 @@ Outcome simulate(const Query& q, const Plan& plan, uint64_t race_index, int (&or
                 second = arrival[c] = std::max(alone[c], second + gap);
                 last = arrival[last_car] = std::max(last, second + gap);
             } else {
+                const int closer = phase != kGreen ? 0 : std::clamp(last + race.wake_ms - alone[c], 0, race.wake_ms);
                 second = last;
-                last = arrival[c] = std::max(alone[c], last + gap);
+                last = arrival[c] = std::max(alone[c] + closer * race.wake_cost / 256, last + gap);
                 last_car = c;
             }
         }

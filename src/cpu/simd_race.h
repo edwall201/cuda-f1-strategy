@@ -120,9 +120,11 @@ struct Lap {
     bool cheap_stop;  // for cars whose tyres are old enough
     int window;  // stops planned within this many laps are made now
     int focus_window;
-    int gap;  // in units of a key, like the next two
+    int gap;  // in units of a key, like the next three
+    int wake;
     int catch_up;
     int pit_loss;
+    int wake_cost;  // out of 256
     uint32_t retiring;  // cars
 };
 
@@ -201,7 +203,7 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
         const Car& car = race.cars[c];
         const uint32_t word0 = setup[c / kSetupCarsPerDraw][2 * (c % kSetupCarsPerDraw)];
         const uint32_t word1 = setup[c / kSetupCarsPerDraw][2 * (c % kSetupCarsPerDraw) + 1];
-        const int out_lap = lap_drawn_from(word0, race.retire_span, race.lap + 1);
+        const int out_lap = lap_drawn_from(word0, car.retire_span, race.lap + 1);
         if (!car.out && out_lap <= race.laps) {
             d.retiring[out_lap] |= 1u << c;
             const int cause = byte_of(word0, 2);
@@ -309,6 +311,16 @@ F1_SIMD_INLINE typename V::M is_among(typename V::I car, uint32_t cars) {
     return V::eq(V::and_(V::srlv(V::set1(static_cast<int>(cars)), car), V::set1(1)), V::set1(1));
 }
 
+// The time of a car that does not pass, if it would arrive at `alone`: held up by the car at `last`, or slowed down by its
+// wake. Both are keys of this car. When the product overflows, the loss is too small, but then the car is held up.
+template <typename V>
+F1_SIMD_INLINE typename V::I behind_of(const Lap& lap, typename V::I last, typename V::I alone) {
+    using I = typename V::I;
+    const I closer = V::max(V::add(last, V::sub(V::set1(lap.wake), alone)), V::set1(0));  // than wake_ms
+    const I loss = V::and_(V::mul16(V::template srl<kKeyShift>(closer), V::set1(lap.wake_cost)), V::set1(~kCarBits));
+    return V::max(V::add(alone, loss), V::add(last, V::set1(lap.gap)));
+}
+
 // Where a car that passes comes in: behind the last one that was put in its place and is still racing.
 template <typename V>
 F1_SIMD_INLINE typename V::I ahead_of(const Field<V>& f, int p, typename V::M left, typename V::I before_stop) {
@@ -350,7 +362,7 @@ F1_SIMD_INLINE void special_place(const Job& job, const Draws& d, const Lap& lap
 
     const I gap = V::set1(lap.gap);
     const I ahead = ahead_of<V>(f, p, q.left, q.before_stop);
-    const I behind = V::max(alone, V::add(with_car<V>(q.last, car), gap));
+    const I behind = behind_of<V>(lap, with_car<V>(q.last, car), alone);
     I placed = V::select(passes, V::max(alone, V::add(with_car<V>(ahead, car), gap)), q.last);
     I placed_state = V::select(passes, state, q.last_state);
     const I pushed = V::max(q.last, with_car<V>(V::add(placed, gap), car_of<V>(q.last)));
@@ -467,7 +479,11 @@ F1_SIMD_NOINLINE void run_lap(const Job& job, const Draws& d, const Lap& lap, Fi
         }
         I placed = q.last;
         I placed_state = q.last_state;
-        q.last = V::max(alone, V::add(behind, gap));
+        if constexpr (kIsGreen) {
+            q.last = behind_of<V>(lap, behind, alone);
+        } else {
+            q.last = V::max(alone, V::add(behind, gap));
+        }
         if (V::any(passes)) {
             const I ahead = ahead_of<V>(f, p, q.left, q.before_stop);
             const I passed = placed;
@@ -542,6 +558,8 @@ F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int first_plan, Fi
         lap.window = race.stop_window[lap.phase];
         lap.focus_window = still_out ? 0 : race.focus_window[lap.phase];
         lap.gap = race.follow_gap_ms[lap.phase] * kKeyUnit;
+        lap.wake = race.wake_ms * kKeyUnit;
+        lap.wake_cost = lap.phase == kGreen ? race.wake_cost : 0;
         lap.catch_up = lap.phase == kSafetyCar && !comes_out ? race.sc_catch_ms * kKeyUnit : 0;
         lap.pit_loss = race.pit_loss_ms[lap.phase] * kKeyUnit + lap.catch_up;  // a car that stops does not catch up
         lap.retiring = d.retiring[number];

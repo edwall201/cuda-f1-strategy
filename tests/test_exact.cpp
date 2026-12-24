@@ -68,7 +68,9 @@ std::vector<Scenario> scenarios(bool quick) {
     add("the last lap", query(last, 3, {{}, {}}, 30000));
 
     f1::Race chaos = busy_race(21, 10, 50);
-    chaos.retire_span = 60;
+    set_retire_span(chaos, 60);
+    chaos.cars[4].retire_span = 0;
+    chaos.cars[13].retire_span = 1;
     chaos.sc_span = 25;
     chaos.vsc_span = 25;
     chaos.sc_per_retirement = 150;
@@ -101,14 +103,31 @@ std::vector<Scenario> scenarios(bool quick) {
     add("every stop is covered", query(nervous, 9, thin_out(every_lap(nervous, f1::kMedium), 12), 30000));
 
     f1::Race never = busy_race(20, 12, 60);
-    never.retire_span = never.sc_span = never.vsc_span = 0;
+    set_retire_span(never, 0);
+    never.sc_span = never.vsc_span = 0;
     std::fill(std::begin(never.pass_ms), std::end(never.pass_ms), static_cast<int16_t>(30000));
     add("no events, and nobody can pass", query(never, 8, thin_out(every_lap(never, f1::kHard), 23), 20000));
 
     f1::Race easy = busy_race(20, 12, 60);
     std::fill(std::begin(easy.pass_ms), std::end(easy.pass_ms), static_cast<int16_t>(0));
     std::fill(std::begin(easy.follow_gap_ms), std::end(easy.follow_gap_ms), 1);
+    easy.wake_cost = 0;
     add("passing is easy, and cars may be 1 ms apart", query(easy, 8, thin_out(every_lap(easy, f1::kHard), 23), 20000));
+
+    f1::Race wide = busy_race(20, 12, 60);
+    wide.follow_gap_ms[f1::kGreen] = 4000;
+    wide.wake_ms = 8000;
+    wide.wake_cost = 128;
+    add("the most dirty air that there can be", query(wide, 8, thin_out(every_lap(wide, f1::kMedium), 23), 20000));
+
+    // The laps of the others would end up to 45 s before those of the car ahead, which is more than 16 bits can hold.
+    f1::Race train = busy_race(20, 12, 60);
+    std::fill(std::begin(train.pass_ms), std::end(train.pass_ms), static_cast<int16_t>(32000));
+    train.cars[2].pace_ms += 31000;
+    train.cars[2].retire_span = 0;
+    train.wake_ms = 8000;
+    train.wake_cost = 22;
+    add("all stuck behind a very slow car", query(train, 8, thin_out(every_lap(train, f1::kHard), 23), 20000));
 
     const f1::RaceFile spain = f1::load_race(f1::find_race("2024_spain"));
     const f1::Snapshot& now = spain.after_lap.at(17);

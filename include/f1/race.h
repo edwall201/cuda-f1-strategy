@@ -38,6 +38,7 @@ struct Car {
     int compound = kMedium;
     int age = 0;  // laps done by the tyres
     bool out = false;  // retired
+    int retire_span = 0;  // its chance to retire is 1 / retire_span per lap, see Race::sc_span
 
     // What it may do. Plan k has k stops, and a race follows the first plan whose plan_end is above a random byte. The
     // byte is the same for all cars, because what makes one team stop once more, such as tyres that last less than
@@ -78,6 +79,11 @@ struct Race {
     // start, because what to do about that one is for the plans to say.
     int focus_window[kPhases] = {};
 
+    // Under green, a car that would cross the line within wake_ms of the car ahead drives in its dirty air. That costs it
+    // wake_cost / 256 of every millisecond that it would be closer than that.
+    int wake_ms = 0;
+    int wake_cost = 0;
+
     // Behind the safety car the field closes up: by this much per lap, from the second lap of the period on.
     int sc_catch_ms = 0;
     // The best tyres from the end of each lap to the finish, and the second best: for stops that a safety car brings
@@ -88,7 +94,6 @@ struct Race {
     int cover_laps = 0;    //   forward by this many laps
 
     // Chances per lap are 1 / span: the event falls on a lap drawn evenly from the next `span` laps. 0: never.
-    int retire_span = 0;  // each car
     int sc_span = 0;  // a safety car that no retirement in the simulation explains
     int vsc_span = 0;
     int sc_per_retirement = 0;  // out of 256

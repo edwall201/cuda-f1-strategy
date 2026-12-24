@@ -35,9 +35,10 @@ STOP_CHOICE = (9.0, 38.0, 11.0)  # s; what teams count on top of a stop at half 
 #                                  and the extra time of a plan that makes it e times less likely
 PLAN_SHIFT = (1.0, 5.0)  # laps; mean and sd of the difference between the stops made and planned
 STOP_WINDOW = (0, 3, 6)  # laps
-FOCUS_WINDOW = (0, 3, 15)
+FOCUS_WINDOW = (0, 10, 22)  # the same for the car whose plans are compared
 SC_AGE = {0.0: 4, 0.03: 4, 0.15: 6, 0.45: 8, 0.60: 12, 0.70: 18, 0.90: 25, 0.901: 100, 1.0: 100}  # laps, by chance
 COVER = (4000, 5)  # ms, laps
+WAKE = (4000, 0.15)  # ms behind another car, and the time that every ms closer costs
 CASES = 20  # of the tyre wear, for each lap
 
 
@@ -83,9 +84,11 @@ def header(r, past):
         f"plan_shift {_weights((n, round(norm.pdf((n - PLAN_SHIFT[0]) / PLAN_SHIFT[1]), 4)) for n in range(-14, 17))}",
         f"sc_laps {_weights(events['sc_laps'])}",
         f"vsc_laps {_weights(events['vsc_laps'])}",
-        f"spans {events['retire_span']} {events['sc_span']} {events['vsc_span']}  # retirement, safety car, VSC",
+        f"spans {events['retire_span']} {events['sc_span']} {events['vsc_span']}  # laps: retirement (of an average car), "
+        "safety car, VSC",
         f"per_retirement {events['sc_per_retirement']} {events['vsc_per_retirement']}  # of 256: safety car, VSC",
         f"follow_gap {_ms(model.FOLLOW_GAP)} {_ms(model.FOLLOW_GAP)} 450  # green, VSC, safety car",
+        f"wake {WAKE[0]} {round(256 * WAKE[1])}  # how far it reaches; of 256, what every ms closer costs",
         f"stop_window {' '.join(map(str, STOP_WINDOW))}",
         f"focus_window {' '.join(map(str, FOCUS_WINDOW))}",
         "sc_age " + " ".join(f"{chance:g}:{age}" for chance, age in SC_AGE.items()),
@@ -135,7 +138,8 @@ def after_lap(r, past, lap, prior=None):
               for name, wear in zip(NAMES, wear_cases(ahead).T)]
 
     leader = np.nanmin(r.time[:, lap])
-    lines.append("# car, gap, tyres and their laps, compounds used, pace, its uncertainty")
+    retire_span = dict(zip(r.order(lap), past.retire_spans(len(r.codes))))
+    lines.append("# car, gap, tyres and their laps, compounds used, pace, its uncertainty, retires once in this many laps")
     for c in np.argsort([g or 99 for g in r.grid], kind="stable"):  # in order of the starting grid
         if np.isnan(r.time[c, lap]):
             lines.append(f"car {r.codes[c]} out")
@@ -146,7 +150,8 @@ def after_lap(r, past, lap, prior=None):
             compound, age = r.compound[c, lap + 1], r.age[c, lap + 1]
         used = set(r.compound[c, 1:lap + 1]) | {compound}
         sd = np.hypot(fit.pace_se[c], DRIFT * fit.sigma)
-        lines.append(f"car {r.codes[c]} {_ms(gap)} {NAMES[compound]} {age} {len(used)} {_ms(ahead.pace[c])} {_ms(sd)}")
+        lines.append(f"car {r.codes[c]} {_ms(gap)} {NAMES[compound]} {age} {len(used)} {_ms(ahead.pace[c])} {_ms(sd)} "
+                     f"{round(retire_span[c])}")
     return lines
 
 

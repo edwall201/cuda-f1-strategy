@@ -142,9 +142,10 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board
         const int alone = start + own - catch_up;
         const uint32_t queue = __ballot_sync(0xffffffffu, racing && !stops && !retires);
 
-        // The queue. The end of it at a car is the latest of: that car alone, the car ahead alone + 1 gap, and so on. The
-        // first pass from the front is right, and changes the end of the queue for the cars behind it: so once more for
-        // them, until there is none.
+        // The queue. The end of it at a car is the latest of: that car alone, the car ahead alone + 1 gap, and so on. What
+        // the wake costs a car depends on the end of the queue ahead of it, so this starts without the wake and repeats
+        // until nothing changes; every time, at least one more car is right. The first pass from the front is right, too,
+        // and changes the end of the queue for the cars behind it: so once more for them, until there is none.
         int last = phase == kSafetyCar ? from_lane(start, 0) - gap : -(1 << 24);
         int second = last;
         int last_own = 0;
@@ -155,17 +156,26 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board
             const bool in_rest = rest >> lane & 1u;
             const uint32_t ahead = rest & below(lane);
             const int rank = __popc(ahead);
-            int end = in_rest ? alone - rank * gap : -(1 << 30);
-#pragma unroll
-            for (int d = 1; d < 32; d *= 2) {
-                const int other = __shfl_up_sync(0xffffffffu, end, d);
-                end = lane >= d ? max(end, other) : end;
-            }
-            end = max(end, last + gap) + rank * gap;
             const int next = ahead != 0 ? highest(ahead) : lane;
-            const int end_ahead = from_lane(end, next);
+            int end;
+            int my_last;
+            int loss = 0;
+            for (bool settled = false; !settled;) {
+                end = in_rest ? alone + loss - rank * gap : -(1 << 30);
+#pragma unroll
+                for (int d = 1; d < 32; d *= 2) {
+                    const int other = __shfl_up_sync(0xffffffffu, end, d);
+                    end = lane >= d ? max(end, other) : end;
+                }
+                end = max(end, last + gap) + rank * gap;
+                const int end_ahead = from_lane(end, next);
+                my_last = ahead != 0 ? end_ahead : last;
+                const int guess = loss;
+                const int closer = min(max(my_last + g_race.wake_ms - alone, 0), g_race.wake_ms);
+                loss = in_rest && is_green ? closer * g_race.wake_cost >> 8 : 0;
+                settled = __all_sync(0xffffffffu, loss == guess);
+            }
             const int own_ahead = from_lane(own, next);
-            const int my_last = ahead != 0 ? end_ahead : last;
             const int my_last_own = ahead != 0 ? own_ahead : last_own;
             if (in_rest) {
                 arrival = end;

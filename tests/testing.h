@@ -110,6 +110,8 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
     race.follow_gap_ms[f1::kGreen] = 700;
     race.follow_gap_ms[f1::kVsc] = 700;
     race.follow_gap_ms[f1::kSafetyCar] = 1000;
+    race.wake_ms = 4000;
+    race.wake_cost = 38;
     race.stop_window[f1::kVsc] = 3;
     race.stop_window[f1::kSafetyCar] = 6;
     race.focus_window[f1::kVsc] = 4;
@@ -121,7 +123,6 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
     }
     race.cover_gap_ms = 4000;
     race.cover_laps = 8;
-    race.retire_span = 500;
     race.sc_span = 200;
     race.vsc_span = 150;
     race.sc_per_retirement = 90;
@@ -134,6 +135,7 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
         car.pace_sd_ms = 120;
         car.compound = c % 3;
         car.age = std::min(lap, 5 + 7 * c % 11);
+        car.retire_span = 1000 - 45 * c;
         if (to_go > 24) {
             for (int k = 1; k <= f1::kMaxStops; ++k) {
                 for (int i = 0; i < k; ++i) {
@@ -148,6 +150,12 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
     }
     f1::normalize_pace(race);
     return race;
+}
+
+inline void set_retire_span(f1::Race& race, int span) {
+    for (f1::Car& car : race.cars) {
+        car.retire_span = span;
+    }
 }
 
 // Stopping for `compound` at the end of each lap from the next one to the last but one.

@@ -38,8 +38,10 @@ void Car::follow(const Plan& plan) {
 void check(const Race& race) {
     require(race.num_cars >= 2 && race.num_cars <= kMaxCars, "needs 2 to 22 cars");
     require(race.lap >= 0 && race.lap < race.laps && race.laps <= kMaxLaps, "laps out of range");
-    require(race.retire_span >= 0 && race.sc_span >= 0 && race.vsc_span >= 0, "event spans must not be negative");
-    require(std::max({race.retire_span, race.sc_span, race.vsc_span}) < 1 << 15, "event spans must be below 32768");
+    const auto is_span = [](int span) { return span >= 0 && span < 1 << 15; };
+    require(is_span(race.sc_span) && is_span(race.vsc_span) &&
+                std::all_of(race.cars, race.cars + race.num_cars, [&](const Car& car) { return is_span(car.retire_span); }),
+            "event spans must be in [0, 32768)");
     require(race.sc_per_retirement >= 0 && race.vsc_per_retirement >= 0 &&
                 race.sc_per_retirement + race.vsc_per_retirement <= 256,
             "chances of a safety car must add up to at most 256");
@@ -56,6 +58,11 @@ void check(const Race& race) {
                 "stop windows must be in [0, 32)");
     }
     require(race.stop_window[kGreen] == 0 && race.focus_window[kGreen] == 0, "under green, stops are made as planned");
+    require(race.wake_ms >= 0 && race.wake_ms < 8192 && race.wake_cost >= 0 && race.wake_cost < 256, "wake out of range");
+    // So the wake makes no difference to a car that is held up. Some engines give such a car a loss that is too small or
+    // too large, but never one that would take it beyond the following distance.
+    require(race.wake_ms * race.wake_cost <= 256 * race.follow_gap_ms[kGreen],
+            "the wake must not cost more than the following distance");
     for (const auto& best : race.sc_compound) {
         require(best[0] >= 0 && best[0] < kCompounds && best[1] >= 0 && best[1] < kCompounds, "unknown sc_compound");
     }
@@ -85,7 +92,9 @@ void check(const Race& race) {
     const int most_stops = kMaxStops + (race.sc_span > 0 || race.sc_per_retirement > 0 || race.neutral_phase == kSafetyCar
                                              ? to_go / (youngest + 1)
                                              : 0);
-    const int worst_queue = kMaxCars * *std::max_element(std::begin(race.follow_gap_ms), std::end(race.follow_gap_ms));
+    // Neither the following distance nor the wake can take a car further back from the car ahead than this.
+    const int worst_gap = std::max(race.wake_ms, *std::max_element(std::begin(race.follow_gap_ms), std::end(race.follow_gap_ms)));
+    const int worst_queue = kMaxCars * worst_gap;
     for (int c = 0; c < race.num_cars; ++c) {
         const Car& car = race.cars[c];
         if (car.out) {

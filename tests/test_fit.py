@@ -304,6 +304,28 @@ def test_passing(races_by_difficulty):
     expect(history.History([], "2023-01-01").passing("Nowhere", []) == model.PASS_CERTAIN, "without any history: as usual")
 
 
+def test_retirements(races):
+    print("Retirements")
+    races = [copy.deepcopy(r) for r, _ in races]
+    for r in races:
+        for lap, place in ((21, -1), (41, 5)):  # the car in this place gives up on that lap
+            car = r.order(lap - 1)[place]
+            r.time[car, lap:], r.completed[car], r.retired[car] = np.nan, lap - 1, True
+    past = history.History([model.summarize(r) for r in races], "2025-01-01")
+    spans = past.retire_spans(CARS)
+    expected = sum((1 / spans[:len(r.order(lap))]).sum() for r in races for lap in range(1, LAPS))
+    expect(abs(expected - 2 * len(races)) < 1, f"as many are expected as there were: {expected:.1f} of {2 * len(races)}")
+
+    nothing = history.History([], "2023-01-01")
+    spans, r, lap = nothing.retire_spans(CARS), races[0], 30
+    expect(spans[0] == 1400, "without any history: as usual")
+    lines = [line.split() for line in fit.after_lap(r, nothing, lap) if line.startswith("car ")]
+    given = {line[1]: int(line[-1]) for line in lines if line[2] != "out"}
+    by_place = [given[r.codes[c]] for c in r.order(lap)]
+    expect(by_place == [round(v) for v in spans[:CARS - 1]] and by_place == sorted(by_place, reverse=True),
+           f"the leader once in {by_place[0]} laps, the last of the 19 cars that are left once in {by_place[-1]}")
+
+
 def test_no_look_ahead(races):
     print("What is known after a lap")
     past = history.History([], "2024-01-01")
@@ -334,6 +356,7 @@ def main():
     test_summaries()
     test_lap_times(spread)
     test_passing(close)
+    test_retirements(spread)
     test_no_look_ahead(close[2.5])
     print(f"\n{'FAILED' if failures else 'OK'} ({failures} failure{'' if failures == 1 else 's'})")
     sys.exit(failures > 0)

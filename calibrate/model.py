@@ -26,6 +26,8 @@ SIGMA = 0.28
 FIELD_STEP, FIELD_LAP = 0.15, 0.05
 WEAR_CHANGE = 0.015  # s per lap; how far the wear of a compound in the laps to come is from that in the laps so far
 
+RETIRE_RISE = 1.7  # the last of the field retires e^1.7 = 5.5 times as often as the leader, the others in between
+
 # Levels of the quantiles that describe a distribution. The first and the last stand for the outermost of the 256 cells
 # of a table.
 LEVELS = np.array([0.002, 0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.98, 0.99, 0.998])
@@ -70,6 +72,11 @@ class Fit:
 
     def expected(self, car, lap, compound, age):
         return self.base + self.trend * (lap - self.laps / 2) + self.pace[car] + self.tyre(compound, age)
+
+
+def retire_risk(field):
+    """By position, how many times as often as the leader a car retires."""
+    return np.exp(RETIRE_RISE * np.linspace(0.0, 1.0, field))
 
 
 def racing_laps(r, upto=None):
@@ -268,6 +275,7 @@ def summarize(r):
     starts = [[first for p, first, _ in runs if p == phase] for phase in (rd.VSC, rd.SC)]
     s = {"name": r.name, "date": r.date, "circuit": r.circuit, "year": r.year, "laps": r.laps,
          "dry": not r.wet and not r.red_flag, "neutral": runs, "car_laps": int(r.completed.sum()),
+         "field": len(r.codes), "running": [len(r.order(lap)) for lap in range(1, r.laps)],
          "retirements": len(out_laps), "starts": [len(v) for v in starts],
          "brought_out": [sum(any(0 <= first - lap <= 1 for lap in out_laps) for first in v) for v in starts]}
     if not s["dry"]:

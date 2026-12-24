@@ -73,6 +73,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
         const int window = g_race.stop_window[phase];
         const int focus_window = still_out ? 0 : g_race.focus_window[phase];
         const int gap = g_race.follow_gap_ms[phase];
+        const int wake_cost = phase == kGreen ? g_race.wake_cost : 0;
         const int green_after = green + (phase == kGreen);
         before = phase;
 
@@ -142,8 +143,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
                     if (open != 0) {
                         key[closed++] = open;
                     }
+                    const int closer = max(last + g_race.wake_ms - alone, 0);  // than wake_ms
                     second = last;
-                    last = max(alone, last + gap);
+                    last = max(alone + (closer * wake_cost >> 8), last + gap);
                     last_own = own;
                     open = make_key(last, c);
                 }

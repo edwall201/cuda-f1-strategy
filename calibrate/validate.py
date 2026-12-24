@@ -48,7 +48,7 @@ def finishing_order(r):
 
 def _override(constants):
     for name, value in constants.items():
-        setattr(fit, name, value)
+        setattr(next(m for m in (fit, model, history) if hasattr(m, name)), name, value)
 
 
 def names_of(years):
@@ -250,7 +250,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--years", nargs=2, type=int, default=(2024, 2100))
     parser.add_argument("--races", type=int, default=10000, help="simulated races per forecast")
-    parser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE", help="constants of fit.py")
+    parser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
+                        help="constants of fit.py, model.py or history.py that the forecasts use")
     parser.add_argument("--advice", action="store_true", help="also compare the advice with its claims, best with a GPU")
     args = parser.parse_args()
     constants = {name: eval(value) for name, value in (item.split("=", 1) for item in args.set)}  # noqa: S307

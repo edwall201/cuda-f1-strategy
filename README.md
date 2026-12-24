@@ -6,9 +6,9 @@ This program simulates the rest of a Grand Prix, up to a million times for every
 and shows which lap gives the best chance to win. Safety cars, retirements, slow pit stops, overtaking and the stops of the
 other teams are random. The numbers behind them are fitted to the timing data of real races.
 
-On the GPU of a laptop (RTX 3070) it simulates **84 million races per second**, fast enough to redraw the whole curve
-while a slider moves. That is 10 to 11 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
-about 290 times as fast as plain C++ on the same threads.
+On the GPU of a laptop (RTX 3070) it simulates **83 million races per second**, fast enough to redraw the whole curve
+while a slider moves. That is 10 to 12 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
+about 280 times as fast as plain C++ on the same threads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/page_dark.jpg">
@@ -16,12 +16,14 @@ about 290 times as fast as plain C++ on the same threads.
 </picture>
 
 **The question in the picture.** Spain 2024: Verstappen comes in at the end of lap 17, and Norris is 0.8 s behind. Should
-Norris follow on the next lap? That wins 52.4% of the simulated races, and waiting until lap 20 wins 52.8%. The difference
-of 0.4 percentage points is known to ±0.1, because both plans meet the same safety cars and the same luck.
+Norris follow on the next lap? That wins 51.7% of the simulated races. Staying out until lap 28 wins 55.1%, because one set
+of hard tyres may then last to the end. The difference of 3.4 percentage points is known to ±0.1, because both plans meet
+the same safety cars and the same luck.
 
-How fast the tyres will wear is known much less well. So the page simulates 20 more cases of that, and warns: "Pit now"
-is right in only 11 of them. In the other 9, most of them with less wear of the softs, a later stop is clearly better. In
-the real race Norris stopped on lap 23 and finished second, 2.2 s behind.
+How fast the tyres will wear is known much less well. So the page simulates 20 more cases of that, and warns: the advice
+holds in only 7 of them, and in 12 an earlier stop is clearly better. The race went like those 12: the hards wore nearly
+one and a half times as fast as expected, and every car stopped at least twice. For that wear, the program says lap 24, for
+mediums, and once more on lap 45. Norris stopped on laps 23, for mediums, and 47, and finished second, 2.2 s behind.
 
 [Run it](#run-it) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [What it leaves out](#what-it-leaves-out) ·
 [The model](docs/model.md) · [Optimization log](docs/optimization_log.md)
@@ -30,7 +32,7 @@ the real race Norris stopped on lap 23 and finished second, 2.2 s behind.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/speed_dark.svg">
-  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.29, cpu_avx2 3.6, cpu_avx512 7.6, gpu_v0 1.6, gpu_v1 5.9, gpu_v2 12.2, gpu_v3 21.0, gpu_v4 69.2, gpu_v5 83.7.">
+  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.29, cpu_avx2 3.6, cpu_avx512 7.2, gpu_v0 1.6, gpu_v1 5.9, gpu_v2 12.0, gpu_v3 20.3, gpu_v4 67.3, gpu_v5 82.7.">
 </picture>
 
 A race is one simulation of 20 cars over 49 laps under one plan. All engines simulate exactly the same races. They took
@@ -43,7 +45,7 @@ turns in 3 processes with 15 rounds each ([`results/speed.csv`](results/speed.cs
   different plans. They meet the same safety cars and retirements at the same time, so they rarely need different branches,
   and they share the random numbers.
 - **The obvious mapping loses.** `gpu_warp`, with one lane per car, keeps more lanes busy and issues more instructions per
-  cycle than v5. It is still 11 times slower, because it needs 11 times as many instructions.
+  cycle than v5. It is still 18 times slower, because it needs 17 times as many instructions.
 - **v5 runs into the power limit** of the laptop. From there on only less work helps, not fewer idle cycles.
 
 The [optimization log](docs/optimization_log.md) has the measurements of each step, and the experiments that did not pay.
@@ -52,12 +54,12 @@ The [optimization log](docs/optimization_log.md) has the measurements of each st
 
 **Equal, not close.** Every time is a whole number of milliseconds, like the official timing, and every random number
 depends only on the race, the lap and the car that it is for. So a race has one correct result. Each engine has to
-reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.3 million races in 16 scenarios,
+reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.4 million races in 18 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 141 of them, one at a time, in the fastest GPU version, the CPU versions, the choice of the later
-stops, the server and the fit of the tyres. The tests noticed 125. Three do not change any result, one only makes the
-chosen plans look slightly better, and twelve led to better tests.
+**Mistakes on purpose.** 205 of them, one at a time, in the engines, the choice of the later stops, the server and the fits.
+The tests noticed 181. Five do not change any result, one only makes the chosen plans look slightly better, and eighteen
+led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -65,7 +67,7 @@ error in places, and less for a forecast that spreads its chances well:
 
 | Positions stay as they are | As usual for cars in that position | Simulation |
 |---:|---:|---:|
-| 2.00 | 1.49 | **1.13** |
+| 2.00 | 1.49 | **1.12** |
 
 **The decision itself** has no true answer to compare with, because nobody knows what would have happened. The closest
 thing are pairs of cars that ran close together and stopped some laps apart: what was the earlier stop worth? These are
@@ -85,14 +87,14 @@ often for the wear that the race showed in the end. For 672 pieces of advice in 
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 248 | 53% | 52 ± 4% |
-| 15 to 18 | 162 | 82% | 82 ± 4% |
-| 19 or 20 | 262 | 99% | 98 ± 1% |
+| fewer than 15 of the 20 cases | 250 | 51% | 49 ± 4% |
+| 15 to 18 | 152 | 81% | 83 ± 3% |
+| 19 or 20 | 270 | 99% | 98 ± 1% |
 
 ## What it leaves out
 
 Rain, red flags, lapped cars, damage, team orders, time penalties and special tyre rules. Simulated races have about a
-third more passes than real ones, and the chances to win are a little too cautious.
+fifth more passes than real ones, and the chances to win are a little too cautious.
 [The model](docs/model.md#the-honest-footnotes) has the details.
 
 ## Run it

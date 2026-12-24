@@ -6,13 +6,15 @@
 //   sc_laps 3:9 4:6 5:1             a table by value:weight; also vsc_laps and plan_shift
 //   pit_loss 22400 14000 30000      by phase: green, virtual safety car, safety car; also follow_gap and stop_window
 //   stop_cost, sc_catch, cover (gap, laps), spans (retirement, safety car, VSC), per_retirement (safety car, VSC)
+//   wake 4000 38                    how far dirty air reaches; and of 256, what every ms closer than that costs
 //   raced NOR 2 23 MEDIUM 47 SOFT   optional: what happened in the end, the place (or out) and the stops
 // and for every lap that a simulation can start from:
 //   lap 17
 //   phase green 0                   or vsc or sc, and the laps it has lasted
 //   tyre SOFT 0 101 25              offset, wear per lap, longest stint
 //   wear_cases SOFT 62 88 101 133   optional: versions of the wear that are all as likely; the n-th ones belong together
-//   car NOR 5104 SOFT 17 1 0 90     gap to the leader, tyres, their age, compounds used, pace, its uncertainty
+//   car NOR 5104 SOFT 17 1 0 90 900 gap to the leader, tyres, their age, compounds used, pace, its uncertainty; and
+//                                   optional: this car's own span for a retirement
 //   car SAR out
 //   stops NOR 23 MEDIUM 47 SOFT     optional: instead of what the planner expects of this car
 #pragma once

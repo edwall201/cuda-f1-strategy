@@ -61,7 +61,7 @@ __device__ void set_up(uint64_t seed, uint64_t race_index, int focus, CarState* 
         s.wear = g_race.tyre_wear_ms[car.compound];
         s.tyre = g_race.tyre_offset_ms[car.compound] + s.wear * car.age;
         s.age = car.age;
-        s.out_lap = car.out ? g_race.lap : lap_drawn_from(word0, g_race.retire_span, g_race.lap + 1);
+        s.out_lap = car.out ? g_race.lap : lap_drawn_from(word0, car.retire_span, g_race.lap + 1);
 
         if (!car.out && s.out_lap <= g_race.laps) {
             const int cause = byte_of(word0, 2);
@@ -203,8 +203,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
                 second = arrival[c] = max(alone[c], second + gap);
                 last = arrival[last_car] = max(last, second + gap);
             } else {
+                const int closer = phase != kGreen ? 0 : min(max(last + g_race.wake_ms - alone[c], 0), g_race.wake_ms);
                 second = last;
-                last = arrival[c] = max(alone[c], last + gap);
+                last = arrival[c] = max(alone[c] + closer * g_race.wake_cost / 256, last + gap);
                 last_car = c;
             }
         }

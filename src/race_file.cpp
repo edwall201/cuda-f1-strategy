@@ -52,9 +52,11 @@ public:
 
     int integer() { return static_cast<int>(std::lround(number(word()))); }
 
+    bool more() { return !(in_ >> std::ws).eof(); }
+
     std::vector<int> integers() {  // at least one
         std::vector<int> out = {integer()};
-        while (!(in_ >> std::ws).eof()) {
+        while (more()) {
             out.push_back(integer());
         }
         return out;
@@ -329,6 +331,9 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             by_phase(race.pit_loss_ms);
         } else if (key == "follow_gap") {
             by_phase(race.follow_gap_ms);
+        } else if (key == "wake") {
+            race.wake_ms = line.integer();
+            race.wake_cost = line.integer();
         } else if (key == "stop_window") {
             by_phase(race.stop_window);
         } else if (key == "focus_window") {
@@ -339,7 +344,10 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             race.cover_gap_ms = line.integer();
             race.cover_laps = line.integer();
         } else if (key == "spans") {
-            race.retire_span = line.integer();
+            const int retire_span = line.integer();  // of the cars for which their line has no other
+            for (Car& car : race.cars) {
+                car.retire_span = retire_span;
+            }
             race.sc_span = line.integer();
             race.vsc_span = line.integer();
         } else if (key == "per_retirement") {
@@ -402,6 +410,9 @@ RaceFile read_race(std::istream& in, const std::string& path) {
                 two = line.integer() >= 2;
                 car.pace_ms = line.integer();
                 car.pace_sd_ms = line.integer();
+                if (line.more()) {
+                    car.retire_span = line.integer();
+                }
             }
             current->two_compounds.push_back(two);
             current->given_plan.push_back(false);
