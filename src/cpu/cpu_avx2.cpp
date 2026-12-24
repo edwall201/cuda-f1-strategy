@@ -85,8 +85,8 @@ struct Avx2 {
 
 }  // namespace
 
-void run_avx2(const Job& job, uint64_t first, long long count, Tally* tallies) {
-    run_races<Avx2>(job, first, count, tallies);
+void run_avx2(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies) {
+    run_races<Avx2>(job, first, count, starts, tallies);
 }
 
 }  // namespace simd

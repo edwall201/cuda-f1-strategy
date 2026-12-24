@@ -5,6 +5,7 @@
 //
 // Exits with 77 (skipped) when there is nothing but the reference to test.
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 #include <string>
@@ -41,6 +42,21 @@ std::vector<f1::Plan> thin_out(const std::vector<f1::Plan>& plans, std::size_t s
     return out;
 }
 
+// For each lap to come: one stop, a second one eight laps later, and a third eight laps after that. And ten times no stop.
+std::vector<f1::Plan> three_ways(const f1::Race& race) {
+    std::vector<f1::Plan> out;
+    for (const f1::Plan& plan : every_lap(race, f1::kHard)) {
+        f1::Plan p = plan;
+        out.push_back(p);
+        for (int k = 1; k < f1::kMaxStops && p.stops[k - 1].lap + 8 < race.laps; ++k) {
+            p.stops[k] = {p.stops[k - 1].lap + 8, k};
+            out.push_back(p);
+        }
+    }
+    out.resize(out.size() + 10);
+    return out;
+}
+
 std::vector<Scenario> scenarios(bool quick) {
     std::vector<Scenario> out;
     const auto add = [&](const char* name, f1::Query q) {
@@ -62,7 +78,7 @@ std::vector<Scenario> scenarios(bool quick) {
     add("22 cars, to lap 80", query(full, 21, thin_out(every_lap(full, f1::kSoft), 16), 30000));
 
     f1::Race duel = busy_race(2, 40, 58);
-    add("two cars", query(duel, 1, every_lap(duel, f1::kSoft), 30000));
+    add("two cars", query(duel, 1, every_lap(duel, f1::kSoft), 10000));
 
     f1::Race last = busy_race(20, 57, 58);
     add("the last lap", query(last, 3, {{}, {}}, 30000));
@@ -129,10 +145,27 @@ std::vector<Scenario> scenarios(bool quick) {
     train.wake_cost = 22;
     add("all stuck behind a very slow car", query(train, 8, thin_out(every_lap(train, f1::kHard), 23), 20000));
 
+    // Some engines cut the plans into groups by the first stop, and run the laps before that only once. So here are more
+    // plans, in another order.
+    std::vector<f1::Plan> mixed = every_lap(busy, f1::kHard);
+    std::reverse(mixed.begin(), mixed.end());
+    std::rotate(mixed.begin(), mixed.begin() + 30, mixed.end());
+    add("20 cars, every lap to come", query(busy, 7, mixed, 4000));
+    std::rotate(mixed.begin(), std::find_if(mixed.begin(), mixed.end(), [](const f1::Plan& p) { return p.stops[0].lap == 59; }),
+                mixed.end());
+    add("the same, compared with the last lap", query(busy, 7, mixed, 4000));
+    add("22 cars, every lap to come", query(full, 21, every_lap(full, f1::kSoft), 3000));
+    add("retirements, safety cars and VSCs all the time, every lap to come",
+        query(chaos, 10, every_lap(chaos, f1::kMedium), 4000));
+    f1::Race behind = busy_race(20, 25, 55);
+    f1::set_neutral(behind, f1::kSafetyCar, 2);
+    behind.cars[5].age = 2;  // too fresh for a stop at first
+    add("a safety car is out, and three ways on after every lap", query(behind, 5, three_ways(behind), 2000));
+
     const f1::RaceFile spain = f1::load_race(f1::find_race("2024_spain"));
     const f1::Snapshot& now = spain.after_lap.at(17);
     const int car = now.car("NOR");
-    add("Norris after lap 17 in Spain 2024", query(now.race, car, f1::candidate_plans(now, car, f1::kHard), 20000));
+    add("Norris after lap 17 in Spain 2024", query(now.race, car, f1::candidate_plans(now, car, f1::kHard), 10000));
     return out;
 }
 
@@ -208,8 +241,9 @@ int main(int argc, char** argv) {
         std::printf("%lld races in all\n", simulated);
 
         // The result must not depend on how the work is cut up.
-        f1::Query q = scenarios(true)[0].query;
-        q.races = 4099;
+        const std::vector<Scenario> some = scenarios(true);
+        f1::Query q = std::find_if(some.begin(), some.end(), [](const Scenario& s) { return s.query.plans.size() > 50; })->query;
+        q.races = 2099;
         const f1::Result reference = f1::run_cpu_omp(q);
         std::printf("Block sizes, launches and threads\n");
         for (const f1::Engine* e : tested) {

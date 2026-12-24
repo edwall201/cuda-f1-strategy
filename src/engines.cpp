@@ -62,6 +62,7 @@ const std::vector<Engine>& engines() {
                 {"gpu_warp", "a warp runs one race, its lanes the cars", true, run_gpu_warp},
                 {"gpu_v4", "a warp runs one race, its lanes the plans", true, run_gpu_v4},
                 {"gpu_v5", "less arithmetic per car", true, run_gpu_v5},
+                {"gpu_v6", "the laps before a stop only once", true, run_gpu_v6},
             };
             e.insert(e.end(), std::begin(gpu), std::end(gpu));
         }

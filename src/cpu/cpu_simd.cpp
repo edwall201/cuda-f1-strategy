@@ -10,6 +10,7 @@
 #include <omp.h>
 #endif
 
+#include "../plan_order.h"
 #include "f1/timer.h"
 #include "simd_race.h"
 
@@ -45,15 +46,16 @@ int32_t pack_plan(const Plan& p) {
         static_cast<uint32_t>(p.stops[2].lap) << 7);
 }
 
-Result run(const Query& q, void (*run_races)(const Job&, uint64_t, long long, Tally*)) {
+Result run(const Query& q, int lanes, void (*run_races)(const Job&, uint64_t, long long, Checkpoint*, Tally*)) {
     check(q);
     check_packed(q.race);
     check_front_place(q.race);
     const Race& race = q.race;
 
+    const PlanOrder order = order_plans(q, static_cast<std::size_t>(lanes));
     std::vector<int32_t> plans;
     std::vector<int32_t> first_stops;
-    for (const Plan& p : q.plans) {
+    for (const Plan& p : order.plans) {
         plans.push_back(pack_plan(p));
         first_stops.push_back(p.stops[0].lap);
     }
@@ -65,8 +67,10 @@ Result run(const Query& q, void (*run_races)(const Job&, uint64_t, long long, Ta
     job.focus = q.focus;
     job.seed = q.seed;
     job.num_plans = static_cast<int>(q.plans.size());
+    job.num_groups = 1 + static_cast<int>(order.group_stops.size());
     job.plans = plans.data();
     job.first_stops = first_stops.data();
+    job.group_stops = order.group_stops.data();
     job.start[0] = kNobody;
     for (int c = 0; c < race.num_cars; ++c) {
         const Car& car = race.cars[c];
@@ -98,14 +102,16 @@ Result run(const Query& q, void (*run_races)(const Job&, uint64_t, long long, Ta
 #pragma omp parallel num_threads(threads)
     {
         std::vector<Tally> mine(q.plans.size());
+        std::vector<Checkpoint> starts(static_cast<std::size_t>(job.num_groups));
 #pragma omp for schedule(dynamic)
         for (long long i = 0; i < chunks; ++i) {
             const long long first = i * kChunk;
-            run_races(job, static_cast<uint64_t>(q.first_race + first), std::min(kChunk, q.races - first), mine.data());
+            run_races(job, static_cast<uint64_t>(q.first_race + first), std::min(kChunk, q.races - first), starts.data(),
+                      mine.data());
         }
 #pragma omp critical
         for (std::size_t k = 0; k < mine.size(); ++k) {
-            result.plans[k].add(mine[k]);
+            result.plans[order.of_query[k]].add(mine[k]);
         }
     }
     result.elapsed_ms = timer.elapsed_ms();
@@ -132,11 +138,11 @@ bool cpu_has_avx512() {
 }
 
 Result run_cpu_avx2(const Query& q) {
-    return run(q, run_avx2);
+    return run(q, 8, run_avx2);
 }
 
 Result run_cpu_avx512(const Query& q) {
-    return run(q, run_avx512);
+    return run(q, 16, run_avx512);
 }
 
 }  // namespace f1

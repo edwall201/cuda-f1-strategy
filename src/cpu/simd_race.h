@@ -1,6 +1,6 @@
-// The cpu_avx2 and cpu_avx512 engines, written once for a vector type V. They are built like gpu_v5: a vector runs one
+// The cpu_avx2 and cpu_avx512 engines, written once for a vector type V. They are built like gpu_v6: a vector runs one
 // race, and each of its lanes is one plan, so all lanes share the luck, the phases and the retirements, and nearly
-// always do the same.
+// always do the same. And the laps before a stop are run only once: see plan_order.h.
 //
 // Two things differ from the GPU. The state of a car moves with its key through the running order, because reading it by
 // car would take a gather per place. And cars that are out of the race are not looked at again, since every lane has the
@@ -13,6 +13,7 @@
 #include <cstdint>
 
 #include "../packing.h"
+#include "../plan_order.h"
 #include "f1/engine.h"
 #include "f1/random.h"
 
@@ -44,9 +45,12 @@ struct Job {
     int focus;
     uint64_t seed;
     int num_plans;
-    // Of the focus car, with copies of the last plan up to a multiple of kMaxLanes. A plan is packed as in Draws.
+    int num_groups;  // of as many plans as a vector has lanes
+    // Of the focus car, in the order of plan_order.h, with copies of the last plan up to a multiple of kMaxLanes. A plan is
+    // packed as in Draws.
     const int32_t* plans;
     const int32_t* first_stops;
+    const int* group_stops;  // the earliest stop of every group but the first
     int running;  // cars that are not out
     int32_t start[1 + kMaxCars];  // the running order; the cars that are out come last
     int32_t record[kMaxCars];  // as in Field
@@ -59,9 +63,21 @@ struct Job {
     alignas(64) int32_t hash_factor[kTable];  // by car
 };
 
-// Simulates races [first, first + count) and adds them to one tally per plan.
-void run_avx2(const Job& job, uint64_t first, long long count, Tally* tallies);
-void run_avx512(const Job& job, uint64_t first, long long count, Tally* tallies);
+// A race just before one of its laps, in which every group of plans goes on from one of these. The members are those of
+// Field.
+struct Checkpoint {
+    int lap;
+    bool still_out;  // the safety car or VSC of the start
+    int running;
+    int green;
+    int32_t key[1 + kMaxCars];
+    int32_t state[1 + kMaxCars];
+    int32_t record[kMaxCars];
+};
+
+// Simulates races [first, first + count) and adds them to one tally per plan. `starts` has room for one race of each group.
+void run_avx2(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies);
+void run_avx512(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies);
 
 namespace {
 
@@ -525,30 +541,68 @@ F1_SIMD_NOINLINE void run_lap(const Job& job, const Draws& d, const Lap& lap, Fi
     }
 }
 
-// Simulates the race of `d` under V::kLanes plans, from `first_plan` on.
-template <typename V>
-F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int first_plan, Field<V>& f) {
+// Where the first group starts: with the race.
+F1_SIMD_INLINE void start_race(const Job& job, const Draws& d, Checkpoint& start) {
     const Race& race = *job.race;
-    f.plan = V::load(job.plans + first_plan);
-    f.key[0] = V::set1(job.start[0]);
-    f.state[0] = V::set1(0);
+    start.lap = race.lap + 1;
+    start.still_out = race.neutral_phase != kGreen;
+    start.running = job.running;
+    start.green = 0;
+    start.key[0] = job.start[0];
+    start.state[0] = 0;
     for (int p = 1; p <= race.num_cars; ++p) {
-        const int c = job.start[p] & kCarBits;
-        f.key[p] = V::set1(job.start[p]);
-        f.state[p] = V::set1(d.state[c]);
-        if (c == job.focus) {
-            f.state[p] = with_next_stop<V>(f.state[p], V::load(job.first_stops + first_plan));
+        start.key[p] = job.start[p];
+        start.state[p] = d.state[job.start[p] & kCarBits];
+    }
+    for (int c = 0; c < race.num_cars; ++c) {
+        start.record[c] = job.record[c];
+    }
+}
+
+// Where another group starts: before this lap, in the race of the lane that stops last.
+template <typename V>
+F1_SIMD_NOINLINE void save(const Job& job, const Field<V>& f, int lap, bool still_out, Checkpoint& start) {
+    const auto saved = [&](typename V::I a) {
+        alignas(64) int32_t lanes[V::kLanes];
+        V::store(lanes, a);
+        return lanes[kSaving];
+    };
+    start.lap = lap;
+    start.still_out = still_out;
+    start.running = f.running;
+    start.green = f.green;
+    for (int p = 0; p <= job.race->num_cars; ++p) {
+        start.key[p] = saved(f.key[p]);
+        start.state[p] = saved(f.state[p]);
+    }
+    for (int c = 0; c < job.race->num_cars; ++c) {
+        start.record[c] = f.record[c * V::kLanes + kSaving];
+    }
+}
+
+// Simulates the race of `d` under one group of plans. The first one saves it for the others.
+template <typename V>
+F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int group, Checkpoint* starts, Field<V>& f) {
+    const Race& race = *job.race;
+    const Checkpoint& start = starts[group];
+    f.plan = V::load(job.plans + group * V::kLanes);
+    for (int p = 0; p <= race.num_cars; ++p) {
+        f.key[p] = V::set1(start.key[p]);
+        f.state[p] = V::set1(start.state[p]);
+        if ((start.key[p] & kCarBits) == job.focus) {
+            f.state[p] = with_next_stop<V>(f.state[p], V::load(job.first_stops + group * V::kLanes));
         }
     }
     for (int c = 0; c < race.num_cars; ++c) {
-        V::store(f.record + c * V::kLanes, V::set1(job.record[c]));
+        V::store(f.record + c * V::kLanes, V::set1(start.record[c]));
     }
-    f.running = job.running;
-    f.green = 0;
+    f.running = start.running;
+    f.green = start.green;
 
-    int before = d.phase[race.lap];
-    bool still_out = race.neutral_phase != kGreen;  // the safety car or VSC of the start
-    for (int number = race.lap + 1; number <= race.laps; ++number) {
+    int before = d.phase[start.lap - 1];
+    bool still_out = start.still_out;
+    int next_group = group == 0 ? 1 : job.num_groups;  // whose start has to be saved
+    for (int number = start.lap; number <= race.laps; ++number) {
         Lap lap;
         lap.number = number;
         lap.phase = d.phase[number];
@@ -563,6 +617,14 @@ F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int first_plan, Fi
         lap.catch_up = lap.phase == kSafetyCar && !comes_out ? race.sc_catch_ms * kKeyUnit : 0;
         lap.pit_loss = race.pit_loss_ms[lap.phase] * kKeyUnit + lap.catch_up;  // a car that stops does not catch up
         lap.retiring = d.retiring[number];
+        if (next_group < job.num_groups) {
+            // A stop that is planned for up to this lap is made now.
+            const int age = number - 1 + kFitBias - (f.record[job.focus * V::kLanes + kSaving] >> 4);
+            const int reach = number + (age >= kMinStint ? lap.focus_window : 0);
+            for (; next_group < job.num_groups && job.group_stops[next_group - 1] <= reach; ++next_group) {
+                save<V>(job, f, number, still_out, starts[next_group]);
+            }
+        }
         if (lap.phase == kGreen) {
             run_lap<V, true>(job, d, lap, f);
         } else {
@@ -574,16 +636,17 @@ F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int first_plan, Fi
 }
 
 template <typename V>
-F1_SIMD_INLINE void run_races(const Job& job, uint64_t first, long long count, Tally* tallies) {
+F1_SIMD_INLINE void run_races(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies) {
     using I = typename V::I;
     using M = typename V::M;
     Draws d;
     Field<V> f;
     for (uint64_t race_index = first; race_index < first + static_cast<uint64_t>(count); ++race_index) {
         draw_race<V>(job, race_index, d);
+        start_race(job, d, starts[0]);
         int first_finish = 0;  // under the first plan
-        for (int plan = 0; plan < job.num_plans; plan += V::kLanes) {
-            run_plans<V>(job, d, plan, f);
+        for (int group = 0; group < job.num_groups; ++group) {
+            run_plans<V>(job, d, group, starts, f);
 
             I hashes = V::set1(0);
             I finishes = V::set1(0);
@@ -602,9 +665,10 @@ F1_SIMD_INLINE void run_races(const Job& job, uint64_t first, long long count, T
             V::store(hash, hashes);
             V::store(finish, finishes);
             V::store(out, V::select(retired, V::set1(1), V::set1(0)));
-            if (plan == 0) {
+            if (group == 0) {
                 first_finish = finish[0];
             }
+            const int plan = group * V::kLanes;
             for (int lane = 0; lane < V::kLanes && plan + lane < job.num_plans; ++lane) {
                 uint32_t h = static_cast<uint32_t>(hash[lane]) ^ static_cast<uint32_t>(race_index) * 0x85EBCA77u;
                 h = (h ^ h >> 16) * 0x7FEB352Du;

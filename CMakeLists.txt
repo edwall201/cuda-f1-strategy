@@ -72,7 +72,9 @@ if(F1_ENABLE_CUDA)
     src/gpu/gpu_v1.cu
     src/gpu/gpu_v2.cu
     src/gpu/gpu_v4.cu
-    src/gpu/gpu_v5.cu src/gpu/gpu_warp.cu)
+    src/gpu/gpu_v5.cu
+    src/gpu/gpu_v6.cu
+    src/gpu/gpu_warp.cu)
   target_include_directories(f1_gpu PUBLIC include PRIVATE src/gpu)
   target_compile_definitions(f1_gpu PUBLIC F1_HAS_CUDA)
   target_link_libraries(f1_gpu PUBLIC CUDA::cudart_static)
