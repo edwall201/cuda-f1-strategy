@@ -52,6 +52,23 @@ public:
 
     int integer() { return static_cast<int>(std::lround(number(word()))); }
 
+    std::vector<int> integers() {  // at least one
+        std::vector<int> out = {integer()};
+        while (!(in_ >> std::ws).eof()) {
+            out.push_back(integer());
+        }
+        return out;
+    }
+
+    int compound() {
+        const std::string name = word();
+        const int c = parse_compound(name);
+        if (c < 0) {
+            fail("unknown compound " + name);
+        }
+        return c;
+    }
+
     std::string rest() {
         std::string text;
         std::getline(in_ >> std::ws, text);
@@ -349,14 +366,24 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             race.neutral_phase = p;
             race.neutral_laps = line.integer();
         } else if (key == "tyre") {
-            const std::string name = line.word();
-            const int c = parse_compound(name);
-            if (c < 0) {
-                line.fail("unknown compound " + name);
-            }
+            const int c = line.compound();
             race.tyre_offset_ms[c] = line.integer();
             race.tyre_wear_ms[c] = line.integer();
             race.tyre_life[c] = line.integer();
+        } else if (key == "wear_cases") {
+            const std::size_t c = static_cast<std::size_t>(line.compound());
+            const std::vector<int> wear = line.integers();
+            auto& cases = current->wear_cases;
+            if (cases.empty()) {
+                cases.assign(wear.size(), {race.tyre_wear_ms[kSoft], race.tyre_wear_ms[kMedium], race.tyre_wear_ms[kHard]});
+            }
+            if (wear.size() != cases.size() || *std::min_element(wear.begin(), wear.end()) < 0 ||
+                *std::max_element(wear.begin(), wear.end()) > 255) {
+                line.fail("expected as many numbers for each compound, from 0 to 255");
+            }
+            for (std::size_t k = 0; k < wear.size(); ++k) {
+                cases[k][c] = wear[k];
+            }
         } else if (key == "car") {
             const std::size_t c = current->codes.size();
             if (c == kMaxCars) {
@@ -370,11 +397,7 @@ RaceFile read_race(std::istream& in, const std::string& path) {
                 car.out = true;
             } else {
                 car.gap_ms = static_cast<int>(std::lround(line.number(gap)));
-                const std::string name = line.word();
-                car.compound = parse_compound(name);
-                if (car.compound < 0) {
-                    line.fail("unknown compound " + name);
-                }
+                car.compound = line.compound();
                 car.age = line.integer();
                 two = line.integer() >= 2;
                 car.pace_ms = line.integer();

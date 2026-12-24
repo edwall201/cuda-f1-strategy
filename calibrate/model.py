@@ -18,8 +18,13 @@ REPAIR = 90.0     # s; a stop that costs more is a repair, which puts the car ou
 # Where the regression starts from when there is no history, in seconds: soft, medium, hard.
 WEAR = np.array([0.095, 0.070, 0.050])
 OFFSET = np.array([-0.25, 0.0, 0.20])
-TREND = -0.045  # change of the lap time per lap, times laps / lap time: fuel burns off and the track gets faster
+TREND = -0.033  # change of the lap time per lap, times laps / lap time: fuel burns off and the track gets faster
 SIGMA = 0.28
+
+# The whole field gets faster and slower together, to save tyres or because the wind turns. That is a random walk, with
+# steps of this many seconds from lap to lap, and a little that lasts for one lap only.
+FIELD_STEP, FIELD_LAP = 0.15, 0.05
+WEAR_CHANGE = 0.015  # s per lap; how far the wear of a compound in the laps to come is from that in the laps so far
 
 # Levels of the quantiles that describe a distribution. The first and the last stand for the outermost of the 256 cells
 # of a table.
@@ -36,12 +41,13 @@ class Prior:
     pace: np.ndarray  # by car, s per lap
     pace_sd: np.ndarray
     wear: np.ndarray = dataclasses.field(default_factory=WEAR.copy)
-    wear_sd: np.ndarray = dataclasses.field(default_factory=lambda: np.full(3, 0.030))
+    wear_cov: np.ndarray = dataclasses.field(default_factory=lambda: 0.030**2 * np.eye(3))
     offset: np.ndarray = dataclasses.field(default_factory=OFFSET.copy)
     offset_sd: np.ndarray = dataclasses.field(default_factory=lambda: np.full(3, 0.20))
     trend: float = TREND
     trend_sd: float = 0.012
     sigma: float = SIGMA
+    field_step: float = FIELD_STEP  # with 1 s, only cars that are on the same lap are compared
 
 
 @dataclasses.dataclass
@@ -53,10 +59,11 @@ class Fit:
     offset: np.ndarray  # by compound; 0 for the medium
     offset_se: np.ndarray
     wear: np.ndarray  # by compound, s per lap of age
-    wear_se: np.ndarray
+    wear_cov: np.ndarray
     sigma: float  # robust sd of a lap in clear air
     residual: np.ndarray  # [car][lap] in clear air, NaN elsewhere
     laps: int
+    ahead: "Fit" = None  # what to expect of the laps to come
 
     def tyre(self, compound, age):
         return self.offset[compound] + self.wear[compound] * age
@@ -85,11 +92,12 @@ def racing_laps(r, upto=None):
     return ok, gap
 
 
-def fit_laps(r, prior, upto=None):
+def fit_laps(r, prior, upto=None, since=0):
     """Bayesian linear regression of lap times on the car, the tyres and their age, the lap, and an effect that all
     cars share on each lap. Outliers count less (Huber). In traffic a lap counts only when the car was faster than
-    expected."""
+    expected. Laps up to `since` do not count."""
     ok, gap = racing_laps(r, upto)
+    ok[:, :since + 1] = False
     n, columns = r.time.shape
     car, lap = np.nonzero(ok)
     y = r.lap_ms[car, lap] / 1000
@@ -105,9 +113,9 @@ def fit_laps(r, prior, upto=None):
     mean[1], sd[1] = prior.trend * base / r.laps, prior.trend_sd * base / r.laps
     mean[pace:offset], sd[pace:offset] = prior.pace, prior.pace_sd
     mean[offset:wear], sd[offset:wear] = prior.offset, prior.offset_sd
-    mean[wear:common], sd[wear:common] = prior.wear, prior.wear_sd
     mean[offset + rd.MEDIUM], sd[offset + rd.MEDIUM] = 0.0, 1e-4
-    sd[common:] = 0.12
+    mean[wear:common] = prior.wear
+    so_far = prior.wear_cov + WEAR_CHANGE**2 * np.eye(3)
 
     rows = np.arange(len(y))
     x = np.zeros((len(y), size))
@@ -118,7 +126,11 @@ def fit_laps(r, prior, upto=None):
     x[rows, wear + compound] = age
     x[rows, common + lap] = 1.0
 
-    precision = np.diag(1 / sd**2)
+    precision = np.zeros((size, size))
+    precision[:wear, :wear] = np.diag(1 / sd[:wear]**2)
+    precision[wear:common, wear:common] = np.linalg.inv(so_far)
+    walk = prior.field_step**2 * np.minimum.outer(np.arange(columns), np.arange(columns))
+    precision[common:, common:] = np.linalg.inv(walk + FIELD_LAP**2 * np.eye(columns))
     b, sigma = mean.copy(), prior.sigma
     for _ in range(40):
         e = y - x @ b
@@ -137,14 +149,50 @@ def fit_laps(r, prior, upto=None):
         if done:
             break
     covariance = np.linalg.inv(information)
-    se = np.sqrt(np.diag(covariance))
     own = covariance[pace:offset, pace:offset]
     residual = np.full(r.time.shape, np.nan)
     residual[car[~traffic], lap[~traffic]] = (y - x @ b)[~traffic]
-    return Fit(base=b[0], trend=b[1], pace=b[pace:offset],
-               pace_se=np.sqrt(np.maximum(np.diag(own) - 2 * own.mean(axis=1) + own.mean(), 0)),
-               offset=b[offset:wear], offset_se=se[offset:wear], wear=b[wear:common], wear_se=se[wear:common],
-               sigma=sigma, residual=residual, laps=r.laps)
+    fit = Fit(base=b[0], trend=b[1], pace=b[pace:offset],
+              pace_se=np.sqrt(np.maximum(np.diag(own) - 2 * own.mean(axis=1) + own.mean(), 0)),
+              offset=b[offset:wear], offset_se=np.sqrt(np.diag(covariance)[offset:wear]),
+              wear=b[wear:common], wear_cov=covariance[wear:common, wear:common],
+              sigma=sigma, residual=residual, laps=r.laps)
+    # The wear in the laps to come will be a little closer to what was expected before the race. The paces of the cars and
+    # of new tyres then move with it, or they would no longer agree with the laps so far.
+    gain = prior.wear_cov @ np.linalg.inv(so_far)
+    change = prior.wear + gain @ (fit.wear - prior.wear) - fit.wear
+    b = b + covariance[:, wear:common] @ np.linalg.solve(fit.wear_cov, change)
+    fit.ahead = dataclasses.replace(
+        fit, base=b[0], trend=b[1], pace=b[pace:offset], offset=b[offset:wear], wear=b[wear:common],
+        wear_cov=prior.wear_cov - gain @ (prior.wear_cov - fit.wear_cov @ gain.T))
+    return fit
+
+
+def practice_slopes(runs):
+    """How much the lap times of these long runs rise with each lap on the tyres, by compound, and the standard errors.
+    Both are NaN for a compound without a run. The fuel that burns off is still in it."""
+    slope, se = np.full(3, np.nan), np.full(3, np.nan)
+    if not runs:
+        return slope, se
+    used = sorted({compound for compound, _, _ in runs})
+    y = np.concatenate([time for _, _, time in runs])
+    x = np.zeros((len(y), len(runs) + len(used)))  # a level for each run, and a slope for each compound
+    first = 0
+    for k, (compound, age, time) in enumerate(runs):
+        rows = slice(first, first + len(time))
+        x[rows, k] = 1.0
+        x[rows, len(runs) + used.index(compound)] = age - age.mean()
+        first += len(time)
+    weight = np.ones(len(y))
+    for _ in range(25):
+        information = (x * weight[:, None]).T @ x
+        b = np.linalg.solve(information, (x * weight[:, None]).T @ y)
+        e = np.abs(y - x @ b)
+        sigma = max(0.1, 1.4826 * np.median(e))
+        weight = np.minimum(1.0, 1.5 * sigma / np.maximum(1e-9, e))
+    error = sigma * np.sqrt(3.0 * np.diag(np.linalg.inv(information)))  # 3: as in fit_laps
+    slope[used], se[used] = b[len(runs):], error[len(runs):]
+    return slope, se
 
 
 def stop_losses(r, fit, upto=None):
@@ -234,6 +282,7 @@ def summarize(r):
         tyre_laps=[int(((r.compound == c) & ~np.isnan(r.time)).sum()) for c in range(3)],
         pace={code: [fit.pace[c] - reference, fit.pace_se[c], int(r.grid[c]) or n, r.teams[c]]
               for c, code in enumerate(r.codes)},
+        practice=[v.tolist() for v in practice_slopes(r.practice)],
         losses=stop_losses(r, fit),
         tries=passing_tries(r, fit),
         stints=stint_lengths(r))

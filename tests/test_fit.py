@@ -7,10 +7,12 @@ and calibrate/ has to find the parameters again.
 """
 
 import copy
+import dataclasses
 import pathlib
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "calibrate"))
@@ -81,7 +83,7 @@ def make_race(simulator, folder, number, spacing, certain=model.PASS_CERTAIN):
         codes=[f"C{c:02}" for c in range(CARS)], teams=[f"T{c // 2}" for c in range(CARS)], grid=np.arange(1, CARS + 1),
         finish=np.argsort(np.argsort(time[:, LAPS])) + 1, completed=np.full(CARS, LAPS), retired=np.zeros(CARS, bool),
         official_ms=time[:, LAPS], time=time, compound=compound, age=age, lane=pits.copy(), pits=pits,
-        phase=np.zeros(shape, int), leader_phase=np.zeros(LAPS + 1, int), neutral=[]), pace
+        phase=np.zeros(shape, int), leader_phase=np.zeros(LAPS + 1, int), neutral=[], practice=[]), pace
 
 
 def without_future(r, lap):
@@ -124,6 +126,150 @@ def test_tyres():
     expect(pits == [17] and age[19] == 1, "a stint that the table has split in two")
     _, pits, compound, age = run([30], [(1, "SOFT", 3), (31, "SOFT", 0)])
     expect(pits == [30] and age[30] == 32 and age[31] == 0, "new tyres of the same compound")
+
+
+def test_long_runs():
+    print("The long runs in practice")
+
+    def run(times, compound="MEDIUM", age=0, session=1, first=1):
+        """A stint of these lap times; None: the lap out of the pits."""
+        car = dict(session_key=session, driver_number=4)
+        laps = [dict(car, lap_number=first + i, lap_duration=t or 110.0, is_pit_out_lap=t is None)
+                for i, t in enumerate(times)]
+        return laps, dict(car, lap_start=first, lap_end=first + len(times) - 1, compound=compound, tyre_age_at_start=age)
+
+    def found(*stints):
+        runs = rd.long_runs([lap for laps, _ in stints for lap in laps], [stint for _, stint in stints])
+        return [(compound, list(age), list(time)) for compound, age, time in runs]
+
+    steady = [90.0, 90.2, 90.1, 90.4, 90.3, 90.6]
+    laps, stint = run([None, *steady], age=2)
+    expect(found((laps, stint)) == [(rd.MEDIUM, [3, 4, 5, 6, 7, 8], steady)], "with the age of the tyres")
+    laps[0]["lap_duration"] = 90.0
+    expect(found((laps, stint)) == [(rd.MEDIUM, [3, 4, 5, 6, 7, 8], steady)], "never with the lap out of the pits")
+    expect(found(run([None, 84.0, 99.0, 84.2, 101.0, *steady])) == [(rd.MEDIUM, [5, 6, 7, 8, 9, 10], steady)],
+           "after laps for the starting grid")
+    expect(found(run([None, *steady[:4], 84.0, *steady])) == [(rd.MEDIUM, [6, 7, 8, 9, 10, 11], steady)],
+           "the longest row, if a fast lap comes in between")
+    expect(found(run([None, *steady[:5]]), run([None, *steady[:3], 96.0, *steady[:5]], first=20)) == [],
+           "nothing that is too short, or that traffic has cut")
+    expect(found(run([None, *steady], compound="INTERMEDIATE")) == [], "nothing on tyres for a wet track")
+    expect(len(found(run([None, *steady]), run([None, *steady], "SOFT", session=2))) == 2,
+           "two sessions with the same lap numbers")
+
+    rng = np.random.default_rng(5)
+    true = {rd.SOFT: 0.16, rd.MEDIUM: 0.09}
+    errors = []
+    for _ in range(40):
+        runs = []
+        for k in range(12):
+            compound, age = k % 2, np.arange(rng.integers(0, 4), rng.integers(9, 16))
+            time = 90 + rng.normal(0, 0.8) + true[compound] * age + rng.normal(0, 0.15, len(age))
+            runs.append((compound, age, time + 1.5 * (rng.random(len(age)) < 0.06)))
+        slope, se = model.practice_slopes(runs)
+        errors += [(slope[c] - true[c], se[c]) for c in true]
+    expect(np.isnan(slope[rd.HARD]) and np.isnan(se[rd.HARD]), "no slope for a compound that nobody used")
+    error, se = np.array(errors).T
+    rms = np.sqrt((error**2).mean())
+    expect(abs(error.mean()) < 0.004 and rms < 0.010,
+           f"slopes with slow laps in between: off by {rms:.4f} s per lap (rms), {error.mean():+.4f} on average")
+    expect(0.3 < rms / np.sqrt((se**2).mean()) < 1.1, "and a standard error that is not too small")  # it allows for more
+    expect(np.isnan(model.practice_slopes([])).all(), "no practice at all")
+
+
+def test_tyre_prior(races):
+    print("What to expect of the tyres")
+    r = copy.deepcopy(races[0][0])
+    past = history.History([], "2024-01-01")
+    fuel = model.TREND * 90.0 / LAPS
+
+    def practice(compound, wear):  # twelve long runs without any noise
+        age = np.arange(12)
+        return [(compound, age, 90.0 + 0.1 * k + (wear + history.PRACTICE_EXCESS + fuel) * age) for k in range(12)]
+
+    usual, cov, _, _ = past.tyres(r)
+    r.practice = practice(rd.MEDIUM, model.WEAR[rd.MEDIUM])
+    same, less, _, _ = past.tyres(r)
+    certain = np.diag(less) / np.diag(cov)
+    expect(np.abs(same - usual).max() < 0.001 and certain.argmin() == rd.MEDIUM and certain.max() < 0.95,
+           "practice as expected: the same wear, but more certain, also for the other compounds: variances "
+           f"{np.round(certain, 2)} times the usual")
+    r.practice = practice(rd.MEDIUM, 2 * model.WEAR[rd.MEDIUM])
+    more = past.tyres(r)[0] / usual
+    expect(more.min() > 1.1 and more[rd.MEDIUM] < 1.6,
+           f"mediums that wear twice as fast in practice: all wear more, {np.round(more, 2)} times the usual")
+
+    summaries = [model.summarize(q) for q, _ in races]
+    for s in summaries:  # as if practice had shown 30 ms more than it does usually
+        s["practice"] = [[w + s["trend"] + history.PRACTICE_EXCESS + 0.030 for w in s["wear"]], [0.02] * 3]
+    learned = history.History(summaries, "2025-01-01").practice_excess
+    expect(0.020 < learned - history.PRACTICE_EXCESS < 0.030,
+           f"the difference between practice and race is learned: {learned:.3f} s per lap")
+
+
+def test_wear_ahead(races):
+    print("The wear in the laps to come")
+    prior = model.Prior(pace=np.full(CARS, 0.3), pace_sd=np.full(CARS, 0.8), wear=2 * WEAR)
+    fits = [model.fit_laps(r, prior, 35) for r, _ in races]
+    between = all(((f.wear <= f.ahead.wear + 1e-6) & (f.ahead.wear <= 2 * WEAR + 1e-6)).all() for f in fits)
+    expect(between, "is between that of the laps so far and that expected before the race")
+    expect(all((np.diag(f.ahead.wear_cov) > np.diag(f.wear_cov)).all() for f in fits), "and less certain than the first of these")
+    off, moved = [], []
+    with mock.patch.object(model, "WEAR_CHANGE", 1e-6):
+        for f, (r, _) in zip(fits, races):  # what a fit says that knows this wear for certain
+            told = model.fit_laps(r, dataclasses.replace(prior, wear=f.ahead.wear, wear_cov=1e-12 * np.eye(3)), 35)
+            off.append(np.abs(told.offset - f.ahead.offset).max())
+            moved.append(np.abs(told.offset - f.offset).max())
+    expect(max(off) < 0.1 * min(moved),
+           f"the offsets move with it, or they would not fit the laps so far: by {min(moved):.3f} s or more, off by {max(off):.3f}")
+
+    together = 0.35**2 * np.outer(WEAR, WEAR) + 0.015**2 * np.eye(3)
+    f = model.fit_laps(races[0][0], dataclasses.replace(prior, wear=WEAR, wear_cov=together), 10).ahead
+    cases, sd = fit.wear_cases(f), np.sqrt(np.diag(f.wear_cov))
+    expect(cases.shape == (20, 3) and (cases > 0).all() and np.abs(cases.mean(axis=0) - f.wear).max() < 0.002,
+           "20 cases around it")
+    expect(np.corrcoef(np.arange(20), cases.sum(axis=1).argsort().argsort())[0, 1] > 0.9, "from less to more, on the whole")
+    # The variance of Student's distribution is 1.67, and that of 20 quantiles a little less.
+    off = np.abs(np.cov(cases.T, bias=True) - 1.4 * f.wear_cov) / np.outer(sd, sd)
+    expect(off.max() < 0.25, f"as far from it, and as often together, as its uncertainty says: off by up to {off.max():.2f}")
+    r = races[0][0]
+    words = [line.split() for line in fit.after_lap(r, history.History([], "2024-01-01"), 35, prior)]
+    wear = {w[1]: int(w[3]) for w in words if w[:1] == ["tyre"]}
+    expect(all(abs(wear[name] - 1000 * v) <= 1 for name, v in zip(fit.NAMES, fits[0].ahead.wear))
+           and all(abs(wear[name] - 1000 * v) > 2 for name, v in zip(fit.NAMES, fits[0].wear)),
+           f"the file has the wear to come: {wear}")
+    mean = {w[1]: np.mean([int(v) for v in w[2:]]) for w in words if w[:1] == ["wear_cases"]}
+    expect(set(mean) == set(fit.NAMES) and all(abs(mean[name] - wear[name]) < 2 for name in mean),
+           "and the cases around it, for the right compounds")
+
+
+def test_wear_of_the_field(races):
+    print("The wear when all cars get slower and faster together")
+    prior = model.Prior(pace=np.full(CARS, 0.3), pace_sd=np.full(CARS, 0.8), wear=WEAR)
+    changes = []
+    for r, _ in races:
+        q = copy.deepcopy(r)
+        q.time = q.time + np.cumsum(1000 * 0.8 * np.sin(np.arange(LAPS + 1) / 4.0))  # they all save tyres at the same time
+        changes.append(np.abs(model.fit_laps(q, prior).wear - model.fit_laps(r, prior).wear).max())
+    expect(max(changes) < 0.006, f"by 0.8 s each way: this changes it by {1000 * max(changes):.1f} ms per lap at most")
+    f = model.fit_laps(races[0][0], prior, since=30)
+    expect(np.isnan(f.residual[:, :31]).all() and (~np.isnan(f.residual[:, 31:])).any(axis=0).all(),
+           "a fit to the laps after the 30th")
+
+
+def test_summaries():
+    print("Summaries that are kept")
+    made, practice = [], set()
+    stubs = dict(names=lambda: ["a", "b"], load=lambda name: name, has_practice=lambda name: name in practice)
+    with (tempfile.TemporaryDirectory() as folder, mock.patch.multiple(rd, **stubs),
+          mock.patch.object(history, "SUMMARIES", pathlib.Path(folder) / "summaries.json"),
+          mock.patch.object(model, "summarize", lambda name: made.append(name) or {"name": name, "dry": False})):
+        first, again = history.load_summaries(), history.load_summaries()
+        expect(made == ["a", "b"] and first == again, "are made once")
+        practice.add("b")
+        history.load_summaries()
+        history.load_summaries()
+        expect(made == ["a", "b", "b"], "and again for a race whose practice sessions came later")
 
 
 def test_lap_times(races):
@@ -181,6 +327,11 @@ def main():
         close = {certain: [make_race(simulator, folder, number, 0.7, certain) for number in range(8, 18)]
                  for certain in (1.2, 2.5, 8.0)}
     test_tyres()
+    test_long_runs()
+    test_tyre_prior(spread)
+    test_wear_ahead(spread)
+    test_wear_of_the_field(spread)
+    test_summaries()
     test_lap_times(spread)
     test_passing(close)
     test_no_look_ahead(close[2.5])

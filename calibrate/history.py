@@ -14,29 +14,38 @@ import race_data as rd
 
 SUMMARIES = rd.CACHE / "summaries.json"
 
-# What stands in for history before there is much of it. These are the values of 2023, the season that every constant
-# of the calibration comes from; the later seasons are for validation.
+# What stands in for history before there is much of it. These are the values of 2023, the season that the constants of
+# the calibration come from; the later seasons are for validation. Only those of the tyre wear below also use 2024.
 GREEN_LOSS = 23.0  # s
 AFTER_LINE = 0.75  # share of the loss that comes after the line at the end of the in-lap
 NOISE = np.array([-4.2, -2.6, -1.5, -1.1, -0.57, 0.07, 0.80, 1.8, 2.8, 5.1, 6.8, 11.0])  # at model.LEVELS, in sigmas
 DELAYS = np.array([-3.5, -2.8, -1.8, -1.5, -0.8, 0.0, 1.3, 4.5, 8.5, 15.0, 22.0, 32.0])  # at model.LEVELS, in s
 LIFE = (0.45, 0.55, 0.70)  # share of the race distance that 95% of the stints stay below
 
+# A rough track, or a hot one, wears all compounds more. So the wear of the three is above or below what is usual
+# together, by this share (sd), and each on its own by this many s per lap.
+TRACK_WEAR, OWN_WEAR = 0.35, 0.015
+# In the long runs of practice the lap times rise faster than in a race, where the drivers save the tyres: by how much,
+# in s per lap, and how far one weekend is from that.
+PRACTICE_EXCESS, PRACTICE_NOISE = 0.050, 0.055
+
 PASS_ANYWAY = 0.002  # chance per lap, because the car ahead makes a mistake; the simulator has slow laps for that
 
 
 def load_summaries():
     """model.summarize() of every downloaded race, oldest first. They are kept in a file for as long as the code that
-    makes them stays the same. Call this before starting worker processes, or each of them will make the file."""
+    makes them stays the same, and until practice sessions are there that were not before. Call this before starting
+    worker processes, or each of them will make the file."""
     names = rd.names()
     code = hashlib.sha256(b"".join(pathlib.Path(m.__file__).read_bytes() for m in (model, rd))).hexdigest()
     known = {}
     if SUMMARIES.exists():
         kept = json.loads(SUMMARIES.read_text(encoding="utf-8"))
         if isinstance(kept, dict) and kept["code"] == code:
-            known = {s["name"]: s for s in kept["races"]}
+            known = {s["name"]: s for s in kept["races"] if s["with_practice"] == rd.has_practice(s["name"])}
     if any(n not in known for n in names):
-        known.update({n: model.summarize(rd.load(n)) for n in names if n not in known})
+        known.update({n: model.summarize(rd.load(n)) | {"with_practice": rd.has_practice(n)}
+                      for n in names if n not in known})
         partial = SUMMARIES.with_suffix(".partial")
         partial.write_text(json.dumps({"code": code, "races": [known[n] for n in names]}, default=float), encoding="utf-8")
         partial.replace(SUMMARIES)
@@ -104,22 +113,35 @@ class History:
 
     # Lap times
 
-    def tyres(self, circuit):
-        """Prior means and sds of wear and offset by compound."""
+    @functools.cached_property
+    def practice_excess(self):
+        """How much faster the lap times rose in practice than in the race, in s per lap."""
+        found = [slope - s["trend"] - s["wear"][c] for s in self.dry for c, (slope, se) in enumerate(zip(*s["practice"]))
+                 if se < 0.06 and s["tyre_laps"][c] >= 100]
+        return (5 * PRACTICE_EXCESS + float(np.clip(found, -0.1, 0.2).sum())) / (5 + len(found))
+
+    def tyres(self, r):
+        """What to expect of the tyres: mean and covariance of the wear, and mean and sd of the offset, by compound."""
         wear, offset = np.zeros(3), np.zeros(3)
         for c in range(3):
             used = [s for s in self.dry if s["tyre_laps"][c] >= 100]
             wear[c] = (3 * model.WEAR[c] + sum(s["wear"][c] for s in used)) / (3 + len(used))
             offset[c] = (3 * model.OFFSET[c] + sum(s["offset"][c] for s in used)) / (3 + len(used))
 
-        def shift(s):  # a rough track wears all compounds more
-            laps = np.array(s["tyre_laps"], float)
-            return float((laps * (np.array(s["wear"]) - wear)).sum() / laps.sum())
+        def rough(s):  # how much more the tyres wore in that race than usual: 0.2 is 20% more
+            weight = np.array(s["tyre_laps"], float) * wear
+            return float((weight * (np.array(s["wear"]) - wear)).sum() / (weight * wear).sum())
 
-        shift_here = self._circuit_effect(circuit, shift)
-        sd = 0.020 if self.at(circuit) else 0.026
+        here = wear * max(0.1, 1.0 + self._circuit_effect(r.circuit, rough))
+        cov = TRACK_WEAR**2 * np.outer(wear, wear) + OWN_WEAR**2 * np.eye(3)
+        slope, se = model.practice_slopes(r.practice)
+        fuel = self.trend(r.circuit)[0] * np.mean([time.mean() for _, _, time in r.practice] or [0.0]) / r.laps
+        for c in np.flatnonzero(se < 0.08):  # one more observation of the wear, and through it of the track
+            gain = cov[c] / (cov[c, c] + se[c]**2 + PRACTICE_NOISE**2)
+            here = here + gain * (slope[c] - fuel - self.practice_excess - here[c])
+            cov = cov - np.outer(gain, cov[c])
         offset[rd.MEDIUM] = 0.0
-        return np.maximum(wear + shift_here, 0.005), np.full(3, sd), offset, np.full(3, 0.18)
+        return np.maximum(here, 0.005), cov, offset, np.full(3, 0.18)
 
     def trend(self, circuit):
         def ratio(s):
@@ -160,10 +182,10 @@ class History:
         return mean, sd
 
     def lap_time_prior(self, r):
-        wear, wear_sd, offset, offset_sd = self.tyres(r.circuit)
+        wear, wear_cov, offset, offset_sd = self.tyres(r)
         trend, trend_sd = self.trend(r.circuit)
         pace, pace_sd = self.pace(r.codes, r.teams, r.grid)
-        return model.Prior(pace=pace, pace_sd=pace_sd, wear=wear, wear_sd=wear_sd, offset=offset, offset_sd=offset_sd,
+        return model.Prior(pace=pace, pace_sd=pace_sd, wear=wear, wear_cov=wear_cov, offset=offset, offset_sd=offset_sd,
                            trend=trend, trend_sd=trend_sd, sigma=self.sigma(r.circuit))
 
     # Stops

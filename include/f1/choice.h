@@ -31,4 +31,12 @@ struct Candidates {
 // Simulates a few thousand races for each way on.
 Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal);
 
+// Which of these plans to advise: the best one, or the first one if waiting for the best gains less than half a
+// percentage point, or 0.05 places.
+std::size_t advised(const std::vector<Tally>& plans, long long races, Goal goal);
+
+// The tyre wear is an estimate. Would a stop on this lap (kNoStop: none) still be right if the tyres wore differently?
+// For each of s.wear_cases: whether it costs less than a percentage point, or a tenth of a place, against the best lap.
+std::vector<bool> holds(const Snapshot& s, int car, int compound, Goal goal, int stop, long long races);
+
 }  // namespace f1

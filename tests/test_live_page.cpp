@@ -1,5 +1,7 @@
 // The web server of the live page, asked over a real connection.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -132,6 +134,20 @@ void tells_the_state() {
     std::size_t at = state.find("\"code\":\"NOR\"");
     expect(at != std::string::npos && at < state.find("\"code\":\"VER\""), "the first car on the road comes first");
     expect(numbers(state, "gap_ms", at) == std::vector<long long>{now.race.cars[now.car("NOR")].gap_ms}, "its gap");
+    const std::string worn = s.get("/api/state?race=2024_spain&lap=17&neutral=as_it_was&wear=150").body;
+    bool same = now.wear_cases.size() > 1;
+    at = 0;
+    for (std::size_t k = 0; k < f1::kCompounds; ++k) {
+        const long long expected = now.race.tyre_wear_ms[k];
+        std::vector<long long> cases;
+        for (const auto& wears : now.wear_cases) {
+            cases.push_back(wears[k]);
+        }
+        same = same && numbers(worn, "wear_ms", at) == std::vector<long long>{std::lround(1.5 * expected)} &&
+               numbers(worn, "expected_wear_ms", at) == std::vector<long long>{expected} &&
+               numbers(worn, "wear_cases_ms", at) == cases;
+    }
+    expect(same, "the wear of each compound: as asked for, as expected, and in %zu other cases", now.wear_cases.size());
     expect(state.find("\"code\":\"NOR\",\"out\":false,\"raced\":{\"place\":2,\"stops\":[[23,\"MEDIUM\"],[47,\"SOFT\"]]}") !=
                std::string::npos,
            "what it did in the end");
@@ -185,6 +201,15 @@ void runs_the_engines() {
     f1::prepare(now);
     const auto worn = ask("race=2024_spain&lap=17&neutral=as_it_was&wear=150&goal=win" + all);
     expect(worn != expected && worn == direct(now, f1::kWin), "tyres that wear 1.5 times as fast, and new plans for everybody");
+    expect(spain.wear_cases.size() == 20, "the race file has 20 cases of the wear (calibrate/fit.py writes them)");
+    if (spain.wear_cases.size() < 3) {
+        return;
+    }
+    now = spain;
+    std::copy(now.wear_cases[2].begin(), now.wear_cases[2].end(), now.race.tyre_wear_ms);
+    f1::prepare(now);
+    const auto third = ask(kSituation + "&case=3&goal=win" + all);
+    expect(third != expected && third == direct(now, f1::kWin), "the third of the cases of the wear");
     expect(ask(kSituation + "&goal=win" + all) == expected, "which leaves the race as it was untouched");
 }
 
@@ -204,6 +229,7 @@ void refuses_the_rest() {
     refuses("a lap that the file does not have", 400, "/api/state?race=2024_spain&lap=0&neutral=sc&wear=100");
     refuses("a lap that is no number", 400, "/api/state?race=2024_spain&lap=17x&neutral=sc&wear=100");
     refuses("another kind of safety car", 400, "/api/state?race=2024_spain&lap=17&neutral=red&wear=100");
+    refuses("a case of the wear that the file does not have", 400, "/api/state?" + kSituation + "&case=21");
     refuses("a missing parameter", 400, "/api/state?race=2024_spain&lap=17&neutral=sc");
     refuses("no races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=0");
     refuses("too many races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=1048577");

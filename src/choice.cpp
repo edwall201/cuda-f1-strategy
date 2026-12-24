@@ -132,4 +132,41 @@ Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal) {
     return chosen;
 }
 
+std::size_t advised(const std::vector<Tally>& plans, long long races, Goal goal) {
+    std::vector<double> scores;
+    for (const Tally& t : plans) {
+        scores.push_back(score(t, races, goal));
+    }
+    const auto best = std::max_element(scores.begin(), scores.end());
+    auto first = best;
+    while (first != scores.begin() && *best - *(first - 1) < (goal == kPlace ? 0.05 : 0.005)) {
+        --first;
+    }
+    return static_cast<std::size_t>((first == scores.begin() ? first : best) - scores.begin());
+}
+
+std::vector<bool> holds(const Snapshot& s, int car, int compound, Goal goal, int stop, long long races) {
+    std::vector<bool> out;
+    for (const auto& wears : s.wear_cases) {
+        Snapshot other = s;
+        std::copy(wears.begin(), wears.end(), other.race.tyre_wear_ms);
+        prepare(other);
+        Query q;
+        q.race = other.race;
+        q.focus = car;
+        q.plans = choose_plans(other, car, compound, goal).plans;
+        q.races = races;
+        double best = -std::numeric_limits<double>::infinity();
+        double mine = best;
+        const std::vector<Tally> tallies = engines().back().run(q).plans;
+        for (std::size_t k = 0; k < tallies.size(); ++k) {
+            const double v = score(tallies[k], races, goal);
+            best = std::max(best, v);
+            mine = q.plans[k].stops[0].lap == stop ? v : mine;
+        }
+        out.push_back(best - mine < (goal == kPlace ? 0.1 : 0.01));
+    }
+    return out;
+}
+
 }  // namespace f1

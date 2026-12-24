@@ -1,19 +1,23 @@
 """How good are the forecasts? Simulates real races from 25%, 50% and 75% of the distance on, with what was known then, and
 compares the chances of every finishing position with what happened.
 
-    python calibrate/validate.py                 the dry races of 2024 and later, which no constant was tuned on
+    python calibrate/validate.py                 the dry races of 2024 and later
     python calibrate/validate.py --years 2023 2023 --set DRIFT=1.0
+    python calibrate/validate.py --advice        also whether the advice holds as often as it claims: some minutes more
 
 Two baselines: every car keeps its position; and what happened in 2023 to cars that were in the same position at the
 same stage. The score is the continuous ranked probability score in places: the mean error of a forecast that names
 one position, and less for one that spreads its chances well.
 
-The last table is about the decision itself. When two cars that run close together stop some laps apart, the gap
-between them changes by what the earlier stop was worth: here is how much the model expected, and how much it was.
+The other tables are about the decision itself. When two cars that run close together stop some laps apart, the gap
+between them changes by what the earlier stop was worth: here is how much the model expected, and how much it was. That
+depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it might be? And
+the advice comes with the number of cases of the tyre wear in which it holds: did it hold as often for the real wear?
 """
 
 import argparse
 import concurrent.futures
+import dataclasses
 import os
 import pathlib
 import subprocess
@@ -63,6 +67,12 @@ def outcomes(name):
     return rows
 
 
+def real_wear(r, prior, sd, since=0):
+    """The fit to the laps after `since` that expects next to nothing of the wear, and only compares cars that were on
+    the same lap."""
+    return model.fit_laps(r, dataclasses.replace(prior, wear_cov=sd**2 * np.eye(3), field_step=1.0), since=since)
+
+
 def _write(job):
     name, folder = job
     r = rd.load(name)
@@ -71,26 +81,36 @@ def _write(job):
     lines = fit.header(r, past)
     for share in SHARES:
         lines += fit.after_lap(r, past, round(share * r.laps), prior)
+    # As one more case, the wear that the whole race showed. If hardly anyone used a compound, that stays near the prior.
+    real = dict(zip(fit.NAMES, real_wear(r, prior, 0.06).wear))
+    for k, line in enumerate(lines):
+        if line.startswith("wear_cases "):
+            lines[k] += f" {round(1000 * np.clip(real[line.split()[1]], 0.001, 0.255))}"
     path = pathlib.Path(folder) / f"{name}.txt"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return outcomes(name)
 
 
-def cases(years, constants=None, races=10000):
-    """The outcomes together with the chances that the simulation gave to every finishing position."""
+def cases(years, constants=None, races=10000, advice=False):
+    """The outcomes together with the chances that the simulation gave to every finishing position. And if asked for, one
+    tuple per piece of advice: (race, in which share of the cases it holds, whether it does for the real wear)."""
     names = names_of(years)
     with tempfile.TemporaryDirectory() as folder:
         with concurrent.futures.ProcessPoolExecutor(6, initializer=_override, initargs=(constants or {},)) as pool:
             rows = [row for part in pool.map(_write, [(n, folder) for n in names], chunksize=2) for row in part]
         paths = [str(pathlib.Path(folder) / f"{n}.txt") for n in names]
-        out = subprocess.run([str(FORECAST), "--races", str(races), *paths], capture_output=True, text=True, check=True)
-    chances = {}
-    for line in out.stdout.splitlines():
-        path, lap, code, *numbers = line.split(",")
-        chances[pathlib.Path(path).stem, int(lap), code] = np.array(numbers, float)
+
+        def forecast(*options):
+            out = subprocess.run([str(FORECAST), *options, *paths], capture_output=True, text=True, check=True)
+            return [line.split(",") for line in out.stdout.splitlines()]
+
+        chances = {(pathlib.Path(path).stem, int(lap), code): np.array(numbers, float)
+                   for path, lap, code, *numbers in forecast("--races", str(races))}
+        claims = [(path, np.mean([int(v) for v in held]), int(real)) for path, _, _, _, *held, real
+                  in (forecast("--advice", "--races", "16384") if advice else [])]
     for row in rows:
         row["chances"] = chances[row["race"], row["lap"], row["code"]]
-    return rows
+    return rows, claims
 
 
 def crps(chances, finish):
@@ -128,7 +148,7 @@ def neighbours(name):
             before = (r.time[b, x - 1] - r.time[a, x - 1]) / 1000
             if abs(before) > 5:
                 continue
-            fit_before = fit_before or model.fit_laps(r, prior, x - 1)
+            fit_before = fit_before or model.fit_laps(r, prior, x - 1).ahead
             cost = [sum(fit_before.pace[c] + fit_before.tyre(r.compound[c, lap], r.age[c, lap])
                         for lap in range(x, end + 1)) for c in (a, b)]
             after = (r.time[b, end] - r.time[a, end]) / 1000
@@ -149,6 +169,48 @@ def report_neighbours(names):
         se = 1.25 * k[:, 2].std() / np.sqrt(len(k))
         label = str(first) if first == last else f"{first} to {last}"
         print(f"   {label:>12} {len(k):7} {np.median(k[:, 1]):10.2f} {np.median(k[:, 2]):10.2f} +- {se:.2f}")
+
+
+def wear_errors(name):
+    """One tuple per stage, from before the race on: (share of the distance, how much more the tyres wore from there on
+    than expected, the sd that the model gave to that, the standard error of what they did), relative to the expected
+    wear."""
+    r = rd.load(name)
+    prior = history.History(history.load_summaries(), r.date).lap_time_prior(r)
+    rows = []
+    for share in (0.0, *SHARES):
+        lap = round(share * r.laps)
+        ahead, real = model.fit_laps(r, prior, lap).ahead, real_wear(r, prior, 0.3, lap)
+        known = np.linalg.inv(real.wear_cov)
+        weight = ahead.wear @ known / (ahead.wear @ known @ ahead.wear)  # each compound by how much we learn about it
+        sd, noise = (np.sqrt(weight @ cov @ weight) for cov in (ahead.wear_cov, real.wear_cov))
+        rows.append((share, weight @ real.wear - 1, sd, noise))
+    return rows
+
+
+def report_wear(names):
+    with concurrent.futures.ProcessPoolExecutor(6) as pool:
+        rows = np.array([row for part in pool.map(wear_errors, names, chunksize=2) for row in part])
+    print("\nThe wear in the rest of the race against the expected one. If the claimed uncertainty is right, 64% are "
+          "within one sd of it, and 90% within two\n   known until   races   mean error   typical error   claimed   "
+          "within 1 sd   within 2 sd")
+    for share in (0.0, *SHARES):
+        _, error, sd, noise = rows[(rows[:, 0] == share) & (rows[:, 3] < 0.3)].T
+        z = np.abs(error) / np.hypot(sd, noise)
+        print(f"   {share:11.0%} {len(z):7} {error.mean():+12.1%} {np.sqrt((error**2 - noise**2).mean()):15.1%} "
+              f"{np.sqrt((sd**2).mean()):9.1%} {(z < 1).mean():13.0%} {(z < 2).mean():13.0%}")
+
+
+def report_claims(claims):
+    print("\nThe advice for the cars in places 1, 3, 6 and 10: does it hold as often as it claims?"
+          "\n   holds in             advice   of the cases   for the real wear")
+    races, held, real = (np.array(v) for v in zip(*claims))
+    for label, k in (("less than 75%", held < 0.75), ("75 to 90%", (held >= 0.75) & (held <= 0.9)),
+                     ("more than 90%", held > 0.9), ("all", held >= 0)):
+        if k.any():
+            p = real[k].mean()
+            by_race = [(real[k & (races == n)] - p).sum() for n in np.unique(races[k])]  # one race has the same tyres
+            print(f"   {label:18} {k.sum():8} {held[k].mean():14.0%} {p:14.0%} +- {np.linalg.norm(by_race) / k.sum():.0%}")
 
 
 def report(rows, train):
@@ -189,10 +251,15 @@ def main():
     parser.add_argument("--years", nargs=2, type=int, default=(2024, 2100))
     parser.add_argument("--races", type=int, default=10000, help="simulated races per forecast")
     parser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE", help="constants of fit.py")
+    parser.add_argument("--advice", action="store_true", help="also compare the advice with its claims, best with a GPU")
     args = parser.parse_args()
     constants = {name: eval(value) for name, value in (item.split("=", 1) for item in args.set)}  # noqa: S307
-    report(cases(args.years, constants, args.races), [row for name in names_of((2023, 2023)) for row in outcomes(name)])
+    rows, claims = cases(args.years, constants, args.races, args.advice)
+    report(rows, [row for name in names_of((2023, 2023)) for row in outcomes(name)])
     report_neighbours(names_of(args.years))
+    report_wear(names_of(args.years))
+    if claims:
+        report_claims(claims)
 
 
 if __name__ == "__main__":

@@ -11,11 +11,13 @@
 //   lap 17
 //   phase green 0                   or vsc or sc, and the laps it has lasted
 //   tyre SOFT 0 101 25              offset, wear per lap, longest stint
+//   wear_cases SOFT 62 88 101 133   optional: versions of the wear that are all as likely; the n-th ones belong together
 //   car NOR 5104 SOFT 17 1 0 90     gap to the leader, tyres, their age, compounds used, pace, its uncertainty
 //   car SAR out
 //   stops NOR 23 MEDIUM 47 SOFT     optional: instead of what the planner expects of this car
 #pragma once
 
+#include <array>
 #include <map>
 #include <string>
 #include <vector>
@@ -31,6 +33,7 @@ struct Snapshot {
     std::vector<bool> two_compounds;  // by car: has already used two compounds
     std::vector<bool> given_plan;  // by car: its stops are in the file
     int stop_cost_ms = 0;
+    std::vector<std::array<int, kCompounds>> wear_cases;  // for race.tyre_wear_ms, to see what depends on it
     // Teams do not always go for the plan with the least time. They count something on top of each stop, more of it the
     // later in the race, and the chance of a plan falls by a factor e with every stop_spread_ms that it costs more. 0:
     // always the best plan.

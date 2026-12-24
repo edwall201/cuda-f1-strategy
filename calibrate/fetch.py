@@ -3,10 +3,10 @@
     python calibrate/fetch.py                      every race
     python calibrate/fetch.py 2024_spain 2025_*    only the races that match
 
-OpenF1 has the laps, stints, pit stops, race control messages and results. Jolpica has the starting grid and the official
-time of lap 1, which includes the getaway, and it fills the gaps when OpenF1 misses many laps of a race. Each response is
-stored as it came, in a file of its own, and a file that exists is not downloaded again, so an interrupted run can simply
-be started again.
+OpenF1 has the laps, stints, pit stops, race control messages and results, and the laps and stints of the practice
+sessions before the race. Jolpica has the starting grid and the official time of lap 1, which includes the getaway, and
+it fills the gaps when OpenF1 misses many laps of a race. Each response is stored as it came, in a file of its own, and
+a file that exists is not downloaded again, so an interrupted run can simply be started again.
 """
 
 import argparse
@@ -28,6 +28,7 @@ YEARS = range(2023, 2027)
 OPENF1 = "https://api.openf1.org/v1"
 JOLPICA = "https://api.jolpi.ca/ergast/f1"
 OPENF1_TABLES = ["drivers", "laps", "stints", "pit", "race_control", "session_result"]
+PRACTICE = ("Practice 1", "Practice 2", "Practice 3")
 
 
 class Host:
@@ -94,7 +95,7 @@ def slug(text):
 
 
 def calendar():
-    """The races held so far: {name: {session_key, year, round, title}}, in order of date."""
+    """The races held so far: {name: {session_key, practice, year, round, title}}, in order of date."""
     today = datetime.datetime.now(datetime.timezone.utc)
     races = {}
     for year in YEARS:
@@ -103,10 +104,10 @@ def calendar():
         if year == today.year:
             for old in folder.glob(f"{year}_*.json"):
                 old.unlink()
-        sessions = fetch(OPENF1, f"sessions?year={year}&session_name=Race", folder / f"{year}_openf1.json")
+        sessions = fetch(OPENF1, f"sessions?year={year}", folder / f"{year}_sessions.json")
         rounds = fetch(JOLPICA, f"{year}.json?limit=100", folder / f"{year}_jolpica.json")
         rounds = rounds["MRData"]["RaceTable"]["Races"]
-        planned = [s for s in sessions if not s.get("is_cancelled")]
+        planned = [s for s in sessions if s["session_name"] == "Race" and not s.get("is_cancelled")]
         held = [s for s in planned if datetime.datetime.fromisoformat(s["date_end"]) < today]
         countries = [s["country_name"] for s in planned]  # all of the year's, so that a race keeps its name
         for s in sorted(held, key=lambda s: s["date_start"]):
@@ -118,8 +119,10 @@ def calendar():
                 continue
             # A country with several races in the year needs the circuit's name to tell them apart.
             place = s["country_name"] if countries.count(s["country_name"]) == 1 else s["circuit_short_name"]
+            practice = [p["session_key"] for p in sessions if p["meeting_key"] == s["meeting_key"]
+                        and p["session_name"] in PRACTICE and not p.get("is_cancelled")]
             races[f"{year}_{slug(place)}"] = {
-                "session_key": s["session_key"], "year": year, "round": int(match[0]["round"]),
+                "session_key": s["session_key"], "practice": practice, "year": year, "round": int(match[0]["round"]),
                 "title": match[0]["raceName"], "circuit": s["circuit_short_name"], "date": s["date_start"][:10]}
     return races
 
@@ -129,6 +132,9 @@ def download(name, race):
     # The pit table is empty for the first races of 2023.
     openf1 = {table: fetch(OPENF1, f"{table}?session_key={race['session_key']}", folder / f"{table}.json", table == "pit")
               for table in OPENF1_TABLES}
+    for table in ("laps", "stints") if race["practice"] else ():
+        query = "&".join(f"session_key={key}" for key in race["practice"])
+        fetch(OPENF1, f"{table}?{query}", folder / f"practice_{table}.json", True)  # empty if nobody drove
     base = f"{race['year']}/{race['round']}"
     fetch(JOLPICA, f"{base}/results.json?limit=100", folder / "jolpica_results.json")
     fetch(JOLPICA, f"{base}/laps/1.json?limit=100", folder / "jolpica_lap1.json")

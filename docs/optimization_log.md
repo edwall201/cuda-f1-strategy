@@ -13,27 +13,28 @@ listed too.
   two plans is known to +-0.1 percentage points
 - Timing: `scripts/time_engines.ps1` for the summary. All engines take turns for 15 rounds, in 3 processes; a number is the
   middle one of the 3 medians (`results/speed.csv`). The numbers in the sections are older: medians of 5 rounds, taken when
-  the version was written. The clock of a laptop GPU depends on its recent load, so compare them only within a section
+  the version was written, on the race file of that time. On the present one, the GPU versions are 1 to 3% slower. The clock
+  of a laptop GPU depends on its recent load, too, so compare them only within a section
 
 ## Summary
 
 | Version | M races/s | ms to 0.1 pp | What it changes |
 |---|---:|---:|---|
-| `cpu_ref` | 0.074 | 163,250 | the rules as written, one thread |
-| `cpu_omp` | 0.31 | 39,399 | the reference on 8 threads |
-| `cpu_avx2` | 3.9 | 3,118 | the design of v5 on 8 threads, vectors of 8 plans |
-| `cpu_avx512` | 8.1 | 1,486 | the same with 16 plans |
-| `gpu_v0` | 1.6 | 7,464 | the reference line by line, one thread per race |
-| `gpu_v1` | 6.0 | 2,011 | a car in 16 bytes, one pass per lap |
-| `gpu_v2` | 12.4 | 968 | the running order in registers |
-| `gpu_v3` | 21.4 | 563 | tables in shared memory |
-| `gpu_warp` | 8.1 | 1,492 | comparison: a warp runs one race, its lanes the cars |
-| `gpu_v4` | 71.2 | 169 | a warp runs one race, its lanes the plans |
-| `gpu_v5` | 86.5 | 139 | less arithmetic, less shared memory |
+| `cpu_ref` | 0.074 | 163,079 | the rules as written, one thread |
+| `cpu_omp` | 0.29 | 41,972 | the reference on 8 threads |
+| `cpu_avx2` | 3.6 | 3,370 | the design of v5 on 8 threads, vectors of 8 plans |
+| `cpu_avx512` | 7.6 | 1,593 | the same with 16 plans |
+| `gpu_v0` | 1.6 | 7,572 | the reference line by line, one thread per race |
+| `gpu_v1` | 5.9 | 2,046 | a car in 16 bytes, one pass per lap |
+| `gpu_v2` | 12.2 | 988 | the running order in registers |
+| `gpu_v3` | 21.0 | 573 | tables in shared memory |
+| `gpu_warp` | 7.8 | 1,554 | comparison: a warp runs one race, its lanes the cars |
+| `gpu_v4` | 69.2 | 174 | a warp runs one race, its lanes the plans |
+| `gpu_v5` | 83.7 | 144 | less arithmetic, less shared memory |
 
 `cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
-design of v5 and uses the whole CPU. Against that, v5 is 10.7 times as fast in these runs, and 9.6 times when each of them
-has the computer for itself (8.9 and 86 M races/s): the CPU slows down when the laptop is warm.
+design of v5 and uses the whole CPU. Against that, v5 is 11.1 times as fast in these runs, and 10.3 times when each of them
+starts on a cool computer (8.6 and 89 M races/s): the CPU slows down when the laptop is warm.
 
 v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They move so much data that they reach the 85 W
 limit too, and on a warm laptop (70 C) their clock falls to about 1,360 MHz.

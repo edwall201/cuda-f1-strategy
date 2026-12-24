@@ -4,7 +4,7 @@
     python calibrate/fit.py 2024_spain               only this race
     python calibrate/fit.py 2024_spain --lap 17 --out races/2024_spain.txt
 
-What the file says about a lap comes from the races before this one and from this race up to that lap.
+What the file says about a lap comes from the races before this one, the practice sessions, and this race up to that lap.
 """
 
 import argparse
@@ -16,7 +16,7 @@ for _variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_variable, "1")  # many small problems: threads would only compete for the cores
 
 import numpy as np
-from scipy.stats import norm
+from scipy.stats import norm, t
 
 import history
 import model
@@ -38,6 +38,7 @@ STOP_WINDOW = (0, 3, 6)  # laps
 FOCUS_WINDOW = (0, 3, 15)
 SC_AGE = {0.0: 4, 0.03: 4, 0.15: 6, 0.45: 8, 0.60: 12, 0.70: 18, 0.90: 25, 0.901: 100, 1.0: 100}  # laps, by chance
 COVER = (4000, 5)  # ms, laps
+CASES = 20  # of the tyre wear, for each lap
 
 
 def _ms(seconds):
@@ -94,6 +95,20 @@ def header(r, past):
     return lines
 
 
+def wear_cases(fit):
+    """[case][compound] Versions of the wear that are all as likely, in s per lap, from about the least to the most.
+
+    The errors of the estimates were distributed as Student's t with 5 degrees of freedom: large ones are more common
+    than in a normal distribution. Here are its quantiles along three axes: the first is for all compounds together, the
+    others are for differences between them, in orders that spread the cases evenly."""
+    n = np.arange(CASES)
+    along = t.ppf((np.array([n, (3 * n + 4) % CASES, (7 * n + 3) % CASES]) + 0.5) / CASES, 5)
+    axes = np.array([[1, 1, 1], [1, -1, 0], [1, 1, -2]]) / np.sqrt([[3], [2], [6]])
+    variances, directions = np.linalg.eigh(fit.wear_cov)
+    root = directions * np.sqrt(np.maximum(variances, 0)) @ directions.T
+    return np.clip(fit.wear + (root @ axes.T @ along).T, 0.001, 0.255)
+
+
 def after_lap(r, past, lap, prior=None):
     """The part of the file about one lap, from the laps up to it."""
     prior = prior or past.lap_time_prior(r)
@@ -106,14 +121,18 @@ def after_lap(r, past, lap, prior=None):
     if phase in (rd.VSC, rd.SC):
         while count < lap and r.leader_phase[lap - count] == phase:
             count += 1
-    offset = fit.offset - fit.offset.min()
+    ahead = fit.ahead
+    offset = ahead.offset - ahead.offset.min()
     lines = ["", f"lap {lap}", f"phase {PHASES[phase]} {count}",
              f"lap_noise {_quantiles(fit.sigma * past.noise())}",
              _pass_line(past.passing(r.circuit, model.passing_tries(r, fit, lap))),
              f"pit_loss {' '.join(str(_ms(v + past.stop_delays[0])) for v in loss)}  # green, VSC, safety car",
              f"stop_cost {_ms(green)}"]
     for c, life in enumerate(past.tyre_life()):
-        lines.append(f"tyre {NAMES[c]} {_ms(offset[c])} {max(1, _ms(fit.wear[c]))} {round(life * r.laps)}")
+        lines.append(f"tyre {NAMES[c]} {_ms(offset[c])} {max(1, _ms(ahead.wear[c]))} {round(life * r.laps)}")
+    lines.append("# The wear may be different. These cases are all as likely; the n-th numbers belong together.")
+    lines += [f"wear_cases {name} {' '.join(str(_ms(v)) for v in wear)}"
+              for name, wear in zip(NAMES, wear_cases(ahead).T)]
 
     leader = np.nanmin(r.time[:, lap])
     lines.append("# car, gap, tyres and their laps, compounds used, pace, its uncertainty")
@@ -127,7 +146,7 @@ def after_lap(r, past, lap, prior=None):
             compound, age = r.compound[c, lap + 1], r.age[c, lap + 1]
         used = set(r.compound[c, 1:lap + 1]) | {compound}
         sd = np.hypot(fit.pace_se[c], DRIFT * fit.sigma)
-        lines.append(f"car {r.codes[c]} {_ms(gap)} {NAMES[compound]} {age} {len(used)} {_ms(fit.pace[c])} {_ms(sd)}")
+        lines.append(f"car {r.codes[c]} {_ms(gap)} {NAMES[compound]} {age} {len(used)} {_ms(ahead.pace[c])} {_ms(sd)}")
     return lines
 
 

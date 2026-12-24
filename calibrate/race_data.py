@@ -14,6 +14,8 @@ SOFT, MEDIUM, HARD, WET, UNKNOWN = 0, 1, 2, 3, 4
 COMPOUNDS = {"SOFT": SOFT, "MEDIUM": MEDIUM, "HARD": HARD, "INTERMEDIATE": WET, "WET": WET}
 GREEN, VSC, SC, RED = 0, 1, 2, 3
 
+LONG_RUN, STEADY = 6, 0.015  # laps, and how far they may be from the median of the run
+
 
 @dataclasses.dataclass
 class Race:
@@ -40,6 +42,7 @@ class Race:
     # [lap]
     leader_phase: np.ndarray  # the phase when the leader reached the end of the lap
     neutral: list             # (phase, first ms, last ms) of each safety car, VSC and red flag period
+    practice: list            # (compound, [laps on the tyres], [lap time in s]) of the long runs before the race
 
     @property
     def lap_ms(self):
@@ -167,6 +170,33 @@ def tyres(stints, lane, entries, done):
     return compound, age, pits
 
 
+def has_practice(name):
+    return all((CACHE / name / f"practice_{table}.json").exists() for table in ("laps", "stints"))
+
+
+def long_runs(laps, stints):
+    """What the cars did in practice to try the tyres for the race: in each stint the longest row of laps at a steady
+    pace, if it is long enough. Laps in traffic, or at full speed for the starting grid, break a row."""
+    times = {(l["session_key"], l["driver_number"], l["lap_number"]): l["lap_duration"] for l in laps
+             if l["lap_duration"] is not None and not l["is_pit_out_lap"]}
+    runs = []
+    for s in stints:
+        if COMPOUNDS.get(s["compound"], WET) > HARD or s["lap_start"] is None or s["lap_end"] is None:
+            continue
+        car = s["session_key"], s["driver_number"]
+        timed = [n for n in range(s["lap_start"], s["lap_end"] + 1) if (*car, n) in times]
+        if len(timed) < LONG_RUN:
+            continue
+        time = np.array([times[(*car, n)] for n in timed])
+        steady = np.abs(time / np.median(time) - 1) < STEADY
+        rows = [list(row) for same, row in itertools.groupby(range(len(timed)), key=lambda i: steady[i]) if same]
+        row = max(rows, key=len, default=[])
+        if len(row) >= LONG_RUN:
+            age = (s["tyre_age_at_start"] or 0) + np.array(timed) - s["lap_start"]
+            runs.append((COMPOUNDS[s["compound"]], age[row], time[row]))
+    return runs
+
+
 def load(name):
     folder = CACHE / name
     meta = _load(folder, "race")
@@ -247,6 +277,7 @@ def load(name):
     compound, age, pits = (np.array(rows) for rows in zip(*(
         tyres([s for s in stints if s["driver_number"] == k], lane[c], [lap for number, lap in entries if number == k],
               results[c]["number_of_laps"]) for c, k in enumerate(numbers))))
+    practice = long_runs(_load(folder, "practice_laps"), _load(folder, "practice_stints")) if has_practice(name) else []
 
     return Race(
         name=name, title=meta["title"], date=meta["date"], circuit=meta["circuit"], year=meta["year"], laps=total,
@@ -261,7 +292,7 @@ def load(name):
         time=time, compound=compound, age=age, lane=lane, pits=pits,
         phase=np.array([[phase_at(t) if not np.isnan(t) else GREEN for t in car] for car in time]),
         leader_phase=np.array([phase_at(t) for t in leader_time]),
-        neutral=neutral)
+        neutral=neutral, practice=practice)
 
 
 def names():

@@ -6,19 +6,22 @@ This program simulates the rest of a Grand Prix, up to a million times for every
 and shows which lap gives the best chance to win. Safety cars, retirements, slow pit stops, overtaking and the stops of the
 other teams are random. The numbers behind them are fitted to the timing data of real races.
 
-On the GPU of a laptop (RTX 3070) it simulates **87 million races per second**, fast enough to redraw the whole curve
-while a slider moves. That is about 10 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
-about 280 times as fast as plain C++ on the same threads.
+On the GPU of a laptop (RTX 3070) it simulates **84 million races per second**, fast enough to redraw the whole curve
+while a slider moves. That is 10 to 11 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
+about 290 times as fast as plain C++ on the same threads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/page_dark.jpg">
-  <img src="docs/page_light.jpg" width="900" alt="The page: Norris after lap 17 of the 2024 Spanish Grand Prix, the chance to win for a stop on each lap to come, and the finishing positions for the chosen lap.">
+  <img src="docs/page_light.jpg" width="900" alt="The page: Norris after lap 17 of the 2024 Spanish Grand Prix, the advice and for which tyre wear it holds, the chance to win for a stop on each lap to come, and the finishing positions for the chosen lap.">
 </picture>
 
 **The question in the picture.** Spain 2024: Verstappen comes in at the end of lap 17, and Norris is 0.8 s behind. Should
-Norris follow on the next lap? That wins 49.8% of the simulated races, and waiting until lap 26 wins 51.0%. The difference
-of 1.2 percentage points is known to ±0.1, because both plans meet the same safety cars and the same luck. In the real race
-Norris stopped on lap 23 and finished second, 2.2 s behind.
+Norris follow on the next lap? That wins 52.4% of the simulated races, and waiting until lap 20 wins 52.8%. The difference
+of 0.4 percentage points is known to ±0.1, because both plans meet the same safety cars and the same luck.
+
+How fast the tyres will wear is known much less well. So the page simulates 20 more cases of that, and warns: "Pit now"
+is right in only 11 of them. In the other 9, most of them with less wear of the softs, a later stop is clearly better. In
+the real race Norris stopped on lap 23 and finished second, 2.2 s behind.
 
 [Run it](#run-it) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [What it leaves out](#what-it-leaves-out) ·
 [The model](docs/model.md) · [Optimization log](docs/optimization_log.md)
@@ -27,7 +30,7 @@ Norris stopped on lap 23 and finished second, 2.2 s behind.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/speed_dark.svg">
-  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.31, cpu_avx2 3.9, cpu_avx512 8.1, gpu_v0 1.6, gpu_v1 6.0, gpu_v2 12.4, gpu_v3 21.4, gpu_v4 71.2, gpu_v5 86.5.">
+  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.29, cpu_avx2 3.6, cpu_avx512 7.6, gpu_v0 1.6, gpu_v1 5.9, gpu_v2 12.2, gpu_v3 21.0, gpu_v4 69.2, gpu_v5 83.7.">
 </picture>
 
 A race is one simulation of 20 cars over 49 laps under one plan. All engines simulate exactly the same races. They took
@@ -52,28 +55,39 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.3 million races in 16 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 88 of them, one at a time, in the fastest GPU version, the CPU versions, the choice of the later
-stops and the server. The tests noticed 81. Three do not change any result, one only makes the chosen plans look slightly
-better, and three led to new tests.
+**Mistakes on purpose.** 141 of them, one at a time, in the fastest GPU version, the CPU versions, the choice of the later
+stops, the server and the fit of the tyres. The tests noticed 125. Three do not change any result, one only makes the
+chosen plans look slightly better, and twelve led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
-known then. No constant was tuned on them. The score is the mean error in places, and less for a forecast that spreads its
-chances well:
+known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
+error in places, and less for a forecast that spreads its chances well:
 
 | Positions stay as they are | As usual for cars in that position | Simulation |
 |---:|---:|---:|
-| 2.00 | 1.49 | **1.14** |
+| 2.00 | 1.49 | **1.13** |
 
 **The decision itself** has no true answer to compare with, because nobody knows what would have happened. The closest
 thing are pairs of cars that ran close together and stopped some laps apart: what was the earlier stop worth? These are
-the 999 pairs from 2024 on, without another 153 in which one car lost more than 8 s:
+the 1001 pairs from 2024 on, without another 151 in which one car lost more than 8 s:
 
 | Stopped earlier by | Pairs | Expected | In reality |
 |---|---:|---:|---:|
-| 1 lap | 353 | 1.15 s | 1.13 ± 0.16 s |
-| 2 laps | 150 | 2.18 s | 1.97 ± 0.31 s |
-| 3–4 laps | 184 | 3.59 s | 3.83 ± 0.31 s |
-| 5–8 laps | 312 | 5.47 s | 6.01 ± 0.35 s |
+| 1 lap | 352 | 1.08 s | 1.14 ± 0.16 s |
+| 2 laps | 150 | 2.04 s | 1.97 ± 0.31 s |
+| 3–4 laps | 185 | 3.61 s | 3.78 ± 0.32 s |
+| 5–8 laps | 314 | 5.33 s | 5.65 ± 0.35 s |
+
+**Does the advice hold?** The wear of the tyres in the rest of a race is an estimate, and typically off by a quarter to a
+third in the first half of the race. For each lap there are 20 cases of it that are all as likely. The advice holds in a
+case if it costs less than one percentage point there against the best lap. If the 20 cases are honest, it has to hold as
+often for the wear that the race showed in the end. For 672 pieces of advice in the same 56 races, it did:
+
+| Holds in | Advice | Of the cases | For the real wear |
+|---|---:|---:|---:|
+| fewer than 15 of the 20 cases | 248 | 53% | 52 ± 4% |
+| 15 to 18 | 162 | 82% | 82 ± 4% |
+| 19 or 20 | 262 | 99% | 98 ± 1% |
 
 ## What it leaves out
 
@@ -93,8 +107,9 @@ build\f1_server.exe                                           # the page: open h
 ```
 
 On the page you can drag the lap of the stop, change the driver, the tyres and their wear, send out a safety car, and
-switch between all the engines: the answer stays the same, only the waiting changes. The server listens on this computer
-only.
+switch between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show
+[whether it depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take about ten seconds.
+The server listens on this computer only.
 
 How many stops follow the next one depends on the traffic and on what counts: a win, the podium, the top 10 or the mean
 place. So for each lap the programs first try no, one and two more stops in a short simulation, and keep
@@ -106,6 +121,7 @@ at the rim as real glass would. *Tinted*, in the corner of the page, makes them 
 ```powershell
 build\f1_strategy.exe --lap 17 --car NOR          # the same question on the command line
 build\f1_strategy.exe --lap 17 --car NOR --sc     # and if a safety car comes out now?
+build\f1_strategy.exe --lap 17 --car NOR --wear   # does the advice hold for other tyre wear?
 build\f1_bench.exe                                # times every engine, half a minute
 ```
 
@@ -115,14 +131,14 @@ only been run on Windows.
 ### Other races
 
 The repository has one moment of one race. Every dry race without a red flag since 2023, lap by lap, can be made from public
-timing data. The download is about 60 MB and stays out of git.
+timing data. The download is about 120 MB and stays out of git.
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install -r calibrate\requirements.txt
 .venv\Scripts\python calibrate\fetch.py           # downloads the timing data
 .venv\Scripts\python calibrate\fit.py             # writes races\laps\*.txt, which the programs then find
-.venv\Scripts\python calibrate\validate.py        # repeats the comparison with the real races
+.venv\Scripts\python calibrate\validate.py --advice   # repeats the comparisons with the real races, best with a GPU
 ```
 
 ## Where things are

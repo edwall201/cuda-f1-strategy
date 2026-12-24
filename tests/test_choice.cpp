@@ -114,6 +114,73 @@ void test_wrong_planner() {
            "a leader who wins with any plan does not stop again");
 }
 
+void test_advice() {
+    std::printf("Which of the plans to advise\n");
+    const auto advised = [](const std::vector<int>& wins, f1::Goal goal) {  // of 1000 races of two cars
+        std::vector<f1::Tally> plans(wins.size());
+        for (std::size_t k = 0; k < wins.size(); ++k) {
+            plans[k].finish[0] = wins[k];
+            plans[k].finish[1] = 1000 - wins[k];
+        }
+        return f1::advised(plans, 1000, goal);
+    };
+    expect(advised({500, 502, 504, 490}, f1::kWin) == 0 && advised({500, 530, 540, 510}, f1::kPlace) == 0,
+           "the first one if waiting gains next to nothing");
+    expect(advised({500, 502, 506, 490}, f1::kWin) == 2 && advised({500, 530, 560, 510}, f1::kPlace) == 2,
+           "else the best one");
+    expect(advised({500, 490, 504}, f1::kWin) == 2, "also if the laps in between are worse");
+}
+
+// The leader has 10 s, a stop costs 20 s, and the other car does not stop. New tyres that last gain nothing. If all of them
+// lose 100 ms per lap, a stop half-way gains more than a minute.
+void test_other_wear() {
+    std::printf("The same advice for other tyre wear\n");
+    f1::Snapshot s = quiet(2, 10, 60, 50);
+    s.race.cars[1].gap_ms = 10000;
+    s.wear_cases = {{0, 0, 0}, {100, 100, 100}, {0, 0, 100}};
+    f1::prepare(s);
+    const auto holds = [&](int car, int stop) { return f1::holds(s, car, f1::kHard, f1::kWin, stop, 16); };
+    const std::vector<bool> all = {true, true, true};
+    expect(holds(0, 35) == std::vector<bool>{false, true, false} && holds(0, f1::kNoStop) == all,
+           "the leader may only stop if the old tyres wear, too");
+    expect(holds(1, 35) == all && holds(1, f1::kNoStop) == std::vector<bool>{true, false, true},
+           "and then the other car must, or else it cannot win anyway");
+    s.wear_cases.clear();
+    expect(holds(0, 35).empty(), "a file without other cases");
+
+    s = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    expect(s.wear_cases.size() == 20, "the race file has 20 cases of the wear (calibrate/fit.py writes them)");
+    const int car = s.car("NOR");
+    bool same = true;
+    int close = 0;
+    for (const f1::Goal goal : {f1::kWin, f1::kPlace}) {
+        const std::vector<bool> held = f1::holds(s, car, f1::kHard, goal, 18, 1 << 14);
+        for (std::size_t i = 0; i < s.wear_cases.size(); ++i) {
+            f1::Snapshot other = s;
+            for (int c = 0; c < f1::kCompounds; ++c) {
+                other.race.tyre_wear_ms[c] = s.wear_cases[i][static_cast<std::size_t>(c)];
+            }
+            f1::prepare(other);
+            f1::Query q;
+            q.race = other.race;
+            q.focus = car;
+            q.plans = f1::choose_plans(other, car, f1::kHard, goal).plans;
+            q.races = 1 << 14;
+            const f1::Result r = f1::engines().back().run(q);
+            double best = f1::score(r.plans[0], q.races, goal);
+            const double now = best;
+            for (const f1::Tally& t : r.plans) {
+                best = std::max(best, f1::score(t, q.races, goal));
+            }
+            const double cost = (best - now) / (goal == f1::kPlace ? 0.1 : 0.01);
+            same = same && held[i] == (cost < 1.0);
+            close += cost > 0.5 && cost < 2.0;
+        }
+    }
+    expect(same && close > 3, "Norris in Spain: it may cost a percentage point, or a tenth of a place (%d close cases)",
+           close);
+}
+
 void test_rules() {
     std::printf("The regulations\n");
     f1::Snapshot s = quiet(2, 10, 40, 50);
@@ -163,17 +230,19 @@ void test_real_race() {
            100.0 * most);
 
     f1::set_neutral(s.race, f1::kVsc, 0);
-    int changes = 0;
-    const std::vector<f1::Plan> close = f1::choose_plans(s, s.car("TSU"), f1::kHard, f1::kTopTen).plans;
-    for (std::size_t k = 1; k < close.size(); ++k) {
-        changes += stops(close[k]) != stops(close[k - 1]);
+    int back = 0;
+    for (const char* code : {"LEC", "TSU", "MAG"}) {
+        const std::vector<f1::Plan> close = f1::choose_plans(s, s.car(code), f1::kHard, f1::kTopTen).plans;
+        for (std::size_t k = 1; k < close.size(); ++k) {
+            back += stops(close[k]) > stops(close[k - 1]);
+        }
     }
-    expect(close.size() > 40 && changes < 2, "where it hardly matters, the number of stops does not change back and forth: %d",
-           changes);
+    expect(back == 0, "where it hardly matters, the number of stops does not change back and forth: %d", back);
 }
 
 }  // namespace
 
 int main() {
-    return testing::run_all(test_score, test_traffic, test_wrong_planner, test_rules, test_real_race);
+    return testing::run_all(test_score, test_traffic, test_wrong_planner, test_advice, test_other_wear, test_rules,
+                            test_real_race);
 }

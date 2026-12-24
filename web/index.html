@@ -160,10 +160,15 @@ output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-num
 #lap-text { min-width: 7.6ch; }  /* a width that changes would move the other controls, too */
 
 #problem { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 600; }
-#answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 32px; align-items: end; min-height: 104px; }
+#answer { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 12px 40px; align-items: end; }
 #verdict { font-size: 28px; line-height: 1.2; letter-spacing: -.018em; margin-bottom: 2px; }
 #why { text-wrap: pretty; }
 #progress { text-align: right; }
+.sure.stale { transition: opacity .2s .1s; }  /* later, or it would flicker */
+.sure h3 { font-size: 15px; margin-top: 12px; }
+#sure-text { list-style: none; min-height: 44px; }
+#sure-text .key { width: 12px; margin-right: 7px; vertical-align: -1px; }
+#wears { min-height: 92px; margin-bottom: 8px; }
 
 .stale { opacity: .4; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 18px; list-style: none; font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
@@ -321,8 +326,16 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
     <div>
       <h2 id="verdict">…</h2>
       <p id="why" class="soft"></p>
+      <div class="sure">
+        <h3 id="sure-title">…</h3>
+        <ul id="sure-text" class="soft"></ul>
+      </div>
     </div>
-    <p id="progress" class="note"></p>
+    <div>
+      <p id="wears-title" class="note sure"></p>
+      <div class="plot sure" id="wears" tabindex="0" role="group" aria-label="Cases of the tyre wear: use the arrow keys to read them"></div>
+      <p id="progress" class="note"></p>
+    </div>
     <p id="spoken" class="unseen" aria-live="polite"></p>
   </section>
 
@@ -383,6 +396,9 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
       How many stops follow the next one is tried out first, for each lap: none, one or two, whichever is best for what counts.
       All stop laps face the same luck, so a small difference between them shows after few races. “±” is two standard errors
       of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.</p>
+    <p>What it knows least is how fast the tyres will wear. So it asks the same question again for 20 cases of the wear that are all
+      as likely, by how far the estimates were off in earlier races. The advice holds where it costs less than one percentage
+      point, or a tenth of a place, against the best lap.</p>
     <p>The parameters were fitted to public timing data of OpenF1 and Jolpica-F1, for each lap only to what was known by then.
       An unofficial project that is not associated with Formula 1.</p>
   </footer>
@@ -397,6 +413,9 @@ const MOST_MS = 15000;       // or this much work, for a slow engine
 const FIRST_MS = 8;          // the first answer should come within a frame,
 const NEXT_MS = 25;          // and a later one should not keep the next change waiting
 const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as long for fewer
+const CASE_RACES = 2 ** 16;  // for each case of the tyre wear and each lap of the stop, once the answer itself has as many,
+const CASE_MS = 400;         // or this much work,
+const SOON_MS = 1000;        // once the answer itself has had this much
 
 const goals = {
   win: {button: 'Win', title: 'Win chance', unit: 'of the races won', places: 1, tells: v => `wins ${v} of the races`},
@@ -414,6 +433,7 @@ let setup;                  // the engines and the races
 let state, stateKey;        // the cars, and for which question
 let total, totalKey;        // the sums over the races so far
 let shown;                  // what the charts show: {state, total, question, latency}
+let others = {};            // the sums for each case of the tyre wear, and for which question: {key, sums}
 let refused;                // a question that has no answer
 let comparing = false;
 let changedAt = 0;          // the last move of a control
@@ -508,6 +528,7 @@ async function step() {
     total = null;
     totalKey = key;
   }
+  if (total && (total.races >= CASE_RACES || total.ms >= SOON_MS) && await askOthers(question)) return true;
   if (total && finished(total)) return false;
 
   const done = total ? total.races : 0;
@@ -525,17 +546,36 @@ async function step() {
     total.later = {races: (total.later?.races ?? 0) + batches, ms: (total.later?.ms ?? 0) + answer.ms};
     speeds[question.engine] = total.later.races / total.later.ms;  // without the first batch, which is a small one
   }
-  add(answer);
+  total = add(total, answer);
   if (!firstAfter && changedAt && askedAt === changedAt) firstAfter = performance.now() - changedAt;  // not of an older question
   shown = {state, total, question};
   redraw();
   return true;
 }
 
+// The same question for each case of the tyre wear that the file has. All engines give the same answer, so the fastest one does
+// it, whichever the user has chosen. Does the next piece of that work; false: there is none.
+const othersKey = (question, goal) => JSON.stringify({...question, goal, wear: null, engine: null});
+const enough = sum => sum && (sum.races >= CASE_RACES || sum.ms >= CASE_MS);
+async function askOthers(question) {
+  const key = othersKey(question, total.goal), engine = setup.engines[setup.engines.length - 1].name;
+  if (others.key !== key) others = {key, sums: state.tyres[0].wear_cases_ms.map(() => null)};
+  const {sums} = others, i = sums.findIndex(sum => !enough(sum));
+  if (i < 0 || total.plans.length < 2) return false;
+  const done = sums[i]?.races ?? 0, quick = (lately[engine] ?? 0) * NEXT_MS / total.plans.length;
+  const races = Math.min(Math.max(leastFor(engine), Math.round(quick / 256) * 256), CASE_RACES - done);
+  const answer = await get('/api/run', {...question, goal: total.goal, wear: 100, case: i + 1, engine, first: done, races});
+  lately[engine] = answer.races * answer.plans.length / answer.ms;
+  sums[i] = add(sums[i], answer);
+  if (sums.every(enough)) redraw();
+  return true;
+}
+const leastFor = name => setup.engines.find(engine => engine.name === name).gpu ? LEAST.gpu : LEAST.cpu;
+
 // How many races to ask for next, for each lap of the stop. While a slider moves, the batches stay short: none is longer
 // than all before it. An engine that needs long for the smallest one gets larger ones, or it could not show its speed.
 function batch() {
-  const least = setup.engines.find(engine => engine.name === want.engine).gpu ? LEAST.gpu : LEAST.cpu;
+  const least = leastFor(want.engine);
   const plans = total ? total.plans.length : raceOf(want.race).laps - want.lap;
   const most = least === LEAST.gpu && total ? Math.max(NEXT_MS, 2 * total.least) : NEXT_MS;
   const ms = total ? Math.min(total.ms, most) : FIRST_MS;
@@ -548,19 +588,17 @@ function refuse(key, reason) {
   return false;
 }
 
-function add(answer) {
-  if (!total) {
-    total = {...answer, least: answer.ms};
-    return;
-  }
-  total.least = Math.min(total.least, answer.ms);
-  total.races += answer.races;
-  total.ms += answer.ms;
-  total.plans.forEach((plan, k) => {
+function add(sum, answer) {
+  if (!sum) return {...answer, least: answer.ms};
+  sum.least = Math.min(sum.least, answer.ms);
+  sum.races += answer.races;
+  sum.ms += answer.ms;
+  sum.plans.forEach((plan, k) => {
     const more = answer.plans[k];
     plan.finish = plan.finish.map((n, p) => n + more.finish[p]);
-    for (const sum of ['retired', 'wins_gained', 'wins_lost', 'places', 'places_squared']) plan[sum] += more[sum];
+    for (const name of ['retired', 'wins_gained', 'wins_lost', 'places', 'places_squared']) plan[name] += more[name];
   });
+  return sum;
 }
 
 function problem(text) {
@@ -577,17 +615,18 @@ const lapOf = plan => plan.stops.length ? plan.stops[0][0] : Infinity;  // Infin
 // same races, so for the wins and the places only the races that ended differently count. For the podium and the top 10
 // the error is that of independent races, which is more than the true one.
 function measure(goal, k) {
-  const n = shown.total.races, plan = shown.total.plans[k], first = shown.total.plans[0];
+  const n = shown.total.races, plan = shown.total.plans[k], value = worth(goal, plan, n);
   if (goal === 'place') {
-    const value = plan.finish.reduce((sum, times, p) => sum + times * (p + 1), 0) / n;
     const gain = plan.places / n;
     return {value, gain, error: 2 * Math.sqrt(Math.max(plan.places_squared / n - gain * gain, 0) / n)};
   }
-  const top = t => t.finish.slice(0, goals[goal].places).reduce((sum, times) => sum + times, 0) / n;
-  const p = top(plan), q = top(first);
+  const p = value / 100, q = worth(goal, shown.total.plans[0], n) / 100;
   const variance = goal === 'win' ? (plan.wins_gained + plan.wins_lost) / n - (p - q) ** 2 : p * (1 - p) + q * (1 - q);
-  return {value: 100 * p, gain: 100 * (p - q), error: k === 0 ? 0 : 200 * Math.sqrt(Math.max(variance, 0) / n)};
+  return {value, gain: 100 * (p - q), error: k === 0 ? 0 : 200 * Math.sqrt(Math.max(variance, 0) / n)};
 }
+// The mean place, or how many % of the races reach the goal.
+const worth = (goal, plan, races) => goal === 'place' ? plan.finish.reduce((sum, times, p) => sum + times * (p + 1), 0) / races
+  : 100 * plan.finish.slice(0, goals[goal].places).reduce((sum, times) => sum + times, 0) / races;
 const text = (goal, value) => goal === 'place' ? fixed(value, 2) : `${fixed(value, 1)}%`;
 const gainText = (goal, m) => {
   const digits = goal === 'place' ? 2 : digitsFor(m.error);
@@ -604,7 +643,14 @@ function view() {
   if (!finished(shown.total) && last >= 0 && all[best].gain - all[last].gain < all[best].error) best = last;
   bestStop = lapOf(plans[best]);
   const k = want.stop === null ? best : nearest(plans, want.stop);  // unless the user has chosen a lap, the best one is
-  return {goal, plans, all, best, k, state: shown.state, code: shown.question.car, races: shown.total.races};
+  // The laps around the best one that are as good. If the next one is among them, that is the advice. While the numbers settle,
+  // a lap is as good until it is clearly worse, or the verdict would change back and forth.
+  const least = small(goal) + (finished(shown.total) ? 0 : all[best].error);
+  let from = best, to = best;
+  while (from > 0 && all[best].gain - all[from - 1].gain < least) --from;
+  while (to + 1 < plans.length && lapOf(plans[to + 1]) < Infinity && all[best].gain - all[to + 1].gain < least) ++to;
+  const v = {goal, plans, all, best, from, to, advice: from === 0 ? 0 : best, k, state: shown.state, code: shown.question.car, races: shown.total.races};
+  return Object.assign(v, {sure: plans.length > 1 ? surety(v) : null});
 }
 const nearest = (plans, lap) => plans.reduce((b, plan, k) => Math.abs(Math.min(lapOf(plan), 1000) - Math.min(lap, 1000))
                                                            < Math.abs(Math.min(lapOf(plans[b]), 1000) - Math.min(lap, 1000)) ? k : b, 0);
@@ -612,20 +658,18 @@ const nearest = (plans, lap) => plans.reduce((b, plan, k) => Math.abs(Math.min(l
 const isNow = (v, k) => lapOf(v.plans[k]) === v.state.lap + 1;
 const withStop = (v, k) => lapOf(v.plans[k]) === Infinity ? 'without a stop' : isNow(v, k) ? 'with a stop now' : `with a stop on lap ${lapOf(v.plans[k])}`;
 const stopName = (v, k) => lapOf(v.plans[k]) === Infinity ? 'No more stops' : isNow(v, k) ? `Stop now, at the end of lap ${lapOf(v.plans[k])}` : `Stop on lap ${lapOf(v.plans[k])}`;
-const shortName = (v, k) => lapOf(v.plans[k]) === Infinity ? 'no stop' : isNow(v, k) ? 'stop now' : `lap ${lapOf(v.plans[k])}`;
+const lapName = (v, lap) => lap === Infinity ? 'no stop' : lap === v.state.lap + 1 ? 'stop now' : `lap ${lap}`;
+const shortName = (v, k) => lapName(v, lapOf(v.plans[k]));
 const against = v => isNow(v, 0) ? 'against stopping now' : `against ${shortName(v, 0)}`;
 
 function conclusion(v) {
-  const {goal, all, best, plans, code} = v, least = small(goal);
+  const {goal, all, best, from, to, plans, code} = v, least = small(goal);
   const gains = all.map(m => m.gain), spread = Math.max(...gains) - Math.min(...gains);
   const says = k => `${code} ${goals[goal].tells(text(goal, all[k].value))} ${withStop(v, k)}`;
   if (plans.length === 1) return ['There is nothing left to choose.', `${says(0)}.`];
   if (all[best].error > Math.max(least, all[best].gain) && all[best].error > 0) return ['Too few races yet to tell the laps apart.', `${says(0)} so far.`];
   if (spread < least) return ['The lap of the stop hardly matters.', `${says(0)}, and much the same on any other lap.`];
 
-  let from = best, to = best;
-  while (from > 0 && all[best].gain - all[from - 1].gain < least) --from;
-  while (to + 1 < plans.length && lapOf(plans[to + 1]) < Infinity && all[best].gain - all[to + 1].gain < least) ++to;
   const margin = goal === 'place' ? '0.05 places' : 'half a percentage point';
   if (from === 0) {
     if (to === 0) return [isNow(v, 0) ? 'Pit now.' : `Stop on lap ${lapOf(plans[0])}.`, `${says(0)}, and ${text(goal, all[1].value)} ${lapOf(plans[1]) < Infinity ? 'one lap later' : 'without a stop'}.`];
@@ -637,9 +681,37 @@ function conclusion(v) {
           `${says(best)}, and ${text(goal, all[0].value)} ${withStop(v, 0)}.${range}`];
 }
 
+// Does the advice hold if the tyres wear differently? For each case: what is best then, and what the lap of the advice gives.
+// It holds where it costs less than one percentage point, or a tenth of a place.
+function surety(v) {
+  const {question, total: {goal}, state: {tyres}} = shown, lap = lapOf(v.plans[v.advice]);
+  if (others.key !== othersKey(question, goal) || !others.sums.length || !others.sums.every(enough)) return null;
+  const old = tyres.find(tyre => tyre.name === tyresOn(v));  // the wear of the tyres on the car decides more than that of the next
+  return others.sums.map(({plans, races}, i) => {
+    const values = plans.map(plan => worth(goal, plan, races)), best = (goal === 'place' ? Math.min : Math.max)(...values);
+    const mine = values[nearest(plans, lap)], other = lapOf(plans[values.indexOf(best)]), ms = tyres.map(tyre => tyre.wear_cases_ms[i]);
+    return {ms, wear: 100 * old.wear_cases_ms[i] / Math.max(old.expected_wear_ms, 1), best, lap: other, mine, holds: Math.abs(best - mine) < (goal === 'place' ? 0.1 : 1),
+            instead: lap === Infinity ? 'a stop' : other === Infinity ? 'staying out to the end' : other < lap ? 'an earlier stop' : 'a later stop'};
+  }).sort((a, b) => a.wear - b.wear);
+}
+
+const tyresOn = v => v.state.cars.find(car => car.code === v.code).compound;
+
+function suretyWords(cases) {
+  const n = cases.length, held = cases.filter(c => c.holds).length;
+  const title = held > 0.9 * n ? 'Holds for any likely tyre wear' : held >= 0.75 * n ? 'Holds for most of the likely tyre wear' : '⚠ Depends on the tyre wear';
+  const better = Object.entries(Object.groupBy(cases.filter(c => !c.holds), c => c.instead)).sort(([, a], [, b]) => b.length - a.length).map(([instead, those]) => {
+    const mean = those.reduce((sum, c) => sum + c.wear, 0) / those.length, less = mean < 90;
+    const share = less || mean > 110 ? those.filter(c => less ? c.wear < 100 : c.wear > 100).length / those.length : 0;
+    const wear = share < 0.7 ? '' : `${share < 1 ? ', mostly' : ''} with ${less ? 'less' : 'more'} wear`;
+    return `in ${those.length}${wear}, ${instead} is clearly better`;
+  }).join('; ');
+  return [title, `The advice holds in ${held === n ? `all ${n}` : `${held || 'none'} of ${n}`} cases that are all as likely.`, better && `I${better.slice(1)}.`];
+}
+
 // ---------------------------------------------------------------- drawing
 
-const domains = {}, widths = {curve: 700, places: 380};
+const domains = {}, widths = {curve: 700, places: 380, wears: 500};
 
 function niceStep(raw) {
   const power = 10 ** Math.floor(Math.log10(raw));
@@ -673,6 +745,7 @@ function redraw() {
       scheduled = false;
       const v = view();
       drawAnswer(v);
+      drawSurety(v);
       drawCurve(v);
       drawChoice(v);
       drawPlaces(v);
@@ -691,7 +764,46 @@ function drawAnswer(v) {
   $('progress').replaceChildren(
     html('strong', {}, `${count(races)} races`), ` in ${seconds < 0.1 ? `${fixed(sum.ms, 1)} ms` : `${fixed(seconds, 2)} s`} on ${shown.question.engine}`,
     html('br'), firstAfter ? `first answer ${fixed(firstAfter, 0)} ms after the last change` : '');
-  if (finished(sum)) $('spoken').textContent = `${verdict} ${why}`;
+  if (finished(sum)) $('spoken').textContent = [verdict, why, ...(v.sure ? suretyWords(v.sure) : [])].join(' ');
+}
+
+let wears, atWear = 0;
+
+// The cases of the tyre wear, one dot for each: does the advice hold?
+function drawSurety(v) {
+  const cases = v.sure, width = widths.wears, height = 92, left = 16, right = 16, bottom = height - 20;
+  for (const part of document.querySelectorAll('.sure')) {
+    part.hidden = v.plans.length < 2 || !v.state.tyres[0].wear_cases_ms.length;
+    part.classList.toggle('stale', !cases);  // the numbers are on their way
+  }
+  if (!cases) {
+    wears = null;
+    if (tipFor === 'wears') noTip();
+    return;
+  }
+  const [title, holds, better] = suretyWords(cases), dot = (holds, more) => svg('circle', {r: 5, fill: holds ? 'var(--chosen)' : 'var(--surface)', stroke: holds ? 'var(--chosen)' : 'var(--ink-2)', 'stroke-width': 1.5, ...more});
+  const mark = holds => svg('svg', {class: 'key', width: 12, height: 12}, dot(holds, {cx: 6, cy: 6}));
+  say($('sure-title'), title);
+  $('wears-title').replaceChildren('Wear of the ', tyre(tyresOn(v)), ' on the car');
+  $('sure-text').replaceChildren(html('li', {}, mark(true), holds), ...(better ? [html('li', {}, mark(false), better)] : []));
+
+  const x = wear => left + Math.min(wear, 200) / 200 * (width - left - right), now = shown.question.wear;
+  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `The advice by the wear of the tyres on the car. ${title}. ${holds} ${better}`});
+  picture.append(svg('line', {x1: x(now), x2: x(now), y1: 0, y2: bottom, stroke: 'var(--axis)', 'stroke-dasharray': '3 3'}),  // the answer above is for this wear
+                 svg('line', {x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: 'var(--axis)'}));
+  const label = (wear, words) => svg('text', {class: wear === now ? 'strong' : null, x: x(wear), y: bottom + 15, 'text-anchor': 'middle'}, words);
+  picture.append(label(now, now === 100 ? 'as estimated' : `${now}%`));
+  for (const wear of [0, 50, 100, 150, 200]) {
+    if (Math.abs(x(wear) - x(now)) > (now === 100 ? 58 : 34)) picture.append(label(wear, `${wear}%`));
+  }
+  // Dots side by side, and where there is no room, on top of each other.
+  const step = 14, columns = {}, places = cases.map(c => { const at = Math.round((x(c.wear) - x(100)) / step); return [at, (columns[at] = (columns[at] ?? 0) + 1)]; });
+  const rise = Math.min(step, (bottom - 2) / Math.max(...Object.values(columns)));
+  const dots = cases.map((c, i) => dot(c.holds, {cx: x(100) + step * places[i][0], cy: bottom + rise / 2 - 1 - rise * places[i][1], r: Math.min(5, 0.42 * rise)}));
+  picture.append(...dots);
+  $('wears').replaceChildren(picture);
+  wears = {v, cases, dots};
+  if (tipFor === 'wears') showWear(atWear);
 }
 
 const key = (...marks) => svg('svg', {class: 'key', width: 22, height: 12}, ...marks);
@@ -880,7 +992,11 @@ function drawTables(v) {
     html('p', {class: 'note'}, '\u00a0'),
     html('table', {},
       head('Finishing place', ...plans[k].finish.map((_, p) => p + 1)),
-      html('tbody', {}, ...[...new Set([k, 0])].map(i => html('tr', {}, html('td', {}, shortName(v, i)), ...plans[i].finish.map(times => cell(`${fixed(100 * times / races, 1)}%`)))))));
+      html('tbody', {}, ...[...new Set([k, 0])].map(i => html('tr', {}, html('td', {}, shortName(v, i)), ...plans[i].finish.map(times => cell(`${fixed(100 * times / races, 1)}%`)))))),
+    ...(v.sure ? [html('p', {class: 'note'}, '\u00a0'), html('table', {},
+      head('Wear on the car, of the estimate', 'Soft, ms per lap', 'Medium', 'Hard', 'Best', goals[v.goal].title, `With the advice, ${shortName(v, v.advice)}`),
+      html('tbody', {}, ...v.sure.map(c => html('tr', {}, html('td', {}, `${fixed(c.wear, 0)}%`), ...c.ms.map(ms => cell(ms)),
+        cell(lapName(v, c.lap)), cell(text(v.goal, c.best)), cell(text(v.goal, c.mine))))))] : []));
 }
 
 // ---------------------------------------------------------------- the pointer and the tooltip
@@ -903,6 +1019,7 @@ function noTip() {
   $('tip').hidden = true;
   curve?.cross.setAttribute('visibility', 'hidden');
   places?.marks.forEach(mark => mark.removeAttribute('opacity'));
+  wears?.dots.forEach(dot => dot.setAttribute('stroke-width', 1.5));
 }
 
 function hover() {
@@ -936,6 +1053,18 @@ function showPlace(p) {
   tip($('places'), left + (atPlace + 0.5) * slot, Math.max(y(Math.max(chosen[atPlace], now[atPlace])) - 60, 0), `Place ${atPlace + 1}`, [
     ...(pair ? [[stroke('var(--now)'), `${fixed(now[atPlace], 1)}%`, shortName(v, 0)]] : []),
     [stroke('var(--chosen)'), `${fixed(chosen[atPlace], 1)}%`, shortName(v, v.k)]]);
+}
+
+function showWear(i) {
+  const {v, cases, dots} = wears;
+  atWear = Math.min(Math.max(i, 0), cases.length - 1);
+  tipFor = 'wears';
+  dots.forEach((dot, i) => i === atWear ? dot.setAttribute('stroke-width', 4) : dot.setAttribute('stroke-width', 1.5));
+  const {wear, ms, best, lap, mine} = cases[atWear], advice = lapOf(v.plans[v.advice]), dot = dots[atWear];
+  tip($('wears'), Number(dot.getAttribute('cx')), Number(dot.getAttribute('cy')) + 14, ['The ', tyre(tyresOn(v)), ` on the car wear ${fixed(wear, 0)}% of the estimate`], [
+    ...(lap === advice ? [] : [[null, text(v.goal, best), `with the best lap: ${lapName(v, lap)}`]]),
+    [null, text(v.goal, mine), `with the advice: ${lapName(v, advice)}`],
+    ...ms.map((ms, c) => [tyre(v.state.tyres[c].name), fixed(ms, 0), 'ms slower with each lap'])]);
 }
 
 $('curve').addEventListener('pointerdown', event => {
@@ -984,6 +1113,22 @@ $('places').addEventListener('keydown', event => {
   if (by && places) {
     event.preventDefault();
     showPlace(atPlace + by);
+  }
+});
+
+$('wears').addEventListener('pointermove', event => {
+  if (!wears) return;
+  const box = $('wears').getBoundingClientRect(), far = dot => Math.hypot(dot.getAttribute('cx') - event.clientX + box.left, dot.getAttribute('cy') - event.clientY + box.top);
+  showWear(wears.dots.reduce((b, dot, i) => far(dot) < far(wears.dots[b]) ? i : b, 0));
+});
+$('wears').addEventListener('pointerleave', noTip);
+$('wears').addEventListener('focus', () => { if (wears && $('wears').matches(':focus-visible')) showWear(atWear); });
+$('wears').addEventListener('blur', noTip);
+$('wears').addEventListener('keydown', event => {
+  const by = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[event.key];
+  if (by && wears) {
+    event.preventDefault();
+    showWear(atWear + by);
   }
 });
 
@@ -1275,7 +1420,7 @@ async function begin() {
     for (const {target, contentRect} of entries) widths[target.id] = contentRect.width;
     redraw();
   });
-  for (const id of ['curve', 'places']) sizes.observe($(id));
+  for (const id of ['curve', 'places', 'wears']) sizes.observe($(id));
   recall();
   showWants();
   work();

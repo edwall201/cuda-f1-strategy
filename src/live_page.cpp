@@ -202,7 +202,10 @@ struct LivePage::Impl {
         const std::string neutral = text_param(request, "neutral");
         const int lap = static_cast<int>(number_param(request, "lap", 0, kMaxLaps));
         const int wear = static_cast<int>(number_param(request, "wear", 0, 300));
-        const std::string key = race + '/' + std::to_string(lap) + '/' + neutral + '/' + std::to_string(wear);
+        // One of the cases that the file has for the wear, or 0 for the wear that it expects.
+        const int which = request.has_param("case") ? static_cast<int>(number_param(request, "case", 0, 1000)) : 0;
+        const std::string key = race + '/' + std::to_string(lap) + '/' + neutral + '/' + std::to_string(wear) + '/' +
+                                std::to_string(which);
         const auto known = std::find_if(recent.begin(), recent.end(), [&](const Situation& s) { return s.key == key; });
         if (known != recent.end()) {
             recent.splice(recent.begin(), recent, known);
@@ -216,6 +219,14 @@ struct LivePage::Impl {
         }
         Situation s = {key, race, it->second, {}};
         Race& r = s.now.race;
+        if (which > static_cast<int>(s.now.wear_cases.size())) {
+            throw BadRequest(race + " has no case " + std::to_string(which) + " of the wear after lap " +
+                             std::to_string(lap));
+        }
+        if (which > 0) {
+            const auto& wears = s.now.wear_cases[static_cast<std::size_t>(which - 1)];
+            std::copy(wears.begin(), wears.end(), r.tyre_wear_ms);
+        }
         for (int& ms : r.tyre_wear_ms) {
             ms = std::min(static_cast<int>(std::lround(ms * wear / 100.0)), 255);
         }
@@ -227,7 +238,7 @@ struct LivePage::Impl {
         }
         prepare(s.now);
         recent.push_front(std::move(s));
-        if (recent.size() > 64) {
+        if (recent.size() > 1024) {  // 7 MB; with all the cases of the wear, a question on the page has 21
             recent.pop_back();
         }
         return recent.front();
@@ -280,7 +291,13 @@ struct LivePage::Impl {
         json.key("tyres").open('[');
         for (int k = 0; k < kCompounds; ++k) {
             json.open('{').field("name", to_string(static_cast<Compound>(k))).field("offset_ms", race.tyre_offset_ms[k]);
-            json.field("wear_ms", race.tyre_wear_ms[k]).close('}');
+            json.field("wear_ms", race.tyre_wear_ms[k]);
+            json.field("expected_wear_ms", file.after_lap.at(race.lap).race.tyre_wear_ms[k]);
+            json.key("wear_cases_ms").open('[');
+            for (const auto& wears : s.now.wear_cases) {
+                json.value(wears[static_cast<std::size_t>(k)]);
+            }
+            json.close(']').close('}');
         }
         json.close(']').key("cars").open('[');
         for (const int c : order) {

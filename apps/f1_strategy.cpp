@@ -30,6 +30,7 @@ struct Options {
     unsigned long long seed = 1;
     int neutral = f1::kGreen;
     bool rivals = false;
+    bool wear = false;
 };
 
 void print_usage(const char* prog) {
@@ -47,6 +48,7 @@ void print_usage(const char* prog) {
         "  --engine NAME   see --list (default: the last one in the list)\n"
         "  --seed S        random seed (default 1)\n"
         "  --rivals        also print the state of the race and what the others are expected to do\n"
+        "  --wear          also ask whether the advice holds for other tyre wear, in each of the cases of the race file\n"
         "  --list          list the engines and exit\n",
         prog);
 }
@@ -95,6 +97,8 @@ Options parse_args(int argc, char** argv) {
             o.seed = parse_seed(value());
         } else if (arg == "--rivals") {
             o.rivals = true;
+        } else if (arg == "--wear") {
+            o.wear = true;
         } else {
             fail("unknown option " + arg + " (see --help)");
         }
@@ -214,6 +218,16 @@ int run(const Options& o) {
                     100.0 * f1::chance_of_top(t, o.races, 10).value, f1::mean_position(t, o.races).value, 100.0 * win.value,
                     100.0 * win.std_error, places.value, places.std_error, describe(q.plans[k], 1).c_str(),
                     k == best ? mark[chosen.goal] : "");
+    }
+    if (o.wear) {
+        const int stop = q.plans[f1::advised(r.plans, o.races, chosen.goal)].stops[0].lap;
+        const std::vector<bool> held = f1::holds(s, car, compound, chosen.goal, stop, o.races);
+        if (held.empty()) {
+            fail("this race file has no other cases of the tyre wear (calibrate/fit.py writes them)");
+        }
+        std::printf("\nThe advice is %s. It holds in %d of %d cases of the tyre wear that are all as likely.\n",
+                    stop == f1::kNoStop ? "not to stop" : ("to stop on lap " + std::to_string(stop)).c_str(),
+                    static_cast<int>(std::count(held.begin(), held.end(), true)), static_cast<int>(held.size()));
     }
     return EXIT_SUCCESS;
 }

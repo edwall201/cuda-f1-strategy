@@ -1,8 +1,10 @@
 // Reading race files, and the plans that are made from them.
 #include <algorithm>
+#include <array>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "f1/race_file.h"
 #include "testing.h"
@@ -36,6 +38,8 @@ phase green 0
 tyre SOFT 0 100 20
 tyre MEDIUM 200 60 30
 tyre HARD 400 40 40
+wear_cases SOFT 90 100 130
+wear_cases HARD 30 50 40
 car NOR 1500 SOFT 10 1 -200 90
 car VER 0 MEDIUM 4 2 -100 80
 car SAR out
@@ -91,6 +95,9 @@ void test_values() {
     expect(!s.two_compounds[0] && s.two_compounds[1], "who has used two compounds");
     expect(race.tyre_offset_ms[f1::kHard] == 400 && race.tyre_wear_ms[f1::kMedium] == 60 && race.tyre_life[f1::kSoft] == 20,
            "tyres");
+    const std::vector<std::array<int, f1::kCompounds>> cases = {{90, 60, 30}, {100, 60, 50}, {130, 60, 40}};
+    expect(s.wear_cases == cases && file.after_lap.at(11).wear_cases.empty(),
+           "cases of the wear, as expected where the file has none");
     expect(race.pit_loss_ms[f1::kSafetyCar] == 14000 && race.follow_gap_ms[f1::kSafetyCar] == 500 &&
                race.stop_window[f1::kVsc] == 5 && race.sc_catch_ms == 17000 && race.cover_gap_ms == 4000 &&
                race.cover_laps == 8 && race.retire_span == 500 && race.sc_span == 200 && race.vsc_span == 300 &&
@@ -148,18 +155,22 @@ void test_what_happened() {
 
 void test_mistakes() {
     std::printf("Mistakes\n");
-    expect(error_of(with("30 SOFT", "30")) == "test:39: the line ends too early", "a stop without tyres");
-    expect(error_of(with("30 SOFT", "30 WET")) == "test:39: expected up to three times a lap and a compound",
+    expect(error_of(with("30 SOFT", "30")) == "test:41: the line ends too early", "a stop without tyres");
+    expect(error_of(with("30 SOFT", "30 WET")) == "test:41: expected up to three times a lap and a compound",
            "a stop for tyres that the simulator does not have");
     expect(error_of(with("tyre SOFT 0", "tyre SOFTER 0")) == "test:23: unknown compound SOFTER", "an unknown compound");
-    expect(error_of(with("car NOR 1500", "car NOR fast")) == "test:26: not a number: fast", "a word for a number");
+    expect(error_of(with("car NOR 1500", "car NOR fast")) == "test:28: not a number: fast", "a word for a number");
+    for (const char* wear : {"30 50", "30 50 40 60", "30 50 -1", "30 50 256"}) {
+        expect(error_of(with("30 50 40", wear)) == "test:27: expected as many numbers for each compound, from 0 to 255",
+               "wear cases %s", wear);
+    }
     expect(error_of(with("spans 500 200 300", "spans 500 200")) == "test:17: the line ends too early", "a missing number");
     expect(error_of(with("sc_catch", "sc_cach")) == "test:15: unknown item, or one that belongs after a lap: sc_cach",
            "an unknown item");
     expect(error_of(with("1:1000", "1:40000")) == "test:6: value out of range in a table", "a value that is too large");
     expect(!error_of(with("car VER 0", "car VER -5")).empty(), "a race that breaks the limits of the rules");
     expect(error_of(with("laps 40", "laps 800")) == "test:5: a race has 1 to 80 laps", "a race that is too long");
-    expect(error_of(with("lap 11", "lap 40")) == "test:30: the race has 40 laps", "a lap after which nothing is left");
+    expect(error_of(with("lap 11", "lap 40")) == "test:32: the race has 40 laps", "a lap after which nothing is left");
 }
 
 void test_last_laps() {
