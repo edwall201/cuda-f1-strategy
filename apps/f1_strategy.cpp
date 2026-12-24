@@ -70,7 +70,7 @@ Options parse_args(int argc, char** argv) {
             for (const f1::Engine& e : f1::engines()) {
                 std::printf("  %-10s %s\n", e.name.c_str(), e.description.c_str());
             }
-            std::exit(EXIT_SUCCESS);
+            std::exit(done());
         } else if (arg == "--race") {
             o.race = value();
         } else if (arg == "--lap") {
@@ -229,7 +229,7 @@ int run(const Options& o) {
                     stop == f1::kNoStop ? "not to stop" : ("to stop on lap " + std::to_string(stop)).c_str(),
                     static_cast<int>(std::count(held.begin(), held.end(), true)), static_cast<int>(held.size()));
     }
-    return EXIT_SUCCESS;
+    return done();
 }
 
 }  // namespace

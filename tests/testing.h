@@ -24,6 +24,13 @@ inline void expect(bool ok, const char* format, ...) {
     failures += !ok;
 }
 
+// The last line, and the exit code. What has been printed is written at once: see done() in apps/cli.h.
+inline int summary() {
+    std::printf("\n%s (%d failure%s)\n", failures == 0 ? "OK" : "FAILED", failures, failures == 1 ? "" : "s");
+    std::fflush(stdout);
+    return failures == 0 ? 0 : 1;
+}
+
 // Runs the tests one by one and returns the exit code. A test that throws has failed.
 template <typename... Tests>
 int run_all(Tests... tests) {
@@ -36,8 +43,7 @@ int run_all(Tests... tests) {
         std::fflush(stdout);
     };
     (run(tests), ...);
-    std::printf("\n%s (%d failure%s)\n", failures == 0 ? "OK" : "FAILED", failures, failures == 1 ? "" : "s");
-    return failures == 0 ? 0 : 1;
+    return summary();
 }
 
 // The normal quantile, by bisection: exact enough for tables of integers.

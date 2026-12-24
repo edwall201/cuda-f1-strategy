@@ -1,4 +1,4 @@
-// Command-line parsing and the median, shared by the executables.
+// Command-line parsing, the median, and how to end, shared by the executables.
 #pragma once
 
 #include <algorithm>
@@ -71,6 +71,15 @@ inline double median(std::vector<double> v) {
     std::sort(v.begin(), v.end());
     const std::size_t n = v.size();
     return n % 2 == 1 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+// The end of a program that has printed an answer. The C library holds back the last few KB of what goes into a file or to
+// another program, and passes them on while the process ends. With a busy GPU, 2 of 100 runs ended without that.
+inline int done() {
+    if (std::fflush(stdout) != 0 || std::ferror(stdout) != 0) {
+        fail("cannot write the answer");
+    }
+    return EXIT_SUCCESS;
 }
 
 }  // namespace cli

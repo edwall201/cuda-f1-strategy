@@ -204,7 +204,7 @@ int run(const Options& o) {
                     *range.first, *range.second, races / ms / 1000.0, 1e6 * ms / (races * laps * s.race.num_cars),
                     ms * needed / static_cast<double>(e.races));
     }
-    return EXIT_SUCCESS;
+    return done();
 }
 
 }  // namespace

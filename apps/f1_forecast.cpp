@@ -146,5 +146,5 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         fail(e.what());
     }
-    return 0;
+    return done();
 }

@@ -132,7 +132,7 @@ int run(const std::string& csv) {
             file << c.name << ',' << value << '\n';
         }
     }
-    return EXIT_SUCCESS;
+    return done();
 }
 
 }  // namespace

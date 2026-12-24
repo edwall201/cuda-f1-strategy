@@ -229,6 +229,5 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         expect(false, "%s", e.what());
     }
-    std::printf("\n%s (%d failure%s)\n", failures == 0 ? "OK" : "FAILED", failures, failures == 1 ? "" : "s");
-    return failures == 0 ? 0 : 1;
+    return summary();
 }
