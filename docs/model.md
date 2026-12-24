@@ -106,6 +106,10 @@ how wrong the estimate may be: in the plain way the errors are 1.4 to 1.5 times 
 1.05 to 1.3 times. Practice needs its three sessions, though. On the 19 sprint weekends, which have only one, it does not
 help.
 
+The weather does not help either. The temperature of the track and of the air and the humidity, in the race itself or
+against practice or the earlier races on the circuit, say nothing about what the estimate gets wrong: for each degree that
+the track was warmer than in practice, the tyres wore 0.0 ± 0.7% more than expected (54 races from 2024 on).
+
 ### How sure is the advice?
 
 The wear is still only an estimate. So each lap in a race file has 20 cases of it that are all as likely, for the three
@@ -230,6 +234,25 @@ The chances mean what they say. For a place in the top 10:
 
 For wins it is a little too cautious: cars that were given 5 to 20% (10% on average) won 4% ± 2% of the time, and all 43 that
 were given 90% or more won.
+
+### How much better could they be?
+
+`validate.py --hindsight` repeats the same forecasts, but with some of the unknowns as they turned out to be:
+
+| Known beforehand | Error | Less by |
+|---|---:|---:|
+| nothing | 1.119 | |
+| who retires | 0.789 | 0.330 ± 0.067 |
+| how fast each car is in the rest of the race | 1.017 | 0.102 ± 0.011 |
+| on which laps it stops, and for which tyres | 1.082 | 0.036 ± 0.012 |
+| how fast the tyres are and how much they wear | 1.092 | 0.026 ± 0.007 |
+| the last three | 0.936 | 0.183 ± 0.024 |
+| all four | 0.574 | 0.545 ± 0.062 |
+
+So half of the error would still be there: the luck of single laps, passes that fail, slow stops, when a safety car comes
+out, and whatever the model has wrong. Nearly a third is about who retires. Better estimates of the paces, the stops and the
+tyres could take away 16% at the very most, and really less, because a part of these is luck as well. The wear of the tyres
+counts the least here. It matters for the advice, because it says when to stop.
 
 ### And the decision itself?
 

@@ -4,6 +4,7 @@ compares the chances of every finishing position with what happened.
     python calibrate/validate.py                 the dry races of 2024 and later
     python calibrate/validate.py --years 2023 2023 --set DRIFT=1.0
     python calibrate/validate.py --advice        also whether the advice holds as often as it claims: some minutes more
+    python calibrate/validate.py --hindsight     also what the forecasts would gain if they knew more: some minutes more
 
 Two baselines: every car keeps its position; and what happened in 2023 to cars that were in the same position at the
 same stage. The score is the continuous ranked probability score in places: the mean error of a forecast that names
@@ -13,6 +14,8 @@ The other tables are about the decision itself. When two cars that run close tog
 between them changes by what the earlier stop was worth: here is how much the model expected, and how much it was. That
 depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it might be? And
 the advice comes with the number of cases of the tyre wear in which it holds: did it hold as often for the real wear?
+
+How much better could the forecasts be? --hindsight repeats them with some of the unknowns as they turned out to be.
 """
 
 import argparse
@@ -32,6 +35,7 @@ import model
 import race_data as rd
 
 SHARES = (0.25, 0.50, 0.75)
+UNKNOWNS = ("who retires", "the paces", "the stops", "the tyres")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FORECAST = ROOT / "build" / ("f1_forecast.exe" if os.name == "nt" else "f1_forecast")
 
@@ -73,14 +77,51 @@ def real_wear(r, prior, sd, since=0):
     return model.fit_laps(r, dataclasses.replace(prior, wear_cov=sd**2 * np.eye(3), field_step=1.0), since=since)
 
 
+def with_hindsight(r, past, lap, prior, known):
+    """The part of the race file about this lap, but with the UNKNOWNS in `known` as they turned out to be."""
+    ahead, exactly = model.fit_laps(r, prior, lap).ahead, 1e-4
+    expected = dataclasses.replace(prior, field_step=1.0, pace=ahead.pace, pace_sd=np.full(len(r.codes), exactly),
+                                   wear=ahead.wear, wear_cov=exactly**2 * np.eye(3),
+                                   offset=ahead.offset, offset_sd=np.full(3, exactly))
+    if "the paces" in known:
+        expected.pace_sd = np.hypot(ahead.pace_se, fit.DRIFT * ahead.sigma)
+    if "the tyres" in known:
+        expected.wear_cov, expected.offset_sd = ahead.wear_cov, np.maximum(ahead.offset_se, exactly)
+    rest = model.fit_laps(r, expected, since=lap)
+    offset = rest.offset - rest.offset.min()
+
+    lines = []
+    for line in fit.after_lap(r, past, lap, prior):
+        item, *values = line.split() or [""]
+        if item == "tyre" and "the tyres" in known:
+            c = fit.NAMES.index(values[0])
+            values[1:3] = fit._ms(offset[c]), np.clip(fit._ms(rest.wear[c]), 1, 255)
+        running = item == "car" and values[1] != "out"
+        if running:
+            c = r.codes.index(values[0])
+            if "the paces" in known:
+                values[5:7] = fit._ms(rest.pace[c]), fit._ms(rest.pace_se[c])
+            if "who retires" in known:  # though not when: at once
+                values[7] = int(r.retired[c])
+        lines.append(" ".join([item, *map(str, values)]))
+        if item == "lap" and "who retires" in known:
+            lines.append("per_retirement 0 0")  # no safety car for that
+        if running and "the stops" in known:
+            stops = [(x, r.compound[c, x + 1]) for x in np.flatnonzero(r.pits[c]) if lap < x < r.completed[c]]
+            if len(stops) <= 3 and all(tyre <= rd.HARD for _, tyre in stops):
+                lines.append(" ".join([f"stops {values[0]}", *(f"{x} {fit.NAMES[tyre]}" for x, tyre in stops)]))
+    return lines
+
+
 def _write(job):
-    name, folder = job
+    name, folder, known = job
     r = rd.load(name)
     past = history.History(history.load_summaries(), r.date)
     prior = past.lap_time_prior(r)
     lines = fit.header(r, past)
     for share in SHARES:
-        lines += fit.after_lap(r, past, round(share * r.laps), prior)
+        lap = round(share * r.laps)
+        lines += with_hindsight(r, past, lap, prior, known) if known else fit.after_lap(r, past, lap, prior)
     # As one more case, the wear that the whole race showed. If hardly anyone used a compound, that stays near the prior.
     real = dict(zip(fit.NAMES, real_wear(r, prior, 0.06).wear))
     for k, line in enumerate(lines):
@@ -91,13 +132,14 @@ def _write(job):
     return outcomes(name)
 
 
-def cases(years, constants=None, races=10000, advice=False):
-    """The outcomes together with the chances that the simulation gave to every finishing position. And if asked for, one
-    tuple per piece of advice: (race, in which share of the cases it holds, whether it does for the real wear)."""
+def cases(years, constants=None, races=10000, advice=False, known=()):
+    """The outcomes together with the chances that the simulation gave to every finishing position, with hindsight of what
+    is `known`. And if asked for, one tuple per piece of advice: (race, in which share of the cases it holds, whether it
+    does for the real wear)."""
     names = names_of(years)
     with tempfile.TemporaryDirectory() as folder:
         with concurrent.futures.ProcessPoolExecutor(6, initializer=_override, initargs=(constants or {},)) as pool:
-            rows = [row for part in pool.map(_write, [(n, folder) for n in names], chunksize=2) for row in part]
+            rows = [row for part in pool.map(_write, [(n, folder, known) for n in names], chunksize=2) for row in part]
         paths = [str(pathlib.Path(folder) / f"{n}.txt") for n in names]
 
         def forecast(*options):
@@ -213,6 +255,16 @@ def report_claims(claims):
             print(f"   {label:18} {k.sum():8} {held[k].mean():14.0%} {p:14.0%} +- {np.linalg.norm(by_race) / k.sum():.0%}")
 
 
+def report_hindsight(rows, years, constants, races):
+    print("\nIf the forecasts had known how these turned out:                error in places   less by")
+    plain = np.array([crps(x["chances"], x["finish"]) for x in rows])
+    for known in (*((thing,) for thing in UNKNOWNS), UNKNOWNS[1:], UNKNOWNS):
+        better = np.array([crps(x["chances"], x["finish"]) for x in cases(years, constants, races, known=known)[0]])
+        by_race = [(plain - better)[[x["race"] == n for x in rows]].mean() for n in sorted({x["race"] for x in rows})]
+        print(f"   {', '.join(known):57} {better.mean():15.3f}   {(plain - better).mean():.3f} +- "
+              f"{np.std(by_race, ddof=1) / np.sqrt(len(by_race)):.3f}", flush=True)
+
+
 def report(rows, train):
     earlier = {share: np.array([(t["now"], t["finish"]) for t in train if t["share"] == share]).T for share in SHARES}
     print(f"{len({x['race'] for x in rows})} races, {len(rows)} forecasts")
@@ -253,6 +305,7 @@ def main():
     parser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
                         help="constants of fit.py, model.py or history.py that the forecasts use")
     parser.add_argument("--advice", action="store_true", help="also compare the advice with its claims, best with a GPU")
+    parser.add_argument("--hindsight", action="store_true", help="also repeat the forecasts, knowing how the unknowns turned out")
     args = parser.parse_args()
     constants = {name: eval(value) for name, value in (item.split("=", 1) for item in args.set)}  # noqa: S307
     rows, claims = cases(args.years, constants, args.races, args.advice)
@@ -261,6 +314,8 @@ def main():
     report_wear(names_of(args.years))
     if claims:
         report_claims(claims)
+    if args.hindsight:
+        report_hindsight(rows, args.years, constants, args.races)
 
 
 if __name__ == "__main__":

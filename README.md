@@ -69,6 +69,9 @@ error in places, and less for a forecast that spreads its chances well:
 |---:|---:|---:|
 | 2.00 | 1.49 | **1.12** |
 
+Most of what is left is luck. With the paces, the stops and the tyre wear of the rest of the race known beforehand, the error
+would still be 0.94, and [0.57](docs/model.md#how-much-better-could-they-be) if it was also known who retires.
+
 **The decision itself** has no true answer to compare with, because nobody knows what would have happened. The closest
 thing are pairs of cars that ran close together and stopped some laps apart: what was the earlier stop worth? These are
 the 1001 pairs from 2024 on, without another 151 in which one car lost more than 8 s:
@@ -140,7 +143,7 @@ python -m venv .venv
 .venv\Scripts\pip install -r calibrate\requirements.txt
 .venv\Scripts\python calibrate\fetch.py           # downloads the timing data
 .venv\Scripts\python calibrate\fit.py             # writes races\laps\*.txt, which the programs then find
-.venv\Scripts\python calibrate\validate.py --advice   # repeats the comparisons with the real races, best with a GPU
+.venv\Scripts\python calibrate\validate.py --advice --hindsight   # the comparisons with the real races, best with a GPU
 ```
 
 ## Where things are
