@@ -160,13 +160,13 @@ output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-num
 #lap-text { min-width: 7.6ch; }  /* a width that changes would move the other controls, too */
 
 #problem { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 600; }
-#answer { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 12px 40px; align-items: end; }
+#answer { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 12px 40px; align-items: start; }
 #verdict { font-size: 28px; line-height: 1.2; letter-spacing: -.018em; margin-bottom: 2px; }
-#why { text-wrap: pretty; }
-#progress { text-align: right; }
+#why { text-wrap: pretty; min-height: 2lh; }  /* what follows should not move with every answer */
+#progress { text-align: right; min-height: 2lh; }
 .sure.stale { transition: opacity .2s .1s; }  /* later, or it would flicker */
 .sure h3 { font-size: 15px; margin-top: 12px; }
-#sure-text { list-style: none; min-height: 44px; }
+#sure-text { list-style: none; min-height: 2lh; }
 #sure-text .key { width: 12px; margin-right: 7px; vertical-align: -1px; }
 #wears { min-height: 92px; margin-bottom: 8px; }
 
@@ -396,8 +396,8 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
       How many stops follow the next one is tried out first, for each lap: none, one or two, whichever is best for what counts.
       All stop laps face the same luck, so a small difference between them shows after few races. “±” is two standard errors
       of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.</p>
-    <p>What it knows least is how fast the tyres will wear. So it asks the same question again for 20 cases of the wear that are all
-      as likely, by how far the estimates were off in earlier races. The advice holds where it costs less than one percentage
+    <p>What it knows least is how fast the tyres will wear. So it asks the same question again for 20 equally likely cases
+      of the wear, by how far the estimates were off in earlier races. The advice holds where it costs less than one percentage
       point, or a tenth of a place, against the best lap.</p>
     <p>The parameters were fitted to public timing data of OpenF1 and Jolpica-F1, for each lap only to what was known by then.
       An unofficial project that is not associated with Formula 1.</p>
@@ -666,9 +666,9 @@ function conclusion(v) {
   const {goal, all, best, from, to, plans, code} = v, least = small(goal);
   const gains = all.map(m => m.gain), spread = Math.max(...gains) - Math.min(...gains);
   const says = k => `${code} ${goals[goal].tells(text(goal, all[k].value))} ${withStop(v, k)}`;
-  if (plans.length === 1) return ['There is nothing left to choose.', `${says(0)}.`];
-  if (all[best].error > Math.max(least, all[best].gain) && all[best].error > 0) return ['Too few races yet to tell the laps apart.', `${says(0)} so far.`];
-  if (spread < least) return ['The lap of the stop hardly matters.', `${says(0)}, and much the same on any other lap.`];
+  if (plans.length === 1) return ['Nothing left to choose.', `${says(0)}.`];
+  if (all[best].error > Math.max(least, all[best].gain) && all[best].error > 0) return ['Too few races yet.', `${says(0)} so far, and no lap is clearly better.`];
+  if (spread < least) return ['The lap hardly matters.', `${says(0)}, and much the same on any other lap.`];
 
   const margin = goal === 'place' ? '0.05 places' : 'half a percentage point';
   if (from === 0) {
@@ -700,13 +700,13 @@ const tyresOn = v => v.state.cars.find(car => car.code === v.code).compound;
 function suretyWords(cases) {
   const n = cases.length, held = cases.filter(c => c.holds).length;
   const title = held > 0.9 * n ? 'Holds for any likely tyre wear' : held >= 0.75 * n ? 'Holds for most of the likely tyre wear' : '⚠ Depends on the tyre wear';
-  const better = Object.entries(Object.groupBy(cases.filter(c => !c.holds), c => c.instead)).sort(([, a], [, b]) => b.length - a.length).map(([instead, those]) => {
+  const better = Object.entries(Object.groupBy(cases.filter(c => !c.holds), c => c.instead)).sort(([, a], [, b]) => b.length - a.length).map(([instead, those], i) => {
     const mean = those.reduce((sum, c) => sum + c.wear, 0) / those.length, less = mean < 90;
     const share = less || mean > 110 ? those.filter(c => less ? c.wear < 100 : c.wear > 100).length / those.length : 0;
     const wear = share < 0.7 ? '' : `${share < 1 ? ', mostly' : ''} with ${less ? 'less' : 'more'} wear`;
-    return `in ${those.length}${wear}, ${instead} is clearly better`;
+    return `in ${those.length}${wear}, ${instead}${i ? '' : ' is clearly better'}`;
   }).join('; ');
-  return [title, `The advice holds in ${held === n ? `all ${n}` : `${held || 'none'} of ${n}`} cases that are all as likely.`, better && `I${better.slice(1)}.`];
+  return [title, `The advice holds in ${held === n ? `all ${n}` : `${held || 'none'} of ${n}`} equally likely cases.`, better && `I${better.slice(1)}.`];
 }
 
 // ---------------------------------------------------------------- drawing
@@ -756,8 +756,21 @@ function redraw() {
   }
 }
 
+// The texts of the advice take more or fewer lines. They only grow, until the window gets another width: or the charts below
+// would jump while a slider moves.
+let roomFor = 0;
+const room = new ResizeObserver(entries => {
+  for (const {target, contentRect: {height}} of entries) if (height) target.style.minHeight = `${height}px`;
+});
+
 function drawAnswer(v) {
   const [verdict, why] = conclusion(v), sum = shown.total;
+  if (roomFor !== widths.wears) for (const e of [$('why'), $('sure-text')]) {
+    e.style.minHeight = '';
+    room.unobserve(e);
+    room.observe(e);  // anew, or it would not tell a height that is the same as before
+  }
+  roomFor = widths.wears;
   say($('verdict'), verdict);
   say($('why'), why);
   const races = sum.races * sum.plans.length, seconds = sum.ms / 1000;

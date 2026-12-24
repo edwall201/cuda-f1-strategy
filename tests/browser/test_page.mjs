@@ -16,6 +16,7 @@ const windows = process.platform === 'win32';
 const [folder = 'build', channel = windows ? 'msedge' : 'chrome'] = process.argv.slice(2);
 const program = name => path.resolve(folder, windows ? `${name}.exe` : name);
 const RACES = 4096;  // for each lap of the stop
+const PATIENCE = 120000;  // ms for an answer: a small computer without a GPU needs a quarter of it for the 20 cases of the wear
 
 let passed = 0, failed = 0;
 function expect(ok, what, seen = '') {
@@ -45,6 +46,7 @@ const complaints = [];  // of the browser
 
 async function open(question, { at = address, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ...options });
+  page.setDefaultTimeout(PATIENCE);
   if (at === address) {
     page.on('console', message => { if (message.type() === 'error') complaints.push(message.text()); });
     page.on('pageerror', error => complaints.push(error.message));
@@ -190,6 +192,29 @@ async function answersTheLastQuestion() {
   await other.close();
 }
 
+async function keepsStill() {
+  const page = await judged(await open('car=NOR&track=sc'));  // with an answer in one line
+  const tops = () => page.evaluate(() => ['verdict', 'wears', 'sure-title', 'curve', 'places'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().top + scrollY)));
+  const first = await tops();
+  await choose(page, 'track', /^As it was/);
+  for (const [width, still, what] of [[1280, 5, 'nothing moves while the answer changes'], [910, 2, 'in a small window, only what is below longer texts'],
+    [430, 1, 'on a phone, too']]) {
+    await page.setViewportSize({ width, height: 900 });
+    const seen = width === 1280 ? [first] : [];
+    for (const wear of [100, 70, 40, 100, 155, 200]) {  // the texts take more and fewer lines
+      await page.locator('#wear').fill(String(wear));
+      await judged(page);
+      seen.push(await tops());
+    }
+    expect(seen.every((now, i) => i === 0 || now.every((top, k) => k < still ? top === seen[0][k] : top >= seen[i - 1][k])), what, seen.join(' | '));
+  }
+  await page.locator('#wear').fill('100');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await judged(page);
+  expect(String(await tops()) === String(first), 'and a wider window gives the room back', `${await tops()}, not ${first}`);
+  await page.close();
+}
+
 async function getsTheSameFromEveryEngine() {
   console.log('The engines');
   const page = await settled(await open('car=NOR')), first = JSON.stringify(await table(page));
@@ -311,12 +336,18 @@ try {
   await saysWhatTheCommandLineSays();
   await movesTheStop();
   await answersTheLastQuestion();
+  await keepsStill();
   await getsTheSameFromEveryEngine();
   await saysWhatIsWrong();
   await canBeUsedWithoutAMouse();
   await fitsTheWindow();
   console.log('The browser');
   expect(complaints.length === 0, 'has nothing to complain about', [...new Set(complaints)].join('; '));
+} catch (error) {
+  for (const page of browser.contexts().flatMap(context => context.pages())) {
+    console.log(`\n${page.url()} shows\n${(await page.locator('body').innerText()).slice(0, 1500)}\n`);
+  }
+  throw error;
 } finally {
   await browser.close();
   server.kill();

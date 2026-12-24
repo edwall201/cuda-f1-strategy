@@ -120,6 +120,8 @@ find_program(F1_NODE node DOC "Node, for the test of the page in a browser")
 if(F1_NODE AND EXISTS "${CMAKE_SOURCE_DIR}/tests/browser/node_modules")
   add_test(NAME page COMMAND "${F1_NODE}" "${CMAKE_SOURCE_DIR}/tests/browser/test_page.mjs" $<TARGET_FILE_DIR:f1_server>
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  # Next to the tests that use every core, the server gets too little of a small computer to answer in time.
+  set_tests_properties(page PROPERTIES RUN_SERIAL TRUE)
 else()
   message(STATUS "Without the test of the page in a browser: it needs npm ci --prefix tests/browser")
 endif()

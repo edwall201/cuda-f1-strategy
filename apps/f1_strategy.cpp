@@ -225,7 +225,7 @@ int run(const Options& o) {
         if (held.empty()) {
             fail("this race file has no other cases of the tyre wear (calibrate/fit.py writes them)");
         }
-        std::printf("\nThe advice is %s. It holds in %d of %d cases of the tyre wear that are all as likely.\n",
+        std::printf("\nThe advice is %s. It holds in %d of %d equally likely cases of the tyre wear.\n",
                     stop == f1::kNoStop ? "not to stop" : ("to stop on lap " + std::to_string(stop)).c_str(),
                     static_cast<int>(std::count(held.begin(), held.end(), true)), static_cast<int>(held.size()));
     }
