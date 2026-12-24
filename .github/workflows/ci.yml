@@ -32,6 +32,8 @@ jobs:
         run: .\scripts\build.ps1 -CpuOnly
       - name: See that the calibration was among the tests
         run: if (-not (ctest --test-dir build -N | Select-String calibration)) { throw 'CMake found no Python for it' }
+      - name: Pack it for another computer
+        run: .\scripts\package.ps1 -CpuOnly -NoTest
 
   linux-sanitizers:
     name: Linux, GCC, address and undefined behavior sanitizers

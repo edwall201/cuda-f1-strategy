@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "f1/choice.h"
+#include "f1/data.h"
 #include "f1/engine.h"
 #include "f1/race_file.h"
 #include "httplib.h"
@@ -136,7 +137,7 @@ struct Listed {
 // By name. A line of a race file starts with what it is about.
 std::map<std::string, Listed> list_races() {
     std::map<std::string, Listed> races;
-    for (const char* directory : {F1_RACE_DIR "/laps", F1_RACE_DIR}) {
+    for (const std::filesystem::path& directory : {data_dir("races") / "laps", data_dir("races")}) {
         std::error_code none;
         for (const auto& entry : std::filesystem::directory_iterator(directory, none)) {
             const std::string name = entry.path().stem().string();
@@ -177,7 +178,7 @@ struct Situation {
 
 struct LivePage::Impl {
     httplib::Server server;
-    std::string page;
+    std::filesystem::path page;
     int port = 0;
 
     std::mutex mutex;  // of all that follows, and of the engines, which use every core or the whole GPU
@@ -430,7 +431,7 @@ struct LivePage::Impl {
     }
 };
 
-LivePage::LivePage(const std::string& page) : impl_(std::make_unique<Impl>()) {
+LivePage::LivePage(const std::filesystem::path& page) : impl_(std::make_unique<Impl>()) {
     Impl& i = *impl_;
     i.page = page;
     i.server.set_tcp_nodelay(true);
@@ -462,7 +463,7 @@ LivePage::LivePage(const std::string& page) : impl_(std::make_unique<Impl>()) {
         text << in.rdbuf();
         if (!in) {
             response.status = 500;
-            response.set_content("cannot read " + i.page + "\n", "text/plain");
+            response.set_content("cannot read " + i.page.u8string() + "\n", "text/plain");
             return;
         }
         response.set_content(text.str(), "text/html; charset=utf-8");

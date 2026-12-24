@@ -11,15 +11,15 @@
 #include "f1/engine.h"
 #include "f1/random.h"
 
-#define CUDA_CHECK(call) ::f1::gpu::throw_on_error((call), #call, __FILE__, __LINE__)
+#define CUDA_CHECK(call) ::f1::gpu::throw_on_error((call), #call, __func__, __LINE__)
 
 namespace f1 {
 namespace gpu {
 
-inline void throw_on_error(cudaError_t error, const char* call, const char* file, int line) {
+inline void throw_on_error(cudaError_t error, const char* call, const char* function, int line) {
     if (error != cudaSuccess) {
-        throw std::runtime_error(std::string("CUDA: ") + cudaGetErrorString(error) + " in " + call + " (" + file + ":" +
-                                 std::to_string(line) + ")");
+        throw std::runtime_error(std::string("CUDA: ") + cudaGetErrorString(error) + " in " + call + " (" + function +
+                                 ", line " + std::to_string(line) + ")");
     }
 }
 

@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(cuda_f1_strategy VERSION 0.1.0 LANGUAGES CXX)
 
 option(F1_ENABLE_CUDA "Build the CUDA engines" ON)
+option(F1_PORTABLE "Build programs for another computer (scripts/package.ps1), without the paths of this one" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +26,7 @@ target_compile_options(f1_warnings INTERFACE
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 
 add_library(f1_core STATIC
+  src/data.cpp
   src/race.cpp
   src/planner.cpp
   src/race_file.cpp
@@ -32,7 +34,12 @@ add_library(f1_core STATIC
   src/engines.cpp
   src/cpu/cpu_ref.cpp)
 target_include_directories(f1_core PUBLIC include)
-target_compile_definitions(f1_core PRIVATE F1_RACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/races")
+# Where the programs look for races/ and web/ if these are not next to them.
+if(F1_PORTABLE)
+  target_compile_definitions(f1_core PRIVATE F1_SOURCE_DIR=".")
+else()
+  target_compile_definitions(f1_core PRIVATE F1_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 target_link_libraries(f1_core PUBLIC OpenMP::OpenMP_CXX PRIVATE f1_warnings)
 
 # The vectorized CPU engines. Each instruction set has a file of its own, which only runs on a CPU that has it.
@@ -69,8 +76,10 @@ if(F1_ENABLE_CUDA)
   target_include_directories(f1_gpu PUBLIC include PRIVATE src/gpu)
   target_compile_definitions(f1_gpu PUBLIC F1_HAS_CUDA)
   target_link_libraries(f1_gpu PUBLIC CUDA::cudart_static)
-  # -lineinfo lets Nsight Compute show metrics by source line.
-  target_compile_options(f1_gpu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo>)
+  if(NOT F1_PORTABLE)
+    # Lets Nsight Compute show metrics by source line.
+    target_compile_options(f1_gpu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo>)
+  endif()
   target_link_libraries(f1_core PUBLIC f1_gpu)
 endif()
 
@@ -82,11 +91,9 @@ endforeach()
 # The live page. cpp-httplib is one header (MIT license).
 add_library(f1_live STATIC src/live_page.cpp)
 target_include_directories(f1_live SYSTEM PRIVATE third_party/httplib)
-target_compile_definitions(f1_live PRIVATE F1_RACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/races")
 find_package(Threads REQUIRED)
 target_link_libraries(f1_live PUBLIC f1_core PRIVATE Threads::Threads f1_warnings)
 add_executable(f1_server apps/f1_server.cpp)
-target_compile_definitions(f1_server PRIVATE F1_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
 target_link_libraries(f1_server PRIVATE f1_live f1_warnings)
 
 enable_testing()
@@ -94,19 +101,18 @@ enable_testing()
 foreach(test rules race_file choice)
   add_executable(test_${test} tests/test_${test}.cpp)
   target_link_libraries(test_${test} PRIVATE f1_core f1_warnings)
-  add_test(NAME ${test} COMMAND test_${test})
+  add_test(NAME ${test} COMMAND test_${test} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endforeach()
 
 add_executable(test_live_page tests/test_live_page.cpp)
 target_include_directories(test_live_page SYSTEM PRIVATE third_party/httplib)
-target_compile_definitions(test_live_page PRIVATE F1_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
 target_link_libraries(test_live_page PRIVATE f1_live Threads::Threads f1_warnings)
-add_test(NAME live_page COMMAND test_live_page)
+add_test(NAME live_page COMMAND test_live_page WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # Every other engine against cpu_ref, race by race.
 add_executable(test_exact tests/test_exact.cpp)
 target_link_libraries(test_exact PRIVATE f1_core f1_warnings)
-add_test(NAME exact COMMAND test_exact)
+add_test(NAME exact COMMAND test_exact WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(exact PROPERTIES SKIP_RETURN_CODE 77)
 
 # The calibration is tested with races that the simulator makes up, if there is a Python with the packages it needs.

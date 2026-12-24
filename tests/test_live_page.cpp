@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "f1/choice.h"
+#include "f1/data.h"
 #include "f1/engine.h"
 #include "f1/live_page.h"
 #include "f1/race_file.h"
@@ -70,7 +71,7 @@ std::vector<long long> tallies(const f1::Result& result, int cars) {
 
 // The server on a free port, and a browser.
 struct Served {
-    f1::LivePage page{F1_WEB_DIR "/index.html"};
+    f1::LivePage page{f1::data_dir("web") / "index.html"};
     int port = page.bind(0);
     std::thread thread{[this] { page.serve(); }};
     httplib::Client client{"127.0.0.1", port};
@@ -109,7 +110,7 @@ void has_the_port_alone() {
         port = first.port;
         bool refused = false;
         try {
-            f1::LivePage second{F1_WEB_DIR "/index.html"};
+            f1::LivePage second{f1::data_dir("web") / "index.html"};
             second.bind(port);
         } catch (const std::runtime_error&) {
             refused = true;
@@ -118,7 +119,7 @@ void has_the_port_alone() {
     }
     bool again = true;
     try {
-        f1::LivePage next{F1_WEB_DIR "/index.html"};
+        f1::LivePage next{f1::data_dir("web") / "index.html"};
         next.bind(port);
     } catch (const std::runtime_error&) {
         again = false;

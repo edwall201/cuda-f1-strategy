@@ -20,6 +20,7 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -65,7 +66,7 @@ struct RaceFile {
 };
 
 // Throws std::runtime_error with the line of the first mistake.
-RaceFile load_race(const std::string& path);
+RaceFile load_race(const std::filesystem::path& path);
 RaceFile read_race(std::istream& in, const std::string& path);  // path: for the messages
 
 // Fills in what follows from the rest: what the cars may do, the best tyres behind a safety car, and how long the one
@@ -84,7 +85,7 @@ inline int next_compound(const Snapshot& s, int car) { return next_compound(s, s
 
 // The race file with this name: races/laps/<name>.txt, which has every lap, or else races/<name>.txt. A path to a file
 // is returned as it is.
-std::string find_race(const std::string& name);
+std::filesystem::path find_race(const std::string& name);
 
 const char* to_string(Compound c);
 const char* to_string(Phase p);

@@ -11,14 +11,14 @@
 //                        the cases of the wear instead of the expected one
 #pragma once
 
+#include <filesystem>
 #include <memory>
-#include <string>
 
 namespace f1 {
 
 class LivePage {
 public:
-    explicit LivePage(const std::string& page);  // path of index.html
+    explicit LivePage(const std::filesystem::path& page);  // index.html
     ~LivePage();
 
     // Reserves a port on 127.0.0.1, or any free one for 0, and returns it. Throws if it is taken.

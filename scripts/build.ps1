@@ -1,6 +1,7 @@
 # Configures, builds and tests the project with MSVC + Ninja.
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-Config Release] [-CpuOnly] [-Clean] [-NoTest]
 #        [-CudaArch 86]   the oldest GPU that it has to run on: 75 for the RTX 20 series, 86 for the 30, 89 for the 40
+#        [-Portable]      programs that find their data next to them, in build-portable: for scripts\package.ps1
 
 param(
     [ValidateSet('Release', 'RelWithDebInfo', 'Debug')]
@@ -8,12 +9,13 @@ param(
     [switch]$CpuOnly,
     [switch]$Clean,
     [switch]$NoTest,
-    [string]$CudaArch = '86'
+    [string]$CudaArch = '86',
+    [switch]$Portable
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build'
+$build = Join-Path $root $(if ($Portable) { 'build-portable' } else { 'build' })
 
 # Load the MSVC environment unless this is already a Developer PowerShell.
 if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
@@ -46,7 +48,7 @@ if ($Clean -and (Test-Path $build)) {
     Remove-Item -Recurse -Force $build
 }
 
-$options = @("-DCMAKE_BUILD_TYPE=$Config")
+$options = @("-DCMAKE_BUILD_TYPE=$Config", "-DF1_PORTABLE=$(if ($Portable) { 'ON' } else { 'OFF' })")
 if ($CpuOnly) {
     $options += '-DF1_ENABLE_CUDA=OFF'
 } else {

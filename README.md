@@ -130,6 +130,9 @@ build\f1_strategy.exe --lap 17 --car NOR --wear   # does the advice hold for oth
 build\f1_bench.exe                                # times every engine, half a minute
 ```
 
+`scripts\package.ps1` packs the programs, the page and the race in Spain into a zip of 3 MB for another Windows computer. It
+needs no compiler, CUDA toolkit or Python there, and without an NVIDIA GPU the CPU does the work.
+
 On Linux it builds with CMake and GCC. CI runs the CPU engines there and compiles the kernels, but the GPU engines have
 only been run on Windows.
 

@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "f1/data.h"
+
 namespace f1 {
 namespace {
 
@@ -252,12 +254,12 @@ void prepare(Snapshot& s) {
     check(race);
 }
 
-RaceFile load_race(const std::string& path) {
+RaceFile load_race(const std::filesystem::path& path) {
     std::ifstream in(path);
     if (!in) {
-        throw std::runtime_error("cannot open " + path);
+        throw std::runtime_error("cannot open " + path.u8string());
     }
-    return read_race(in, path);
+    return read_race(in, path.u8string());
 }
 
 RaceFile read_race(std::istream& in, const std::string& path) {
@@ -481,9 +483,9 @@ int next_compound(const Snapshot& s, const Planner& planner, int car) {
     return order[0] != now.compound ? order[0] : order[1];
 }
 
-std::string find_race(const std::string& name) {
-    for (const std::string& path : {std::string(F1_RACE_DIR) + "/laps/" + name + ".txt",
-                                    std::string(F1_RACE_DIR) + "/" + name + ".txt", name}) {
+std::filesystem::path find_race(const std::string& name) {
+    const std::filesystem::path races = data_dir("races"), file = name + ".txt";
+    for (const std::filesystem::path& path : {races / "laps" / file, races / file, std::filesystem::path(name)}) {
         if (std::ifstream(path)) {
             return path;
         }
