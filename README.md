@@ -10,10 +10,17 @@ On the GPU of a laptop (RTX 3070) it simulates **83 million races per second**, 
 while a slider moves. That is 10 to 12 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
 about 280 times as fast as plain C++ on the same threads.
 
+<!-- No space in the first "prefers-color-scheme:dark", or GitHub's own dark theme shows everyone the still picture. -->
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/page_dark.jpg">
-  <img src="docs/page_light.jpg" width="900" alt="The page: Norris after lap 17 of the 2024 Spanish Grand Prix, the advice and for which tyre wear it holds, the chance to win for a stop on each lap to come, and the finishing positions for the chosen lap.">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="docs/page_dark.jpg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/page_light.jpg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/page_dark.webp">
+  <img src="docs/page_light.webp" width="900" alt="The page: Norris after lap 17 of the 2024 Spanish Grand Prix, the advice and for which tyre wear it holds, the chance to win for a stop on each lap to come, and the finishing positions for the chosen lap.">
 </picture>
+
+*The page at its true speed. The tyre wear is dragged up and back, then a safety car comes out. Every new curve is simulated
+at that moment.*
 
 **The question in the picture.** Spain 2024: Verstappen comes in at the end of lap 17, and Norris is 0.8 s behind. Should
 Norris follow on the next lap? That wins 51.7% of the simulated races. Staying out until lap 28 wins 55.1%, because one set
@@ -69,8 +76,8 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.4 million races in 18 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 247 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
-the fits. The tests noticed 219. Five do not change any result, one only makes the chosen plans look slightly better, and 22
+**Mistakes on purpose.** 250 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
+the fits. The tests noticed 222. Five do not change any result, one only makes the chosen plans look slightly better, and 22
 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
@@ -147,8 +154,8 @@ needs no compiler, CUDA toolkit or Python there, and without an NVIDIA GPU the C
 
 If there is Node, `npm ci --prefix tests\browser` adds a test of the page in Edge.
 
-On Linux it builds with CMake and GCC. CI runs the CPU engines there and compiles the kernels, but the GPU engines have
-only been run on Windows.
+On Linux it builds with CMake and GCC. CI tests the CPU engines there and compiles the kernels. The GPU engines pass the same
+tests under WSL 2, and are as fast there as on Windows.
 
 ### Other races
 
