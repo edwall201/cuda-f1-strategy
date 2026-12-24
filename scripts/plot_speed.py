@@ -20,6 +20,7 @@ ENGINES = [
     ("gpu_v3", "tables in shared memory"),
     ("gpu_v4", "a warp runs one race under 32 plans"),
     ("gpu_v5", "less arithmetic, less shared memory"),
+    ("gpu_v6", "the laps before a stop only once"),
 ]
 THEMES = {
     "light": {"ink": "#191919", "sub": "#666666", "axis": "#c2c2c2", "gpu": "#257de0", "cpu": "#8f8f8f"},

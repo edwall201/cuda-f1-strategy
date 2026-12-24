@@ -19,9 +19,10 @@ LABELS = {
     "gpu_v1": (10, 15, "start"),
     "gpu_v2": (10, 15, "start"),
     "gpu_v3": (10, 15, "start"),
-    "gpu_warp": (-13, 4.5, "end"),
+    "gpu_warp": (10, -9, "start"),
     "gpu_v4": (0, 24, "middle"),
     "gpu_v5": (0, 24, "middle"),
+    "gpu_v6": (-12, -2, "end"),
 }
 SURFACE = {"light": "#ffffff", "dark": "#0d1117"}
 WIDTH, HEIGHT, LEFT, RIGHT, TOP, BOTTOM = 760, 420, 34, 572, 72, 372
@@ -115,9 +116,6 @@ def draw(engine, limit, theme, surface):
             continue  # the line of the dot above is enough
         roof = y_of(engine[name]["instructions"] / share)
         out.append(f'<path d="M{x:.1f},{y:.1f} V{roof:.1f}" stroke="{theme["sub"]}" stroke-dasharray="1.5 3.5"/>')
-    order = [dots[name][:2] for name in sorted(LABELS) if name != "gpu_warp"]
-    out.append(f'<path d="M{" L".join(f"{x:.1f},{y:.1f}" for x, y in order)}" fill="none" stroke="{theme["gpu"]}" '
-               f'stroke-width="1.5" stroke-opacity="0.6"/>')
     for name, (x, y, share) in dots.items():
         fill, stroke = (surface, theme["gpu"]) if name == "gpu_warp" else (theme["gpu"], surface)
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="6" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')

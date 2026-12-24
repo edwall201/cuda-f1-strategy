@@ -21,27 +21,28 @@ listed too.
 
 | Version | M races/s | ms to 0.1 pp | What it changes |
 |---|---:|---:|---|
-| `cpu_ref` | 0.071 | 172,386 | the rules as written, one thread |
-| `cpu_omp` | 0.29 | 41,349 | the reference on 8 threads |
-| `cpu_avx2` | 3.6 | 3,387 | the design of v5 on 8 threads, vectors of 8 plans |
-| `cpu_avx512` | 7.2 | 1,704 | the same with 16 plans |
-| `gpu_v0` | 1.6 | 7,567 | the reference line by line, one thread per race |
-| `gpu_v1` | 5.9 | 2,066 | a car in 16 bytes, one pass per lap |
-| `gpu_v2` | 12.0 | 1,019 | the running order in registers |
-| `gpu_v3` | 20.3 | 601 | tables in shared memory |
-| `gpu_warp` | 4.6 | 2,629 | comparison: a warp runs one race, its lanes the cars |
-| `gpu_v4` | 67.3 | 181 | a warp runs one race, its lanes the plans |
-| `gpu_v5` | 82.7 | 148 | less arithmetic, less shared memory |
+| `cpu_ref` | 0.070 | 173,837 | the rules as written, one thread |
+| `cpu_omp` | 0.30 | 41,292 | the reference on 8 threads |
+| `cpu_avx2` | 5.2 | 2,357 | the design of v6 on 8 threads, vectors of 8 plans |
+| `cpu_avx512` | 9.2 | 1,324 | the same with 16 plans |
+| `gpu_v0` | 1.6 | 7,521 | the reference line by line, one thread per race |
+| `gpu_v1` | 5.8 | 2,088 | a car in 16 bytes, one pass per lap |
+| `gpu_v2` | 11.8 | 1,031 | the running order in registers |
+| `gpu_v3` | 20.0 | 609 | tables in shared memory |
+| `gpu_warp` | 4.6 | 2,643 | comparison: a warp runs one race, its lanes the cars |
+| `gpu_v4` | 67.2 | 182 | a warp runs one race, its lanes the plans |
+| `gpu_v5` | 82.3 | 148 | less arithmetic, less shared memory |
+| `gpu_v6` | 122.1 | 100 | the laps before a stop only once |
 
 `cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
-design of v5 and uses the whole CPU. Against that, v5 is 11.6 times as fast in these runs, and 10.1 times when each of them
-starts on a cool computer (8.4 and 84.7 M races/s): the CPU slows down when the laptop is warm.
+design of v6 and uses the whole CPU. Against that, v6 is 13.3 times as fast in these runs, and 11.4 times when each of them
+starts on a cool computer (10.7 and 122 M races/s): the CPU slows down when the laptop is warm.
 
 v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They move so much data that they reach the 85 W
 limit too, and on a warm laptop (70 C) their clock falls to about 1,360 MHz.
 
 **Correctness.** Every engine must reproduce the races of `cpu_ref` to the millisecond: `test_exact` compares all tallies
-and a hash of all final times in 18 scenarios, then with other block and launch sizes. All versions pass.
+and a hash of all final times in 23 scenarios, then with other block and launch sizes. All versions pass.
 
 ---
 
@@ -117,6 +118,65 @@ time in v4.
 **Correctness:** 20 deliberate mistakes in this kernel. The tests noticed 17. Two of the others do not change any result.
 The third showed a gap in the tests, a car that leaves the pits ahead of several others, which has its own scenario now.
 
+## v6: the laps before a stop only once
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="plans_dark.svg">
+  <img src="plans_light.svg" width="760" alt="A row for each of the 48 plans. Under the 16 plans of the first group all laps from 18 to 66 are simulated. The groups with stops on laps 33 to 48 and 49 to 64 start on laps 33 and 49, from the row of the plan that stops on lap 65.">
+</picture>
+
+**Idea:** until the car stops, a race goes the same way under every plan that stops later. So those laps need to be simulated
+only once. The race is saved where the plans part, and goes on from there.
+
+**Why not earlier:** this log rejected the idea on paper. A safety car can bring a stop forward by up to 22 laps, and if
+every race parted that early, 2,104 of the 2,352 laps (48 plans, 49 laps each) would remain, at most 1.12x. But only 22% of
+the stops are brought forward at all. Counted race by race, 1,764 laps remain (1.33x), and 1,685 (1.40x) if the two races of
+a warp start on the same lap.
+
+**Change:** the plans are sorted by their first stop and cut into groups of 16, so a warp runs two races. The first group
+runs them from the start. In it is also the plan that stops last. Under that one the race is saved for the other groups, in
+280 bytes, just before the first of their plans can stop. Then the races are sorted by that lap, and each group goes on in a
+launch of its own.
+
+**Expected:** at most 1.40x, less what it costs to save the races, to sort them, and to draw the luck for two races per warp.
+**Result:** 1.48x (122 against 82 M races/s), because the laps got cheaper as well. In warp instructions for 32,768 races,
+and M races/s in turns with v5:
+
+| Step | Instructions | M races/s | |
+|---|---:|---:|---|
+| v5 | 2,931 M | 82-85 | |
+| Groups, and at most 96 registers | 2,301 M | 107 | With `__launch_bounds__` the compiler stays within 96 registers, and spills none. So an SM holds 20 warps, not 18 |
+| Races sorted by the lap on which they go on | 2,295 M | 111 | So the four warps of a block end at about the same time |
+| Each race saved on its own lap | 2,213 M | 115 | Before, the two races of a warp were saved together, on the lap of the earlier one |
+| No register moves in the common case | 2,069 M | 118-121 | The compiler moved two values at every place, only because the rare branch gives them others |
+| A plain `if` instead of a vote | 1,961 M | 124-126 | 3 instructions per place to branch, not 5. A `__syncwarp()` after the saving keeps the warp together |
+| A quick look first, in laps that are not green | 1,914 M | | One comparison shows that a car will not stop early |
+| Small loops unrolled by 4 | 1,904 M | 127-129 | |
+| The later stops of a plan in one word | 1,872 M | 126-129 | |
+
+**What counts is the warp instruction,** not how many lanes take part in it. If 30 of the 32 lanes of v5 sleep through the
+laps, the same warps get done only 24% faster, still at 85 W. So nearly every step in this table saves an instruction for the
+whole warp, and 22.8 active lanes instead of 25.0 hardly hurt.
+
+What did not pay:
+
+| Experiment | |
+|---|---|
+| The rare cases without branches | 2,562 M instructions. Only 8 of the 20 places in a lap have one, but every place then pays |
+| The pass ends at the first car that is out | 1,899 M. There are few such cars, and the two races of a warp have different ones |
+| At most 88 registers | the version for 22 cars has to spill |
+| All small loops unrolled | the first group spills 272 bytes per lane |
+| Races with safety cars on the same laps in one warp | not built: 3-4% at most. Two equal races per warp, which is the best case, save 16% in the first group |
+| No more laps for a race in which the car is out before the plans part | not built: 1.6% of the laps |
+
+**Where there is less to share, there is less to gain:** 1.8x after lap 10, 1.5x after lap 17, 1.2x after lap 42, and nothing
+after lap 58, where the whole question takes 1.3 ms. And three launches cost more than one: a question with 256 races per
+plan takes 1.2 ms instead of 0.8. From 4,096 on, v6 is ahead.
+
+**Correctness:** only two scenarios of `test_exact` had more than 16 plans, so it got five more, with a plan for every lap to
+come. Then 68 deliberate mistakes in v6 and in the CPU versions. The tests noticed 63. Three of the others do not change any
+result, and one only costs time. The last one showed that no scenario had a group in which no plan ever stops. One has now.
+
 ## Roofline: how close each version is to the limits
 
 <picture>
@@ -132,31 +192,36 @@ versions use:
 
 | Version | Instructions per race | Instructions | Loads and stores | L2 | DRAM |
 |---|---:|---:|---:|---:|---:|
-| `gpu_v0` | 150,067 | 4% | 18% | 24% | **67%** |
-| `gpu_v1` | 104,709 | 10% | 22% | 25% | **63%** |
+| `gpu_v0` | 150,067 | 4% | 18% | 25% | **68%** |
+| `gpu_v1` | 104,709 | 10% | 22% | 26% | **62%** |
 | `gpu_v2` | 67,650 | 13% | 9% | 7% | 7% |
 | `gpu_v3` | 67,606 | 22% | 22% | 12% | 12% |
-| `gpu_v4` | 56,974 | **60%** | 24% | 1% | 0% |
-| `gpu_v5` | 46,515 | **60%** | 28% | 4% | 0% |
-| `gpu_warp` | 897,301 | **65%** | 60% | 2% | 2% |
-| The limit | | 6.36e12/s | every cycle | 1,378 GB/s | 384 GB/s |
+| `gpu_v4` | 56,974 | **63%** | 24% | 1% | 0% |
+| `gpu_v5` | 46,515 | **63%** | 28% | 4% | 0% |
+| `gpu_v6` | 27,090 | **54%** | 36% | 7% | 5% |
+| `gpu_warp` | 897,301 | **68%** | 60% | 2% | 2% |
+| The limit | | 6.08e12/s | every cycle | 1,319 GB/s | 384 GB/s |
 
 - **v0 and v1** wait for the DRAM.
 - **v2** is far from every limit. For each warp that issues an instruction, 8.6 wait for a table in constant memory, and then
   only 15 of 32 lanes take part. v3 takes care of the first, v4 of the second.
 - **v5** stands no higher than v4. It is faster because a race takes 18% fewer instructions, and that is what a roofline does
   not show. `gpu_warp` is the extreme case: the highest dot of all, and slower than v1.
-- **Above v5** 40% are left, but they are not simply there to be had. v5 issues an instruction in 65% of the cycles, for 25
-  of 32 lanes. That is half of the slots, but at a higher clock than the loop has: to stay within 85 W, the GPU runs the
-  adds and multiply-adds at 1,230-1,305 MHz, and v5 at 1,470-1,515 MHz.
+- **v6** even stands lower, because fewer lanes take part in an instruction: 22.8 of 32, 25.0 in v5. But a race takes another
+  42% fewer of them. The 5% of the DRAM are mostly local memory that the L2 cache writes back. Only 18 of the 270 MB for
+  32,768 races are saved races.
+- **Above v5** 37% are left, but they are not simply there to be had. v5 issues an instruction in 65% of the cycles, for 25
+  of 32 lanes. That is half of the slots, but at a higher clock than the loop has: to stay within 85 W, the GPU runs the adds
+  and multiply-adds at about 1,200 MHz, and v5 at 1,470-1,515 MHz.
 
-**How it was measured:** Nsight Compute counted what one launch of each engine executes and moves, with launches as large as
-in the timed runs (`results/ncu.csv`). Times the speed in the summary, that makes a dot. Each loop ran for 3 s in 3 processes
-(`results/ceilings.csv`). The first second does not count, because the clock falls until the GPU keeps to its 85 W. The loops
-do what they should: the first one issues an instruction in 99.4% of the cycles, the others move as many bytes as they say
-to within 0.2%, and the L1 cache answers none of their loads. `scripts/plot_roofline.py` prints the table.
+**How it was measured:** Nsight Compute counted what one launch of each engine executes and moves, or three for v6, with
+launches as large as in the timed runs (`results/ncu.csv`). Times the speed in the summary, that makes a dot. Each loop ran
+for 3 s in 3 processes (`results/ceilings.csv`). The first second does not count, because the clock falls until the GPU keeps
+to its 85 W. The loops do what they should: the first one issues an instruction in 99.4% of the cycles, the others move as
+many bytes as they say to within 0.2%, and the L1 cache answers none of their loads. `scripts/plot_roofline.py` prints the
+table.
 
-## Where it stops: the power limit
+## The power limit
 
 During v5 the GPU sits at its 85 W limit, at 1,470-1,515 MHz of 2,100 and 61-64 C, without thermal throttling. The speed is
 set by the energy per race, so filling idle cycles brings almost nothing. That fits what was tried on top of v5:
@@ -171,8 +236,8 @@ set by the energy per race, so filling idle cycles brings almost nothing. That f
 | Run-time zero to break up duplicate copies | 80.8 | 118 registers |
 | Own work, shared Philox runs and more in one rewrite | 50 | a `goto` out of the unrolled pass moved the running order to local memory |
 
-Rejected on paper: simulating the laps before the first stop only once. A safety car can bring a stop forward by up to 15
-laps (22 today), so 2,104 of 2,352 lane-laps remain, at most 1.12x before the cost of saving and loading the state.
+That left one way: less to do. [v6](#v6-the-laps-before-a-stop-only-once) leaves out laps, and then every instruction that it
+can. It runs at the same 85 W.
 
 ## Dirty air: a rule for every car on every lap
 
@@ -195,10 +260,11 @@ instruction but no time. And if the lanes already meet again inside the rare bra
 **Correctness:** 46 deliberate mistakes in the GPU versions, the CPU versions and the reading of the race file. The tests
 noticed 43. Two of the others do not change any result, and the third led to a better test.
 
-## cpu_avx2 and cpu_avx512: v5 on the CPU
+## cpu_avx2 and cpu_avx512: the same design on the CPU
 
-**Why:** a GPU looks good against slow CPU code. These engines have the design of v5: a vector runs one race under 8 or 16
-plans, its lanes share the luck, a key holds time and car, and one pass over the field keeps the order.
+**Why:** a GPU looks good against slow CPU code. These engines were built like v5, and later got the idea of v6: a vector
+runs one race under 8 or 16 plans, its lanes share the luck, a key holds time and car, and one pass over the field keeps the
+order.
 
 **Result:** 8.0 M races/s with AVX-512 at the first try, 23x `cpu_omp`. Then, on 8 threads:
 
@@ -219,3 +285,6 @@ per race; 85 of them take the rare path.
 
 **Correctness:** 26 deliberate mistakes. The tests noticed 25. The last one let a car react to a rival's stop without a
 stop of its own to bring forward, which no scenario had made possible. There is one now.
+
+**The laps before a stop only once,** as in v6: 1.41x for AVX2 (4.0 to 5.6 M races/s) and 1.27x for AVX-512 (8.0 to 10.1). A
+vector still runs a single race, so nothing has to be sorted. With 8 lanes the groups are smaller, and share more.

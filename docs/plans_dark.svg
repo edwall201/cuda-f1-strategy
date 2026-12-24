@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 366" width="760" height="366" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">
+<text x="0" y="18" font-size="15" font-weight="600" fill="#efefef">The laps that v6 simulates, for 48 plans</text>
+<text x="0" y="39" fill="#9c9c9c">A row is a plan. Its color changes where the car stops.</text>
+<path d="M150.0,58 H150.0 v4 H150.0 z" fill="#24507f"/><path d="M150.0,58 H752 v4 H150.0 z" fill="#338ced"/>
+<path d="M150.0,63 H162.3 v4 H150.0 z" fill="#24507f"/><path d="M162.3,63 H752 v4 H162.3 z" fill="#338ced"/>
+<path d="M150.0,68 H174.6 v4 H150.0 z" fill="#24507f"/><path d="M174.6,68 H752 v4 H174.6 z" fill="#338ced"/>
+<path d="M150.0,73 H186.9 v4 H150.0 z" fill="#24507f"/><path d="M186.9,73 H752 v4 H186.9 z" fill="#338ced"/>
+<path d="M150.0,78 H199.1 v4 H150.0 z" fill="#24507f"/><path d="M199.1,78 H752 v4 H199.1 z" fill="#338ced"/>
+<path d="M150.0,83 H211.4 v4 H150.0 z" fill="#24507f"/><path d="M211.4,83 H752 v4 H211.4 z" fill="#338ced"/>
+<path d="M150.0,88 H223.7 v4 H150.0 z" fill="#24507f"/><path d="M223.7,88 H752 v4 H223.7 z" fill="#338ced"/>
+<path d="M150.0,93 H236.0 v4 H150.0 z" fill="#24507f"/><path d="M236.0,93 H752 v4 H236.0 z" fill="#338ced"/>
+<path d="M150.0,98 H248.3 v4 H150.0 z" fill="#24507f"/><path d="M248.3,98 H752 v4 H248.3 z" fill="#338ced"/>
+<path d="M150.0,103 H260.6 v4 H150.0 z" fill="#24507f"/><path d="M260.6,103 H752 v4 H260.6 z" fill="#338ced"/>
+<path d="M150.0,108 H272.9 v4 H150.0 z" fill="#24507f"/><path d="M272.9,108 H752 v4 H272.9 z" fill="#338ced"/>
+<path d="M150.0,113 H285.1 v4 H150.0 z" fill="#24507f"/><path d="M285.1,113 H752 v4 H285.1 z" fill="#338ced"/>
+<path d="M150.0,118 H297.4 v4 H150.0 z" fill="#24507f"/><path d="M297.4,118 H752 v4 H297.4 z" fill="#338ced"/>
+<path d="M150.0,123 H309.7 v4 H150.0 z" fill="#24507f"/><path d="M309.7,123 H752 v4 H309.7 z" fill="#338ced"/>
+<path d="M150.0,128 H322.0 v4 H150.0 z" fill="#24507f"/><path d="M322.0,128 H752 v4 H322.0 z" fill="#338ced"/>
+<path d="M150.0,133 H727.4 v4 H150.0 z" fill="#24507f"/><path d="M727.4,133 H752 v4 H727.4 z" fill="#338ced"/>
+<text x="0" y="93.0" fill="#9c9c9c"><tspan font-weight="600" fill="#efefef">Stop on lap 18–32</tspan></text><text x="0" y="111.0" fill="#9c9c9c">and on lap 65</text>
+<path d="M334.3,150 H334.3 v4 H334.3 z" fill="#24507f"/><path d="M334.3,150 H752 v4 H334.3 z" fill="#338ced"/>
+<path d="M334.3,155 H346.6 v4 H334.3 z" fill="#24507f"/><path d="M346.6,155 H752 v4 H346.6 z" fill="#338ced"/>
+<path d="M334.3,160 H358.9 v4 H334.3 z" fill="#24507f"/><path d="M358.9,160 H752 v4 H358.9 z" fill="#338ced"/>
+<path d="M334.3,165 H371.1 v4 H334.3 z" fill="#24507f"/><path d="M371.1,165 H752 v4 H371.1 z" fill="#338ced"/>
+<path d="M334.3,170 H383.4 v4 H334.3 z" fill="#24507f"/><path d="M383.4,170 H752 v4 H383.4 z" fill="#338ced"/>
+<path d="M334.3,175 H395.7 v4 H334.3 z" fill="#24507f"/><path d="M395.7,175 H752 v4 H395.7 z" fill="#338ced"/>
+<path d="M334.3,180 H408.0 v4 H334.3 z" fill="#24507f"/><path d="M408.0,180 H752 v4 H408.0 z" fill="#338ced"/>
+<path d="M334.3,185 H420.3 v4 H334.3 z" fill="#24507f"/><path d="M420.3,185 H752 v4 H420.3 z" fill="#338ced"/>
+<path d="M334.3,190 H432.6 v4 H334.3 z" fill="#24507f"/><path d="M432.6,190 H752 v4 H432.6 z" fill="#338ced"/>
+<path d="M334.3,195 H444.9 v4 H334.3 z" fill="#24507f"/><path d="M444.9,195 H752 v4 H444.9 z" fill="#338ced"/>
+<path d="M334.3,200 H457.1 v4 H334.3 z" fill="#24507f"/><path d="M457.1,200 H752 v4 H457.1 z" fill="#338ced"/>
+<path d="M334.3,205 H469.4 v4 H334.3 z" fill="#24507f"/><path d="M469.4,205 H752 v4 H469.4 z" fill="#338ced"/>
+<path d="M334.3,210 H481.7 v4 H334.3 z" fill="#24507f"/><path d="M481.7,210 H752 v4 H481.7 z" fill="#338ced"/>
+<path d="M334.3,215 H494.0 v4 H334.3 z" fill="#24507f"/><path d="M494.0,215 H752 v4 H494.0 z" fill="#338ced"/>
+<path d="M334.3,220 H506.3 v4 H334.3 z" fill="#24507f"/><path d="M506.3,220 H752 v4 H506.3 z" fill="#338ced"/>
+<path d="M334.3,225 H518.6 v4 H334.3 z" fill="#24507f"/><path d="M518.6,225 H752 v4 H518.6 z" fill="#338ced"/>
+<text x="0" y="194.0" font-weight="600" fill="#efefef">Stop on lap 33–48</text>
+<path d="M150,150 H331.3 v79 H150 z" fill="none" stroke="#474747" stroke-dasharray="3 3"/>
+<text x="242.1" y="194.0" text-anchor="middle" fill="#9c9c9c">as in the row for lap 65</text>
+<path d="M530.9,242 H530.9 v4 H530.9 z" fill="#24507f"/><path d="M530.9,242 H752 v4 H530.9 z" fill="#338ced"/>
+<path d="M530.9,247 H543.1 v4 H530.9 z" fill="#24507f"/><path d="M543.1,247 H752 v4 H543.1 z" fill="#338ced"/>
+<path d="M530.9,252 H555.4 v4 H530.9 z" fill="#24507f"/><path d="M555.4,252 H752 v4 H555.4 z" fill="#338ced"/>
+<path d="M530.9,257 H567.7 v4 H530.9 z" fill="#24507f"/><path d="M567.7,257 H752 v4 H567.7 z" fill="#338ced"/>
+<path d="M530.9,262 H580.0 v4 H530.9 z" fill="#24507f"/><path d="M580.0,262 H752 v4 H580.0 z" fill="#338ced"/>
+<path d="M530.9,267 H592.3 v4 H530.9 z" fill="#24507f"/><path d="M592.3,267 H752 v4 H592.3 z" fill="#338ced"/>
+<path d="M530.9,272 H604.6 v4 H530.9 z" fill="#24507f"/><path d="M604.6,272 H752 v4 H604.6 z" fill="#338ced"/>
+<path d="M530.9,277 H616.9 v4 H530.9 z" fill="#24507f"/><path d="M616.9,277 H752 v4 H616.9 z" fill="#338ced"/>
+<path d="M530.9,282 H629.1 v4 H530.9 z" fill="#24507f"/><path d="M629.1,282 H752 v4 H629.1 z" fill="#338ced"/>
+<path d="M530.9,287 H641.4 v4 H530.9 z" fill="#24507f"/><path d="M641.4,287 H752 v4 H641.4 z" fill="#338ced"/>
+<path d="M530.9,292 H653.7 v4 H530.9 z" fill="#24507f"/><path d="M653.7,292 H752 v4 H653.7 z" fill="#338ced"/>
+<path d="M530.9,297 H666.0 v4 H530.9 z" fill="#24507f"/><path d="M666.0,297 H752 v4 H666.0 z" fill="#338ced"/>
+<path d="M530.9,302 H678.3 v4 H530.9 z" fill="#24507f"/><path d="M678.3,302 H752 v4 H678.3 z" fill="#338ced"/>
+<path d="M530.9,307 H690.6 v4 H530.9 z" fill="#24507f"/><path d="M690.6,307 H752 v4 H690.6 z" fill="#338ced"/>
+<path d="M530.9,312 H702.9 v4 H530.9 z" fill="#24507f"/><path d="M702.9,312 H752 v4 H702.9 z" fill="#338ced"/>
+<path d="M530.9,317 H715.1 v4 H530.9 z" fill="#24507f"/><path d="M715.1,317 H752 v4 H715.1 z" fill="#338ced"/>
+<text x="0" y="286.0" font-weight="600" fill="#efefef">Stop on lap 49–64</text>
+<path d="M150,242 H527.9 v79 H150 z" fill="none" stroke="#474747" stroke-dasharray="3 3"/>
+<text x="340.4" y="286.0" text-anchor="middle" fill="#9c9c9c">as in the row for lap 65</text>
+<circle cx="334.3" cy="135.5" r="4" fill="#efefef"/><path d="M334.3,135.5 V148 m-4,-5 l4,5 l4,-5" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<circle cx="530.9" cy="135.5" r="4" fill="#efefef"/><path d="M530.9,135.5 V240 m-4,-5 l4,5 l4,-5" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="150.0" y="344" text-anchor="start" fill="#9c9c9c">lap 18</text>
+<text x="334.3" y="344" text-anchor="middle" fill="#9c9c9c">lap 33</text>
+<text x="530.9" y="344" text-anchor="middle" fill="#9c9c9c">lap 49</text>
+<text x="752.0" y="344" text-anchor="end" fill="#9c9c9c">lap 66</text>
+</svg>

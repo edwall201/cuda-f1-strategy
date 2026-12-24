@@ -6,9 +6,9 @@ This program simulates the rest of a Grand Prix, up to a million times for every
 and shows which lap gives the best chance to win. Safety cars, retirements, slow pit stops, overtaking and the stops of the
 other teams are random. The numbers behind them are fitted to the timing data of real races.
 
-On the GPU of a laptop (RTX 3070) it simulates **83 million races per second**, fast enough to redraw the whole curve
-while a slider moves. That is 10 to 12 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
-about 280 times as fast as plain C++ on the same threads.
+On the GPU of a laptop (RTX 3070) it simulates **122 million races per second**, fast enough to redraw the whole curve
+while a slider moves. That is 11 to 13 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
+about 400 times as fast as plain C++ on the same threads.
 
 <!-- No space in the first "prefers-color-scheme:dark", or GitHub's own dark theme shows everyone the still picture. -->
 
@@ -39,7 +39,7 @@ mediums, and once more on lap 45. Norris stopped on laps 23, for mediums, and 47
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/speed_dark.svg">
-  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.29, cpu_avx2 3.6, cpu_avx512 7.2, gpu_v0 1.6, gpu_v1 5.9, gpu_v2 12.0, gpu_v3 20.3, gpu_v4 67.3, gpu_v5 82.7.">
+  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.30, cpu_avx2 5.2, cpu_avx512 9.2, gpu_v0 1.6, gpu_v1 5.8, gpu_v2 11.8, gpu_v3 20.0, gpu_v4 67.2, gpu_v5 82.3, gpu_v6 122.1.">
 </picture>
 
 A race is one simulation of 20 cars over 49 laps under one plan. All engines simulate exactly the same races. They took
@@ -53,19 +53,28 @@ turns in 3 processes with 15 rounds each ([`results/speed.csv`](results/speed.cs
   and they share the random numbers.
 - **The obvious mapping loses.** `gpu_warp`, with one lane per car, keeps more lanes busy and issues more instructions per
   cycle than v5. It is still 18 times slower, because it needs 17 times as many instructions.
-- **v5 runs into the power limit** of the laptop. From there on only less work helps, not fewer idle cycles.
+- **From v5 on, the power limit of the laptop decides.** Filling idle cycles brings nothing there, only less work does.
+- **v6 leaves work out.** Until the car stops, a race goes the same way under every plan that stops later. So v6 simulates
+  those laps only once: it saves the race where the plans part, and goes on from there. Every race still ends as in the
+  other versions.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/plans_dark.svg">
+  <img src="docs/plans_light.svg" width="760" alt="A row for each of the 48 plans. Under the 16 plans of the first group all laps from 18 to 66 are simulated. The groups with stops on laps 33 to 48 and 49 to 64 start on laps 33 and 49, from the row of the plan that stops on lap 65.">
+</picture>
 
 **How close is that to the limits of the GPU?** The line in this roofline is the most that the GPU can do, measured with
 [loops that do nothing else](apps/f1_ceilings.cu). On the left the DRAM sets the limit, on the right the instructions.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/roofline_dark.svg">
-  <img src="docs/roofline_light.svg" width="760" alt="Roofline: instructions per second over instructions per byte of DRAM traffic. gpu_v0 and gpu_v1 stand under the slope of the DRAM, at 67% and 63% of it. The others stand under the flat part: gpu_v2 at 13%, gpu_v3 at 22%, gpu_warp at 65%, gpu_v4 and gpu_v5 at 60%.">
+  <img src="docs/roofline_light.svg" width="760" alt="Roofline: instructions per second over instructions per byte of DRAM traffic. gpu_v0 and gpu_v1 stand under the slope of the DRAM, at 68% and 62% of it. The others stand under the flat part: gpu_v2 at 13%, gpu_v3 at 22%, gpu_v6 at 54%, gpu_v4 and gpu_v5 at 63%, gpu_warp at 68%.">
 </picture>
 
 v0 and v1 use about two thirds of what the DRAM can deliver. The others hardly need it. What counts for them is how many
-instructions the GPU gets to run: 13% of the limit in v2, 60% in v4. v5 stands no higher. It is faster because it needs fewer
-instructions for a race, and that is what a roofline does not show: `gpu_warp` stands highest of all, and is slower than v1.
+instructions the GPU gets to run: 13% of the limit in v2, 63% in v4. v5 stands no higher, and v6 lower. They are faster
+because a race takes fewer instructions: 57,000 in v4, 47,000 in v5, 27,000 in v6. That is what a roofline does not show.
+`gpu_warp` stands highest of all, and is slower than v1.
 
 The [optimization log](docs/optimization_log.md) has the measurements of each step, and the experiments that did not pay.
 
@@ -73,11 +82,11 @@ The [optimization log](docs/optimization_log.md) has the measurements of each st
 
 **Equal, not close.** Every time is a whole number of milliseconds, like the official timing, and every random number
 depends only on the race, the lap and the car that it is for. So a race has one correct result. Each engine has to
-reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.4 million races in 18 scenarios,
+reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.5 million races in 23 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 258 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
-the fits. The tests noticed 227. Five do not change any result, one only makes the chosen plans look slightly better, and 25
+**Mistakes on purpose.** 326 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
+the fits. The tests noticed 290. Nine do not change any result, one only makes the chosen plans look slightly better, and 26
 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
@@ -149,7 +158,7 @@ build\f1_strategy.exe --lap 17 --car NOR --wear   # does the advice hold for oth
 build\f1_bench.exe                                # times every engine, half a minute
 ```
 
-`scripts\package.ps1` packs the programs, the page and the race in Spain into a zip of 3 MB for another Windows computer. It
+`scripts\package.ps1` packs the programs, the page and the race in Spain into a zip of 4 MB for another Windows computer. It
 needs no compiler, CUDA toolkit or Python there, and without an NVIDIA GPU the CPU does the work.
 
 If there is Node, `npm ci --prefix tests\browser` adds a test of the page in Edge.
