@@ -115,6 +115,28 @@ void test_score() {
                within_reach(11) == f1::kPlace,
            "the first one within reach");
     expect(f1::choose_plans(s, 11, f1::kHard, f1::kWin).goal == f1::kWin, "but another one if it is asked for");
+
+    // These two win or are on the podium in about 3% of their races. More of them could change the goal, but only as long as
+    // nothing has been dropped for the first one.
+    struct Close {
+        const char* code;
+        int faster_ms;
+    };
+    for (const Close& close : {Close{"BOT", 575}, Close{"PER", -200}}) {
+        f1::Snapshot changed = spain(100, f1::kGreen);
+        const int car = changed.car(close.code);
+        changed.race.cars[car].pace_ms -= close.faster_ms;
+        f1::prepare(changed);
+        const f1::Candidates found = f1::choose_plans(changed, car, f1::kBestTyres, f1::kWithinReach);
+        const f1::Candidates asked = f1::choose_plans(changed, car, f1::kBestTyres, found.goal);
+        const auto equal = [](const f1::Plan& a, const f1::Plan& b) {
+            return std::equal(std::begin(a.stops), std::end(a.stops), std::begin(b.stops), [](const f1::Stop& x, const f1::Stop& y) {
+                return x.lap == y.lap && (x.lap == f1::kNoStop || x.compound == y.compound);
+            });
+        };
+        expect(std::equal(found.plans.begin(), found.plans.end(), asked.plans.begin(), asked.plans.end(), equal),
+               "%s, with a goal that is barely within reach: the same plans as for %s", close.code, f1::to_string(found.goal));
+    }
 }
 
 // The leader has 30 s, and the other car is 1.5 s per lap faster but cannot pass. After a stop now, for 20 s, the leader

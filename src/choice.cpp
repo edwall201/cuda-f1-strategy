@@ -233,7 +233,9 @@ Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal) {
     which.insert(stay_out);
     which.erase(-1);
     run(trials, which, q, kFirstRaces);
-    drop_the_worst(laps, trials, goal == kWithinReach ? within_reach(trials) : goal);
+    // This settles the goal: a way that is dropped for the podium, say, would be missing if the win counted later.
+    goal = goal == kWithinReach ? within_reach(trials) : goal;
+    drop_the_worst(laps, trials, goal);
 
     which = {stay_out};
     for (const Lap& lap : laps) {
@@ -241,7 +243,6 @@ Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal) {
     }
     which.erase(-1);
     run(trials, which, q, kRaces);
-    goal = goal == kWithinReach ? within_reach(trials) : goal;
     const int usual = next_compound(s, planner, car);
     std::vector<std::size_t> ways = best_ways(laps, trials, goal, usual);
     which = close_calls(laps, ways);

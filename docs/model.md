@@ -141,7 +141,8 @@ way is best for a lap depends on the traffic, and on the goal: the chance to win
 the mean place. So they are tried:
 
 1. Every way in 1,024 races, for every third lap. If it is more than two percentage points behind the best one both before and
-   after some lap, it is dropped for that lap.
+   after some lap, it is dropped for that lap. If the goal was left open, these races settle it as well: the first of a win,
+   the podium and the top 10 that some plan reaches in 3% of them, or else the mean place.
 2. All others in 4,096 races, for every lap. For each lap the best way is chosen. But a change from one lap to the next has
    to gain a quarter of a point, and so have other tyres than the planner's. Otherwise chance would decide between ways that
    are about as good.
@@ -324,9 +325,9 @@ cases said:
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 319 | 44% | 42 ± 4% |
-| 15 to 18 | 113 | 82% | 78 ± 5% |
-| 19 or 20 | 240 | 99% | 98 ± 1% |
+| fewer than 15 of the 20 cases | 316 | 44% | 41 ± 4% |
+| 15 to 18 | 117 | 82% | 79 ± 5% |
+| 19 or 20 | 239 | 99% | 97 ± 1% |
 | all | 672 | 70% | 68 ± 3% |
 
 This is only about the wear. Whether the rest of the model is right, the tables above have to say.
@@ -338,8 +339,8 @@ safety car or VSC came out on the lap of the stop, the program knows that, as th
 |---|---:|---:|---:|---:|---:|
 | a safety car or VSC has just come out | 233 | 57.9% | **64.4%** | 7 | **22** |
 | one is out already | 27 | 74.1% | 74.1% | 0 | 0 |
-| on a green track | 1435 | 63.2% | 63.7% | 38 | 45 |
-| all | 1695 | 62.7% | **64.0%** | 45 | **67** |
+| on a green track | 1435 | 63.2% | 63.6% | 38 | 43 |
+| all | 1695 | 62.7% | **63.8%** | 45 | **65** |
 
 On a green track the two are about as good a guess. When a safety car has just come out, many cars come in at once and the
 traffic decides, and there the teams side with the simulation. Neither can come close to 100%: a team also knows which sets it

@@ -85,9 +85,9 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.5 million races in 23 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 448 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 401. Nine do not change any result, three only make the choice of the plans take longer, one makes the
-chosen plans look slightly better, and 34 led to better tests.
+**Mistakes on purpose.** 451 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 403. Nine do not change any result, three only make the choice of the plans take longer, one makes the
+chosen plans look slightly better, and 35 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -124,9 +124,9 @@ often for the wear that the race showed in the end. For 672 pieces of advice in 
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 319 | 44% | 42 ± 4% |
-| 15 to 18 | 113 | 82% | 78 ± 5% |
-| 19 or 20 | 240 | 99% | 98 ± 1% |
+| fewer than 15 of the 20 cases | 316 | 44% | 41 ± 4% |
+| 15 to 18 | 117 | 82% | 79 ± 5% |
+| 19 or 20 | 239 | 99% | 97 ± 1% |
 
 ## What it leaves out
 
