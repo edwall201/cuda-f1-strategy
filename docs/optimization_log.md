@@ -42,7 +42,8 @@ v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They
 limit too, and on a warm laptop (70 C) their clock falls to about 1,360 MHz.
 
 **Correctness.** Every engine must reproduce the races of `cpu_ref` to the millisecond: `test_exact` compares all tallies
-and a hash of all final times in 23 scenarios, then with other block and launch sizes. All versions pass.
+and a hash of all final times in 23 scenarios, then with other block and launch sizes. `test_random` does the same for
+situations that it makes up, with values up to the limits of what is allowed. All versions pass.
 
 ---
 

@@ -82,8 +82,9 @@ The [optimization log](docs/optimization_log.md) has the measurements of each st
 
 **Equal, not close.** Every time is a whole number of milliseconds, like the official timing, and every random number
 depends only on the race, the lap and the car that it is for. So a race has one correct result. Each engine has to
-reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.5 million races in 23 scenarios,
-with the same places and the same times to the millisecond.
+reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read, with the same places and the same times
+to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
+values up to the limits of what is allowed.
 
 **Mistakes on purpose.** 451 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
 fits. The tests noticed 403. Nine do not change any result, three only make the choice of the plans take longer, one makes the

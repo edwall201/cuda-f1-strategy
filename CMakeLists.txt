@@ -116,11 +116,13 @@ target_include_directories(test_live_page SYSTEM PRIVATE third_party/httplib)
 target_link_libraries(test_live_page PRIVATE f1_live Threads::Threads f1_warnings)
 add_test(NAME live_page COMMAND test_live_page WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
-# Every other engine against cpu_ref, race by race.
-add_executable(test_exact tests/test_exact.cpp)
-target_link_libraries(test_exact PRIVATE f1_core f1_warnings)
-add_test(NAME exact COMMAND test_exact WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-set_tests_properties(exact PROPERTIES SKIP_RETURN_CODE 77)
+# Every other engine against cpu_ref, race by race: in chosen scenarios, and in random ones.
+foreach(test exact random)
+  add_executable(test_${test} tests/test_${test}.cpp)
+  target_link_libraries(test_${test} PRIVATE f1_core f1_warnings)
+  add_test(NAME ${test} COMMAND test_${test} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(${test} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
 
 # The page is tested in a browser, if there is Node with the package that drives one.
 find_program(F1_NODE node DOC "Node, for the test of the page in a browser")

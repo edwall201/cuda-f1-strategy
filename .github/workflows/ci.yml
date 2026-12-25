@@ -54,9 +54,9 @@ jobs:
       - name: Build
         run: cmake --build build -- -k 0
       - name: Test
-        run: ctest --test-dir build --output-on-failure --exclude-regex exact --parallel 4
+        run: ctest --test-dir build --output-on-failure --exclude-regex "exact|random" --parallel 4
       - name: Test the engines against the reference, with fewer races
-        run: ./build/test_exact --quick
+        run: ./build/test_exact --quick && ./build/test_random 25
 
   linux-cuda:
     name: Linux, GCC and nvcc (kernels compiled, not run)
