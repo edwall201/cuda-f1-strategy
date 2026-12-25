@@ -1,7 +1,10 @@
 // What a tally says: probabilities and their standard errors.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <numeric>
 
 #include "f1/engine.h"
 
@@ -51,6 +54,31 @@ inline Estimate places_gain(const Tally& t, long long races) {
     const double n = static_cast<double>(races);
     const double mean = static_cast<double>(t.places) / n;
     return {mean, std::sqrt((static_cast<double>(t.places_squared) / n - mean * mean) / n)};
+}
+
+// Where a car comes out, in short.
+struct RejoinSummary {
+    int first = 0;  // the places from 0, without the best tenth of the races and the worst one
+    int last = 0;
+    int ahead = -1;  // the car that is most often the next one ahead; -1: most often it leads
+    double share = 0.0;  // of the races
+};
+
+inline RejoinSummary summary(const Rejoin& stop) {
+    RejoinSummary s;
+    const long long races = std::accumulate(stop.place.begin(), stop.place.end(), 0LL);
+    long long before = 0;
+    for (std::size_t p = 0; p < stop.place.size(); ++p) {
+        s.first = 10 * before <= races ? static_cast<int>(p) : s.first;
+        s.last = 10 * before < 9 * races ? static_cast<int>(p) : s.last;
+        before += stop.place[p];
+    }
+    const auto most = std::max_element(stop.behind.begin(), stop.behind.end());
+    if (*most > stop.place[0]) {
+        s.ahead = static_cast<int>(most - stop.behind.begin());
+    }
+    s.share = races > 0 ? static_cast<double>(std::max(*most, stop.place[0])) / static_cast<double>(races) : 0.0;
+    return s;
 }
 
 }  // namespace f1

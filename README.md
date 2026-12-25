@@ -85,8 +85,8 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.5 million races in 23 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 326 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
-the fits. The tests noticed 290. Nine do not change any result, one only makes the chosen plans look slightly better, and 26
+**Mistakes on purpose.** 377 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
+the fits. The tests noticed 339. Nine do not change any result, one only makes the chosen plans look slightly better, and 28
 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
@@ -99,6 +99,12 @@ error in places, and less for a forecast that spreads its chances well:
 
 Most of what is left is luck. With the paces, the stops and the tyre wear of the rest of the race known beforehand, the error
 would still be 0.94, and [0.57](docs/model.md#how-much-better-could-they-be) if it was also known who retires.
+
+**Where does the car come out?** The page also names the places in which the car would be one lap after its stop. In the same
+56 races, cars stopped 928 times in the ten laps after one of the forecasts. The middle place was off by 1.2 places, and the
+usual answer, as on television, by 2.6: the gaps of now and the usual loss. Where no safety car had come out in between, the
+real place was among those that the program names in 94% of the cases, and
+[otherwise](docs/model.md#where-does-the-car-come-out) in 49%.
 
 **The decision itself** has no true answer to compare with, because nobody knows what would have happened. The closest
 thing are pairs of cars that ran close together and stopped some laps apart: what was the earlier stop worth? These are
@@ -139,10 +145,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1    # builds and tests
 build\f1_server.exe                                           # the page: open http://127.0.0.1:8017
 ```
 
-On the page you can drag the lap of the stop, change the driver, the tyres and their wear, send out a safety car, and
-switch between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show
-[whether it depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take about ten seconds.
-The server listens on this computer only.
+On the page you can drag the lap of the stop, change the driver, the tyres and their wear, send out a safety car, and switch
+between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show [whether it
+depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take about ten seconds. The card on the
+right says where the car comes out after the stop, and behind whom if that is clear enough. The server listens on this
+computer only.
 
 How many stops follow the next one depends on the traffic and on what counts: a win, the podium, the top 10 or the mean
 place. So for each lap the programs first try no, one and two more stops in a short simulation, and keep

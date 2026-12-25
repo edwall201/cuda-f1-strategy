@@ -9,6 +9,8 @@
 //   GET /api/run         the same and &car=NOR&compound=HARD&engine=gpu_v6&first=0&races=4096
 //                        how the race of that car ends, for a stop on every lap to come; with &case=1, for the first of
 //                        the cases of the wear instead of the expected one
+//   GET /api/rejoin      ?race=2024_spain&lap=17&neutral=as_it_was&wear=100&car=NOR&compound=HARD
+//                        in which places it comes out after such a stop, and behind which cars, by the number of races
 #pragma once
 
 #include <filesystem>

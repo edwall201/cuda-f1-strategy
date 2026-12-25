@@ -15,6 +15,9 @@ between them changes by what the earlier stop was worth: here is how much the mo
 depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it might be? And
 the advice comes with the number of cases of the tyre wear in which it holds: did it hold as often for the real wear?
 
+Before that, a smaller question: where does a car come out after its stop? The usual answer, as on television, is to add
+the usual loss to the gaps of now.
+
 How much better could the forecasts be? --hindsight repeats them with some of the unknowns as they turned out to be.
 """
 
@@ -140,8 +143,9 @@ def _write(job):
 
 def cases(years, constants, races, advice=False, known=()):
     """The outcomes together with the chances that the simulation gave to every finishing position, with hindsight of what
-    is `known`. And if asked for, one tuple per piece of advice: (race, in which share of the cases it holds, whether it
-    does for the real wear)."""
+    is `known`. One dict per stop in the 10 laps after each stage: where the car came out, and what was expected. And if
+    asked for, one tuple per piece of advice: (race, in which share of the cases it holds, whether it does for the real
+    wear)."""
     names = names_of(years)
     with tempfile.TemporaryDirectory() as folder:
         with workers(constants) as pool:
@@ -156,9 +160,26 @@ def cases(years, constants, races, advice=False, known=()):
                    for path, lap, code, *numbers in forecast("--races", str(races))}
         claims = [(path, np.mean([int(v) for v in held]), int(real)) for path, _, _, _, *held, real
                   in (forecast("--advice", "--races", "16384") if advice else [])]
+        stops = [dict(race=pathlib.Path(path).stem, laps=int(stop) - int(lap), stop=int(stop), code=code, by_gaps=int(by_gaps),
+                      ahead=ahead, share=float(share), chances=np.array(numbers, float))
+                 for path, lap, code, stop, by_gaps, ahead, share, *numbers in ([] if known else forecast("--rejoin"))]
     for row in rows:
         row["chances"] = chances[row["race"], row["lap"], row["code"]]
-    return rows, claims
+    return rows, claims, came_out(stops)
+
+
+def came_out(stops):
+    """The stops of which the car did come out, with its place from 0 one lap later and the next car ahead, and whether a
+    safety car or VSC had come out since the forecast."""
+    loaded = {name: rd.load(name) for name in {x["race"] for x in stops}}
+    for x in stops:
+        r = loaded[x["race"]]
+        order = [r.codes[c] for c in r.order(x["stop"] + 1)]
+        x["place"] = order.index(x["code"]) if x["code"] in order else None
+        x["really_ahead"] = order[x["place"] - 1] if x["place"] else "nobody"
+        then, now = r.phase[r.codes.index(x["code"]), [x["stop"], x["stop"] - x["laps"]]]
+        x["surprise"] = then != rd.GREEN and now == rd.GREEN
+    return [x for x in stops if x["place"] is not None]
 
 
 def crps(chances, finish):
@@ -234,6 +255,26 @@ def wear_errors(name):
         sd, noise = (np.sqrt(weight @ cov @ weight) for cov in (ahead.wear_cov, real.wear_cov))
         rows.append((share, weight @ real.wear - 1, sd, noise))
     return rows
+
+
+def report_rejoin(stops):
+    print(f"\nWhere cars came out: their place one lap after {len(stops)} stops. The error in places: with the gaps at the time "
+          "of the forecast and the usual loss, and of the simulation's middle place. How often the real place was among those that "
+          "it names, without the best and the worst tenth of the races. And the car that it has most often ahead\n"
+          "   stops                                   number   by the gaps   simulation    CRPS   among them   claimed   "
+          "car ahead   claimed")
+    for label, part in (*((f"{first} to {last} laps after the forecast", [x for x in stops if first <= x["laps"] <= last])
+                          for first, last in ((1, 3), (4, 6), (7, 10))), ("all", stops),
+                        ("a safety car or VSC has come out since", [x for x in stops if x["surprise"]]),
+                        ("the others", [x for x in stops if not x["surprise"]])):
+        place = np.array([x["place"] for x in part])
+        before = [np.concatenate([[0], np.cumsum(x["chances"])]) for x in part]  # each place, from 0
+        middle, first, last = (np.array([np.flatnonzero(v[:-1] < share).max() for v in before]) for share in (0.5, 0.1 + 1e-9, 0.9))
+        claimed = np.mean([v[b + 1] - v[a] for v, a, b in zip(before, first, last)])
+        print(f"   {label:38} {len(part):7} {np.abs([x['by_gaps'] - x['place'] for x in part]).mean():13.2f} "
+              f"{np.abs(middle - place).mean():12.2f} {np.mean([crps(x['chances'], x['place']) for x in part]):7.2f} "
+              f"{((first <= place) & (place <= last)).mean():12.0%} {claimed:9.0%} "
+              f"{np.mean([x['ahead'] == x['really_ahead'] for x in part]):11.0%} {np.mean([x['share'] for x in part]):9.0%}")
 
 
 def report_wear(names, constants):
@@ -315,8 +356,9 @@ def main():
     args = parser.parse_args()
     constants = {name: eval(value) for name, value in (item.split("=", 1) for item in args.set)}  # noqa: S307
     _override(constants)
-    rows, claims = cases(args.years, constants, args.races, args.advice)
+    rows, claims, stops = cases(args.years, constants, args.races, args.advice)
     report(rows, [row for name in names_of((2023, 2023)) for row in outcomes(name)])
+    report_rejoin(stops)
     report_neighbours(names_of(args.years), constants)
     report_wear(names_of(args.years), constants)
     if claims:

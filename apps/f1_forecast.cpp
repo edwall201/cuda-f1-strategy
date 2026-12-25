@@ -1,16 +1,19 @@
 // Forecasts for calibrate/validate.py: simulates each race file from each lap in it, with every car on its own plan.
 //
-//   f1_forecast [--races N] [--plans | --advice | --replay R] FILE...
+//   f1_forecast [--races N] [--plans | --advice | --rejoin | --replay R] FILE...
 //
 // Prints one line per file, lap and car: file, lap, car, and the chance of each finishing position from 1 on. With
 // --plans, only the best plans: file, lap, car, number of stops, the time that the plan takes, and lap and compound of
 // each stop. With --advice, what to do with the cars in places 1, 3, 6 and 10: file, lap, car, lap of the next stop (0:
-// none), and for each case of the tyre wear in the file, 1 if the advice holds there and 0 if not. With --replay, race
-// number R lap by lap: lap, phase, car, time in ms, compound, and 1 for a stop.
+// none), and for each case of the tyre wear in the file, 1 if the advice holds there and 0 if not. With --rejoin, where the
+// cars come out that did stop on one of the next 10 laps: file, lap, car, lap of its stop, the place (from 0) by the gaps of
+// now and the usual loss, the car that is most often ahead and how often, and the chance of each place from 1 on. With
+// --replay, race number R lap by lap: lap, phase, car, time in ms, compound, and 1 for a stop.
 
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -18,6 +21,7 @@
 #include "f1/choice.h"
 #include "f1/engine.h"
 #include "f1/race_file.h"
+#include "f1/stats.h"
 
 namespace {
 
@@ -72,6 +76,33 @@ void print_advice(const std::string& path, int lap, const f1::Snapshot& s, long 
     }
 }
 
+void print_rejoin(const std::string& path, int lap, const f1::RaceFile& file, const f1::Snapshot& s) {
+    const f1::Race& race = s.race;
+    const int usual_loss = race.pit_loss_ms[race.neutral_phase] +
+                           std::accumulate(std::begin(race.pit_delay_ms), std::end(race.pit_delay_ms), 0) / 256;
+    for (const f1::Raced& raced : file.raced) {
+        const int car = s.car(raced.code);
+        const auto stop = std::find_if(raced.stops.begin(), raced.stops.end(), [&](const f1::Stop& x) { return x.lap > lap; });
+        if (car < 0 || race.cars[car].out || stop == raced.stops.end() || stop->compound < 0 ||
+            stop->lap > std::min(lap + 10, race.laps - 1)) {
+            continue;
+        }
+        int now = 0;
+        for (int c = 0; c < race.num_cars; ++c) {
+            now += c != car && !race.cars[c].out && race.cars[c].gap_ms < race.cars[car].gap_ms + usual_loss;
+        }
+        const f1::Rejoin there = f1::rejoin(race, car, stop->compound).at(static_cast<std::size_t>(stop->lap - lap - 1));
+        const f1::RejoinSummary most = f1::summary(there);
+        std::printf("%s,%d,%s,%d,%d,%s,%.4f", path.c_str(), lap, raced.code.c_str(), stop->lap, now,
+                    most.ahead < 0 ? "nobody" : s.codes[static_cast<std::size_t>(most.ahead)].c_str(), most.share);
+        const long long races = std::accumulate(there.place.begin(), there.place.end(), 0LL);
+        for (const long long count : there.place) {
+            std::printf(",%.5f", static_cast<double>(count) / static_cast<double>(std::max(races, 1LL)));
+        }
+        std::printf("\n");
+    }
+}
+
 void print_replay(const f1::Snapshot& s, long long race_index) {
     f1::Query q;
     q.race = s.race;
@@ -97,6 +128,7 @@ int main(int argc, char** argv) {
     long long races = 10000;
     bool plans = false;
     bool advice = false;
+    bool rejoin = false;
     long long replay = -1;
     std::vector<std::string> paths;
     for (int i = 1; i < argc; ++i) {
@@ -107,6 +139,8 @@ int main(int argc, char** argv) {
             plans = true;
         } else if (arg == "--advice") {
             advice = true;
+        } else if (arg == "--rejoin") {
+            rejoin = true;
         } else if (arg == "--replay" && i + 1 < argc) {
             replay = static_cast<long long>(parse_seed(argv[++i]));
         } else {
@@ -114,7 +148,7 @@ int main(int argc, char** argv) {
         }
     }
     if (paths.empty()) {
-        fail("usage: f1_forecast [--races N] [--plans | --advice | --replay R] FILE...");
+        fail("usage: f1_forecast [--races N] [--plans | --advice | --rejoin | --replay R] FILE...");
     }
     try {
         for (const std::string& path : paths) {
@@ -127,6 +161,10 @@ int main(int argc, char** argv) {
                 }
                 if (advice) {
                     print_advice(path, lap, s, races);
+                    continue;
+                }
+                if (rejoin) {
+                    print_rejoin(path, lap, file, s);
                     continue;
                 }
                 if (replay >= 0) {

@@ -164,7 +164,7 @@ output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-num
 #verdict { font-size: 28px; line-height: 1.2; letter-spacing: -.018em; margin-bottom: 2px; }
 #why { text-wrap: pretty; min-height: 2lh; }  /* what follows should not move with every answer */
 #progress { text-align: right; min-height: 2lh; }
-.sure.stale { transition: opacity .2s .1s; }  /* later, or it would flicker */
+.sure.stale, #choice-rejoin.stale { transition: opacity .2s .1s; }  /* later, or it would flicker */
 .sure h3 { font-size: 15px; margin-top: 12px; }
 #sure-text { list-style: none; min-height: 2lh; }
 #sure-text .key { width: 12px; margin-right: 7px; vertical-align: -1px; }
@@ -350,6 +350,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
     <section class="card" id="choice">
       <h2 id="choice-title"></h2>
       <p class="note" id="choice-then"></p>
+      <p class="note" id="choice-rejoin">&nbsp;</p>
       <p><span class="hero" id="hero"></span> <span class="unit" id="hero-unit"></span></p>
       <p id="hero-gain"></p>
       <dl class="tiles" id="tiles"></dl>
@@ -395,7 +396,8 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
     <p>Each race runs lap by lap to the finish: tyre wear, slow stops, passes that fail, safety cars, retirements and rivals who react.
       How many stops follow the next one is tried out first, for each lap: none, one or two, whichever is best for what counts.
       All stop laps face the same luck, so a small difference between them shows after few races. “±” is two standard errors
-      of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.</p>
+      of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.
+      Where a car comes out is its place one lap after the stop, without the best and the worst tenth of the races.</p>
     <p>What it knows least is how fast the tyres will wear. So it asks the same question again for 20 equally likely cases
       of the wear, by how far the estimates were off in earlier races. The advice holds where it costs less than one percentage
       point, or a tenth of a place, against the best lap.</p>
@@ -434,6 +436,7 @@ let state, stateKey;        // the cars, and for which question
 let total, totalKey;        // the sums over the races so far
 let shown;                  // what the charts show: {state, total, question, latency}
 let others = {};            // the sums for each case of the tyre wear, and for which question: {key, sums}
+let rejoins = {};           // where the car comes out after a stop on each lap, and for which question: {key, stops}
 let refused;                // a question that has no answer
 let comparing = false;
 let changedAt = 0;          // the last move of a control
@@ -528,6 +531,8 @@ async function step() {
     total = null;
     totalKey = key;
   }
+  // While a slider moves, the next answer should not have to wait for this.
+  if (total && (finished(total) || performance.now() - changedAt > 100) && await askRejoins(question)) return true;
   if (total && (total.races >= CASE_RACES || total.ms >= SOON_MS) && await askOthers(question)) return true;
   if (total && finished(total)) return false;
 
@@ -568,6 +573,16 @@ async function askOthers(question) {
   lately[engine] = answer.races * answer.plans.length / answer.ms;
   sums[i] = add(sums[i], answer);
   if (sums.every(enough)) redraw();
+  return true;
+}
+
+// Where the car comes out does not depend on what counts, and always comes from the same engine. False: it is known already.
+const rejoinsKey = question => JSON.stringify({...question, goal: null, engine: null});
+async function askRejoins(question) {
+  const key = rejoinsKey(question), {goal, engine, ...stop} = question;
+  if (rejoins.key === key) return false;
+  rejoins = {key, stops: (await get('/api/rejoin', stop)).stops};
+  redraw();
   return true;
 }
 const leastFor = name => setup.engines.find(engine => engine.name === name).gpu ? LEAST.gpu : LEAST.cpu;
@@ -699,6 +714,26 @@ function surety(v) {
     return {ms, wear: 100 * old.wear_cases_ms[i] / Math.max(old.expected_wear_ms, 1), best, lap: other, mine, holds: Math.abs(best - mine) < (goal === 'place' ? 0.1 : 1),
             instead: lap === Infinity ? 'a stop' : other === Infinity ? 'staying out to the end' : other < lap ? 'an earlier stop' : 'a later stop'};
   }).sort((a, b) => a.wear - b.wear);
+}
+
+// Where the car comes out after a stop on this lap: the places without the best and the worst tenth of the races, and the car
+// that is most often ahead, or none if it mostly leads. null: that is not known yet.
+function rejoin(lap) {
+  const stop = rejoins.key === rejoinsKey(shown.question) && rejoins.stops.find(stop => stop.lap === lap);
+  if (!stop) return null;
+  const races = stop.place.reduce((sum, times) => sum + times, 0), [ahead, most] =
+    Object.entries(stop.behind).reduce((a, b) => b[1] > a[1] ? b : a, ['', stop.place[0]]);
+  let before = 0, first = 0, last = 0;
+  stop.place.forEach((times, p) => {
+    if (10 * before <= races) first = p + 1;
+    if (10 * before < 9 * races) last = p + 1;
+    before += times;
+  });
+  return {first, last, ahead, percent: races && Math.round(100 * most / races)};
+}
+function rejoinWords({first, last, ahead, percent}) {
+  const how = percent >= 50 ? ', mostly' : percent >= 25 ? ', often' : '';  // below that, it could be any of many
+  return `comes out ${ordinal(first)}${last > first ? ` to ${ordinal(last)}` : ''}${how && `${how} ${ahead ? `behind ${ahead}` : 'in front'}`}`;
 }
 
 const tyresOn = v => v.state.cars.find(car => car.code === v.code).compound;
@@ -834,7 +869,7 @@ let curve;  // how the last curve was drawn: its scales, for the pointer
 
 function drawCurve(v) {
   const {goal, plans, all, best, k} = v, box = $('curve'), width = widths.curve;
-  const height = Math.round(Math.min(Math.max(0.78 * width, 250), 380));  // about as high as the card beside it
+  const height = Math.round(Math.min(Math.max(0.78 * width, 250), 400));  // about as high as the card beside it
 
   // Laps are evenly spaced; "never" stands apart from them.
   const laps = plans.map(lapOf), firstLap = laps[0], lastLap = laps.findLast(lap => lap < Infinity) ?? firstLap;
@@ -951,6 +986,9 @@ function drawChoice(v) {
   say($('choice-title'), stopName(v, k));
   const [first, ...later] = plans[k].stops;
   $('choice-then').replaceChildren(...(first ? ['on ', tyre(first[1]), ...(later.length ? [', then ', ...stopList(later)] : ', then to the end')] : ['on the tyres it has now']));
+  const out = first && rejoin(first[0]);
+  $('choice-rejoin').classList.toggle('stale', out === null);  // on its way
+  if (out !== null) say($('choice-rejoin'), out ? rejoinWords(out) : '\u00a0');
   say($('hero'), text(goal, all[k].value));
   say($('hero-unit'), goals[goal].unit);
   const m = all[k];
@@ -1001,12 +1039,14 @@ function drawTables(v) {
   const cell = words => html('td', {class: 'n'}, words), head = (...words) => html('thead', {}, html('tr', {}, ...words.map((w, i) => html('th', {class: i ? 'n' : null}, w))));
   $('tables').replaceChildren(
     html('table', {},
-      head('Stop', 'Win', 'Podium', 'Top 10', 'Mean place', `Win, against ${shortName(v, 0)}`, 'Places gained', 'Later stops'),
-      html('tbody', {}, ...plans.map((plan, i) => html('tr', {class: i === k ? 'is-chosen' : null},
+      head('Stop', 'Win', 'Podium', 'Top 10', 'Mean place', `Win, against ${shortName(v, 0)}`, 'Places gained', 'Comes out', 'Behind', 'Later stops'),
+      html('tbody', {}, ...plans.map((plan, i) => ({plan, i, out: rejoin(lapOf(plan))})).map(({plan, i, out}) => html('tr', {class: i === k ? 'is-chosen' : null},
         html('td', {}, shortName(v, i) + (isNow(v, i) ? ` (lap ${lapOf(plan)})` : '')),
         ...names.map(goal => cell(goal === 'place' ? fixed(all[goal][i].value, 3) : `${fixed(all[goal][i].value, 2)}%`)),
         cell(i ? `${signed(all.win[i].gain, 2)} ± ${fixed(all.win[i].error, 2)}` : '–'),
         cell(i ? `${signed(all.place[i].gain, 3)} ± ${fixed(all.place[i].error, 3)}` : '–'),
+        cell(out ? `${out.first}${out.last > out.first ? `–${out.last}` : ''}` : '–'),
+        cell(out ? `${out.ahead || 'nobody'} ${out.percent}%` : '–'),
         html('td', {class: 'n stops'}, ...(plan.stops.length > 1 ? stopList(plan.stops.slice(1)) : ['–'])))))),
     html('p', {class: 'note'}, '\u00a0'),
     html('table', {},

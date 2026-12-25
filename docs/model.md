@@ -254,6 +254,31 @@ out, and whatever the model has wrong. Nearly a third is about who retires. Bett
 tyres could take away 16% at the very most, and really less, because a part of these is luck as well. The wear of the tyres
 counts the least here. It matters for the advice, because it says when to stop.
 
+### Where does the car come out?
+
+The page and `f1_strategy` also say where the car comes out after a stop: its place one lap later, when all that it has lost
+shows in the times, and the car that is most often ahead of it then. They name the places without the best and the worst
+tenth of the races. Only the races count in which the car does stop on that lap, not those in which a safety car brought the
+stop forward. 2,048 races of the reference engine are enough for this. As in v6, the laps before the stop are simulated only
+once for all laps on which it could be.
+
+In the same 56 races, cars stopped 928 times in the ten laps after one of the three moments. Where did they come out? The
+usual answer, as on television, adds the usual loss to the gaps of now:
+
+| Stops | Number | Error in places, by the gaps | Simulation | Among the places that it names |
+|---|---:|---:|---:|---:|
+| 1 to 3 laps after the forecast | 279 | 1.23 | **0.74** | 94% |
+| 4 to 6 laps | 300 | 2.82 | **1.39** | 80% |
+| 7 to 10 laps | 349 | 3.61 | **1.45** | 83% |
+| all | 928 | 2.64 | **1.22** | 85% |
+| *a safety car or VSC has come out since* | 181 | 5.03 | **2.59** | 49% |
+| *the others* | 747 | 2.06 | **0.88** | 94% |
+
+It claims 91%, because whole places hold a little more than the middle 80% of the races. What nobody knows beforehand is when
+a safety car comes out. A fifth of these stops were made because one just had, and those cars came out 2.3 places further
+ahead than expected. For the others the claim is right. So is the one about the car ahead: it was the one that the simulation
+had there most often in 43% of the cases, and 40% were claimed.
+
 ### And the decision itself?
 
 "What if the car had stopped earlier?" has no true answer to compare with. The closest thing in the data: two cars that run
@@ -305,6 +330,11 @@ This is only about the wear. Whether the rest of the model is right, the tables 
 - Simulated races have more passes than real ones: 1.22 ± 0.12 times as many in 2023, from lap 8 on. About 40% of the
   extra ones are between cars whose laps differ by less than half a second, and about half between cars that are more than a
   second apart, which meet more often in the simulation.
+- Cars on new tyres pass more easily than the rule says, which only knows how much faster they are. On the first lap after
+  the out-lap, 44% of those within 2 s of the next car got past it, and the rule says 27%. On tyres that have done 15 laps or
+  more it is 5% and 6%. So a stop into traffic costs a little less than in the simulation. A rule with a bonus for new tyres
+  describes the passes better, but the final places only by 0.002 ± 0.001. If that one were right, the advice of the present
+  rule would lose 0.1 percentage points on average, and more than one point in 2 of 196 situations.
 - Forecasts are for a race that stays dry and is not stopped. Rain and red flags are not in the model.
 - Special tyre rules are not in the model either: two mandatory stops in Monaco 2025, and limits on the laps per set in
   Qatar 2023 and 2025.

@@ -66,7 +66,8 @@ const frame = page => page.evaluate(() => new Promise(done => requestAnimationFr
 async function settled(page) {
   await page.waitForFunction(() => shown && finished(shown.total) && stateKey === JSON.stringify(situation())
     && totalKey === JSON.stringify(shown.question) && shown.question.car === want.car && shown.question.engine === want.engine
-    && shown.question.goal === (want.goal ?? 'auto') && [null, shown.question.compound].includes(want.tyre));
+    && shown.question.goal === (want.goal ?? 'auto') && [null, shown.question.compound].includes(want.tyre)
+    && rejoins.key === rejoinsKey(shown.question));
   await frame(page);
   return page;
 }
@@ -85,12 +86,14 @@ const choose = (page, control, words) => page.locator(`#${control} label`, { has
 
 const ask = (...options) => execFileSync(program('f1_strategy'), ['--lap', '17', '--races', String(RACES), ...options], { encoding: 'utf8' });
 
-// [the lap, the numbers in the row, the stops that follow] for each lap of the stop: as printed, and as in the table.
+// [the lap, the numbers in the row, the stops that follow, where it comes out] for each lap of the stop: as printed, and as in
+// the table.
 const numbers = words => (words.match(/[+−-]?\d+(\.\d+)?/g) ?? []).map(n => Number(n.replace('−', '-')));
 const later = words => (words.match(/\d+ [SMH]\b/g) ?? []).join();
 const printed = answer => answer.split('\n').filter(line => /^(lap|never) /.test(line)).map(line => {
-  const [lap, win, podium, top10, place, gain, error, places, placesError] = numbers(line.replace(/^never/, 'lap 0'));
-  return [lap, [win, podium, top10, place, gain, 2 * error, places, 2 * placesError], later(line)];
+  const [all, places, ahead] = line.match(/ (\d+(?:-\d+)?) +(\w+ \d+%)/) ?? ['', '–', '–'];
+  const [lap, win, podium, top10, place, gain, error, gained, gainedError] = numbers(line.replace(all, '').replace(/^never/, 'lap 0'));
+  return [lap, [win, podium, top10, place, gain, 2 * error, gained, 2 * gainedError], later(line), `${places.replace('-', '–')} ${ahead}`];
 });
 async function table(page) {
   if (!await page.evaluate(() => document.getElementById('numbers').open)) await page.locator('#numbers summary').click();
@@ -98,7 +101,7 @@ async function table(page) {
   await frame(page);
   const rows = await page.locator('#tables table').first().locator('tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell =>
     cell.textContent.replace(/soft|medium|hard/g, '').replace(/\s+/g, ' '))));
-  return rows.map(([lap, ...cells]) => [numbers(lap)[0] ?? 0, numbers(cells.slice(0, -1).join(' ')), later(cells.at(-1))]);
+  return rows.map(([lap, ...cells]) => [numbers(lap)[0] ?? 0, numbers(cells.slice(0, -3).join(' ')), later(cells.at(-1)), cells.slice(-3, -1).join(' ')]);
 }
 
 async function saysWhatTheCommandLineSays() {
@@ -107,9 +110,9 @@ async function saysWhatTheCommandLineSays() {
     ['car=ALB&tyre=MEDIUM&track=vsc&goal=place', '--car ALB --tyre MEDIUM --vsc --goal place']]) {
     const page = await settled(await open(question)), rows = await table(page), lines = printed(ask(...options.split(' ')));
     const near = (a, b) => Math.abs(a - b) < (Math.abs(b) < 40 && String(a).length > 5 ? 0.011 : 0.016);
-    const wrong = lines.filter(([lap, values, stops], i) => {
-      const [itsLap, itsValues, itsStops] = rows[i] ?? [];
-      return itsLap !== lap || itsStops !== stops || itsValues.length !== (i ? 8 : 4) || !itsValues.every((v, k) => near(v, values[k]));
+    const wrong = lines.filter(([lap, values, stops, out], i) => {
+      const [itsLap, itsValues, itsStops, itsOut] = rows[i] ?? [];
+      return itsLap !== lap || itsStops !== stops || itsOut !== out || itsValues.length !== (i ? 8 : 4) || !itsValues.every((v, k) => near(v, values[k]));
     });
     expect(lines.length > 40 && rows.length === lines.length && wrong.length === 0, `as in f1_strategy ${options}`, `${rows.length} rows, ${lines.length} lines; ${JSON.stringify(wrong[0])}`);
     await page.close();
@@ -179,6 +182,59 @@ async function movesTheStop() {
   await page.keyboard.press('End');
   await frame(page);
   expect(await text(page, '#choice-title') === 'Stop on lap 65', 'as far as the last lap but one', await text(page, '#choice-title'));
+  await page.close();
+}
+
+async function saysWhereItComesOut() {
+  console.log('Where the car comes out');
+  const page = await open('car=HAM&tyre=HARD&stop=18'), asked = [];
+  page.on('request', request => { if (request.url().includes('/api/rejoin')) asked.push(request.url()); });
+  await settled(page);
+  const rows = await table(page), wrong = [], tops = new Set();
+  await page.locator('#stop').focus();
+  for (const [lap, , , out] of rows) {
+    const said = await page.locator('#choice-rejoin').evaluate(line => line.textContent);
+    const [places, ahead, share] = out.split(' '), nth = n => n + (['th', 'st', 'nd', 'rd'][n] ?? 'th');
+    const words = places === '–' ? '\u00a0' : `comes out ${places.split('–').map(nth).join(' to ')}`
+      + (parseInt(share) < 25 ? '' : `, ${parseInt(share) < 50 ? 'often' : 'mostly'} behind ${ahead}`);
+    if (said !== words) wrong.push(`${lap}: ${said}, not ${words}`);
+    tops.add(await page.locator('#hero').evaluate(hero => hero.getBoundingClientRect().top + scrollY));
+    await page.keyboard.press('ArrowRight');
+    await frame(page);
+  }
+  expect(rows.length === 49 && rows.at(-1)[0] === 0 && wrong.length === 0, 'the line follows the lap of the stop, and is as in the table', wrong.slice(0, 3).join('; '));
+  expect(tops.size === 1, 'without a stop, too, it keeps its place', [...tops].join());
+  const words = await page.evaluate(() => [[1, 1, '', 93], [1, 3, '', 40], [2, 2, 'VER', 50], [11, 13, 'ALO', 24]].map(([first, last, ahead, percent]) =>
+    rejoinWords({first, last, ahead, percent})));
+  expect(words.join('; ') === 'comes out 1st, mostly in front; comes out 1st to 3rd, often in front; comes out 2nd, mostly behind VER; comes out 11th to 13th',
+    'it has words for a car that leads, and for one that could be behind anybody', words.join('; '));
+
+  await page.keyboard.press('Home');
+  asked.length = 0;
+  await choose(page, 'goal', 'Podium');
+  await page.locator('input[value=cpu_omp]').check();
+  await settled(page);
+  expect(asked.length === 0, 'it does not depend on what counts, nor on the engine', asked.join());
+  let release;
+  const held = new Promise(done => { release = done; });
+  await page.route('**/api/rejoin*', async route => {
+    await held;
+    await route.continue();
+  });
+  await choose(page, 'tyre', 'Soft');
+  await page.waitForFunction(() => shown.question.compound === 'SOFT');
+  await frame(page);
+  expect(await page.locator('#choice-rejoin.stale').count() === 1, 'while it is not known for other tyres, the old line is pale');
+  release();
+  await settled(page);
+  expect(await page.locator('#choice-rejoin.stale').count() === 0 && asked.length === 1, 'until the new one is there', asked.join());
+
+  const kinds = [];
+  page.on('request', request => kinds.push(request.url().includes('case=') ? 'case' : request.url().match(/rejoin|run/)?.[0]));
+  await page.evaluate(() => { performance.now = () => changedAt; });  // as if the controls had just moved
+  await choose(page, 'tyre', 'Medium');
+  await settled(page);
+  expect(kinds.indexOf('rejoin') > kinds.lastIndexOf('run') && kinds.lastIndexOf('run') > 0, 'while the controls move, the answer comes first', kinds.join());
   await page.close();
 }
 
@@ -362,6 +418,7 @@ async function fitsTheWindow() {
 try {
   await saysWhatTheCommandLineSays();
   await movesTheStop();
+  await saysWhereItComesOut();
   await answersTheLastQuestion();
   await keepsStill();
   await getsTheSameFromEveryEngine();

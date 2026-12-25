@@ -16,6 +16,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "f1/choice.h"
@@ -344,18 +346,46 @@ struct LivePage::Impl {
         json.close(']');
     }
 
-    std::string run(const httplib::Request& request) {
-        Situation& s = situation(request);
-        Query q;
-        q.race = s.now.race;
-        q.focus = s.now.car(text_param(request, "car"));
-        if (q.focus < 0 || q.race.cars[q.focus].out) {
+    // Whose stop, and for which tyres.
+    static std::pair<int, int> stop_of(const httplib::Request& request, const Snapshot& now) {
+        const int car = now.car(text_param(request, "car"));
+        if (car < 0 || now.race.cars[car].out) {
             throw BadRequest(text_param(request, "car") + " is not in the race");
         }
         const int compound = parse_compound(text_param(request, "compound"));
         if (compound < 0) {
             throw BadRequest("compound must be SOFT, MEDIUM or HARD");
         }
+        return {car, compound};
+    }
+
+    std::string rejoin(const httplib::Request& request) {
+        const Snapshot& now = situation(request).now;
+        const auto [car, compound] = stop_of(request, now);
+        Json json;
+        json.open('{').key("stops").open('[');
+        for (const Rejoin& stop : f1::rejoin(now.race, car, compound)) {
+            json.open('{').field("lap", stop.lap).key("place").open('[');
+            for (const long long count : stop.place) {
+                json.value(count);
+            }
+            json.close(']').key("behind").open('{');
+            for (std::size_t c = 0; c < stop.behind.size(); ++c) {
+                if (stop.behind[c] > 0) {
+                    json.field(now.codes[c].c_str(), stop.behind[c]);
+                }
+            }
+            json.close('}').close('}');
+        }
+        return json.close(']').close('}').text();
+    }
+
+    std::string run(const httplib::Request& request) {
+        Situation& s = situation(request);
+        Query q;
+        q.race = s.now.race;
+        int compound = 0;
+        std::tie(q.focus, compound) = stop_of(request, s.now);
         const Engine* const engine = find_engine(text_param(request, "engine"));
         if (engine == nullptr) {
             throw BadRequest("no engine called " + text_param(request, "engine"));
@@ -471,6 +501,7 @@ LivePage::LivePage(const std::filesystem::path& page) : impl_(std::make_unique<I
     i.answer("/api/setup", [&i](const httplib::Request&) { return i.setup(); });
     i.answer("/api/state", [&i](const httplib::Request& request) { return i.state(request); });
     i.answer("/api/run", [&i](const httplib::Request& request) { return i.run(request); });
+    i.answer("/api/rejoin", [&i](const httplib::Request& request) { return i.rejoin(request); });
 }
 
 LivePage::~LivePage() = default;

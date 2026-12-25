@@ -92,4 +92,14 @@ std::vector<LapRecord> replay(const Query& query, int plan, long long race_index
 // How often each car comes in each position when all of them follow their own plans: [car][position from 0].
 std::vector<std::vector<long long>> forecast(const Race& race, long long races, uint64_t seed);
 
+// Where does a car come out if it stops on this lap? One lap after the stop, when all that it has lost shows in the times.
+// This counts the races in which it does stop on this lap. A safety car can bring the stop forward, and the car can retire.
+struct Rejoin {
+    int lap;
+    std::vector<long long> place;   // races in which it comes out in this place, from 0
+    std::vector<long long> behind;  // and in which this car is the next one ahead, by index
+};
+// For a stop on every lap from the next one to the last but one.
+std::vector<Rejoin> rejoin(const Race& race, int car, int compound, long long races = 2048, uint64_t seed = 1);
+
 }  // namespace f1

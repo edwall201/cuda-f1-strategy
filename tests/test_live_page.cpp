@@ -214,6 +214,33 @@ void runs_the_engines() {
     expect(ask(kSituation + "&goal=win" + all) == expected, "which leaves the race as it was untouched");
 }
 
+void tells_where_it_comes_out() {
+    std::printf("Where the car comes out\n");
+    Served s;
+    f1::Snapshot now = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    const auto as_told = [&](const std::string& question, const char* car, f1::Compound compound) {
+        const std::string told = s.get("/api/rejoin?" + question + "&car=" + car + "&compound=" + f1::to_string(compound)).body;
+        const std::vector<f1::Rejoin> stops = f1::rejoin(now.race, now.car(car), compound);
+        std::size_t at = 0;
+        bool same = stops.size() == 48;
+        for (const f1::Rejoin& stop : stops) {
+            same = same && numbers(told, "lap", at) == std::vector<long long>{stop.lap} && numbers(told, "place", at) == stop.place;
+            for (std::size_t c = 0; same && c < stop.behind.size(); ++c) {
+                same = stop.behind[c] == 0 || numbers(told, now.codes[c], at) == std::vector<long long>{stop.behind[c]};
+            }
+        }
+        return same && numbers(told, "lap", at).empty();
+    };
+    expect(as_told(kSituation, "NOR", f1::kHard) && as_told(kSituation, "HAM", f1::kSoft), "as the reference engine has it");
+    for (int& ms : now.race.tyre_wear_ms) {
+        ms = (3 * ms + 1) / 2;
+    }
+    f1::set_neutral(now.race, f1::kVsc, 0);
+    f1::prepare(now);
+    expect(as_told("race=2024_spain&lap=17&neutral=vsc&wear=150", "NOR", f1::kHard) && !as_told(kSituation, "NOR", f1::kHard),
+           "also under a VSC, on tyres that wear 1.5 times as fast");
+}
+
 void refuses_the_rest() {
     std::printf("What it refuses\n");
     Served s;
@@ -239,6 +266,8 @@ void refuses_the_rest() {
     refuses("an unknown compound", 400, win + "&car=NOR&compound=WET&engine=cpu_omp&races=1");
     refuses("an unknown goal", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1&goal=points");
     refuses("no goal", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1");
+    refuses("no compound", 400, "/api/rejoin?" + kSituation + "&car=NOR");
+    refuses("nobody", 400, "/api/rejoin?" + kSituation + "&car=&compound=HARD");
     refuses("other files", 404, "/CMakeLists.txt");
     refuses("other files by a path", 404, "/../CMakeLists.txt");
 }
@@ -246,5 +275,6 @@ void refuses_the_rest() {
 }  // namespace
 
 int main() {
-    return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, runs_the_engines, refuses_the_rest);
+    return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, runs_the_engines, tells_where_it_comes_out,
+                            refuses_the_rest);
 }

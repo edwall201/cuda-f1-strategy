@@ -10,6 +10,8 @@
 
 #include "f1/philox.h"
 #include "f1/planner.h"
+#include "f1/race_file.h"
+#include "f1/stats.h"
 #include "testing.h"
 
 using namespace testing;
@@ -611,6 +613,88 @@ void test_forecast() {
     expect(count == expected, "%d races of 8 cars, each on its own plan: the places are those of the replays", kRaces);
 }
 
+void test_rejoin() {
+    std::printf("Where a car comes out after a stop\n");
+    // A stop costs the leader 20 s. The second car is 8 s behind, and the third one 30 s, but it is 1 s per lap faster.
+    f1::Race race = quiet_race(3, 10, 30);
+    std::fill(std::begin(race.tyre_offset_ms), std::end(race.tyre_offset_ms), 0);
+    std::fill(std::begin(race.tyre_wear_ms), std::end(race.tyre_wear_ms), 0);
+    race.cars[1].gap_ms = 8000;
+    race.cars[2].gap_ms = 30500;
+    race.cars[2].pace_ms = -1000;
+    const std::vector<f1::Rejoin> quiet = f1::rejoin(race, 0, f1::kHard, 50);
+    bool right = quiet.size() == 19;
+    for (const f1::Rejoin& stop : quiet) {  // after a stop on lap 20, the third car has gained 11 s
+        const std::size_t ahead = stop.lap < 20 ? 1 : 2;
+        right = right && stop.lap == race.lap + 1 + static_cast<int>(&stop - quiet.data()) && stop.place[ahead] == 50 &&
+                stop.behind[ahead] == 50;
+    }
+    expect(right, "a leader who loses 20 s: 2nd after a stop on lap 11 to 19, and 3rd once a faster car is less than 20 s behind");
+    expect(f1::rejoin(quiet_race(3, 29, 30), 0, f1::kHard).empty(), "nowhere if there is no lap left for a stop");
+    const auto in_short = [](std::vector<long long> place, std::vector<long long> behind) {
+        const f1::RejoinSummary s = f1::summary({11, std::move(place), std::move(behind)});
+        return std::vector<int>{s.first + 1, s.last + 1, s.ahead, static_cast<int>(std::lround(100.0 * s.share))};
+    };
+    expect(in_short({0, 1, 8, 1}, {2, 0, 7, 1}) == std::vector<int>{3, 3, 2, 70} &&
+               in_short({0, 11, 78, 11}, {50, 0, 50, 0}) == std::vector<int>{2, 4, 0, 50} &&
+               in_short({5, 0, 4, 1}, {4, 0, 1, 0}) == std::vector<int>{1, 3, -1, 50} &&
+               in_short({5, 5}, {5, 0}) == std::vector<int>{1, 2, -1, 50} &&
+               in_short({0, 0, 0, 0}, {0, 0, 0, 0})[3] == 0,
+           "in short: the places without the best and the worst tenth of the races, and who is most often ahead");
+
+    for (const f1::Phase phase : {f1::kGreen, f1::kVsc, f1::kSafetyCar}) {
+        f1::Query q;
+        q.race = busy_race(12, 20, 44);
+        f1::set_neutral(q.race, phase, 0);
+        q.focus = 3;
+        q.race.cars[3].age = 2;  // so on the first laps, nothing brings its stop forward
+        q.plans = every_lap(q.race, f1::kSoft);
+        q.seed = 7;
+        constexpr int kRaces = 200;
+        const std::vector<f1::Rejoin> found = f1::rejoin(q.race, q.focus, f1::kSoft, kRaces, q.seed);
+        bool same = found.size() == q.plans.size();
+        int early = 0;
+        int retired = 0;
+        for (std::size_t k = 0; same && k < found.size(); ++k) {
+            std::vector<long long> place(12);
+            std::vector<long long> behind(12);
+            for (int r = 0; r < kRaces; ++r) {
+                const std::vector<f1::LapRecord> laps = f1::replay(q, static_cast<int>(k), r);
+                std::size_t stop = 0;
+                while (stop < laps.size() && !laps[stop].stopped[q.focus]) {
+                    ++stop;
+                }
+                if (stop < k) {
+                    ++early;
+                    continue;
+                }
+                const int(&time)[f1::kMaxCars] = laps[k + 1].time;
+                if (time[q.focus] >= f1::kOutTime) {
+                    ++retired;
+                    continue;
+                }
+                std::size_t ahead = 0;
+                int next = -1;
+                for (int c = 0; c < 12; ++c) {
+                    if (std::make_pair(time[c], c) < std::make_pair(time[q.focus], q.focus)) {
+                        ++ahead;
+                        next = next < 0 || std::make_pair(time[next], next) < std::make_pair(time[c], c) ? c : next;
+                    }
+                }
+                ++place[ahead];
+                if (next >= 0) {
+                    ++behind[static_cast<std::size_t>(next)];
+                }
+            }
+            same = found[k].lap == q.plans[k].stops[0].lap && found[k].place == place && found[k].behind == behind;
+        }
+        expect(same && early > 0 && retired > 0,
+               "from %s on: as in %d replays of each of %zu stops, without the %d that a safety car brings forward and the %d "
+               "in which the car retires",
+               f1::to_string(phase), kRaces, found.size(), early, retired);
+    }
+}
+
 void test_wrong_queries() {
     std::printf("Queries that no engine accepts\n");
     const auto rejected = [](const std::function<void(f1::Query&)>& change) {
@@ -708,5 +792,5 @@ void test_same_luck() {
 int main() {
     return run_all(test_generator, test_lap_times, test_traffic, test_wake, test_passes, test_safety_car, test_neutral_left,
                    test_cheap_stops, test_plans, test_cover, test_chances, test_duel, test_planner, test_forecast,
-                   test_wrong_queries, test_same_luck);
+                   test_rejoin, test_wrong_queries, test_same_luck);
 }
