@@ -12,6 +12,8 @@
 //                        of the wear instead of the expected one
 //   GET /api/rejoin      the same up to the goal
 //                        in which places it comes out after such a stop, and behind which cars, by the number of races
+//   GET /api/judge       the same, but for a goal other than auto, and &stop=28&tyres=HARD, or &stop=0 for no stop
+//                        what that stop is worth, and which plan is the best one: see f1::judge()
 #pragma once
 
 #include <filesystem>

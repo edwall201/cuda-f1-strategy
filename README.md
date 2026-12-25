@@ -86,9 +86,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 451 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 403. Nine do not change any result, three only make the choice of the plans take longer, one makes the
-chosen plans look slightly better, and 35 led to better tests.
+**Mistakes on purpose.** 479 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 424. Nine do not change any result, four only cost time, one makes the chosen plans look slightly
+better, and 41 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -125,9 +125,9 @@ often for the wear that the race showed in the end. For 672 pieces of advice in 
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 316 | 44% | 41 ± 4% |
-| 15 to 18 | 117 | 82% | 79 ± 5% |
-| 19 or 20 | 239 | 99% | 97 ± 1% |
+| fewer than 15 of the 20 cases | 313 | 44% | 42 ± 4% |
+| 15 to 18 | 117 | 81% | 79 ± 5% |
+| 19 or 20 | 242 | 99% | 97 ± 2% |
 
 ## What it leaves out
 
@@ -148,7 +148,7 @@ build\f1_server.exe                                           # the page: open h
 
 On the page you can drag the lap of the stop, change the driver, the tyres and their wear, send out a safety car, and switch
 between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show [whether it
-depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take about ten seconds. The card on the
+depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take a few seconds. The card on the
 right says where the car comes out after the stop, behind whom if that is clear enough, and what the same stop would give on
 other tyres. The server listens on this computer only.
 

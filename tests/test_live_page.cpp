@@ -257,6 +257,35 @@ void tells_where_it_comes_out() {
            "also under a VSC, on tyres that wear 1.5 times as fast");
 }
 
+void judges_a_stop() {
+    std::printf("What a single stop is worth\n");
+    Served s;
+    f1::Snapshot now = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    std::copy(now.wear_cases[2].begin(), now.wear_cases[2].end(), now.race.tyre_wear_ms);
+    f1::prepare(now);
+    const auto as_told = [&](const char* code, f1::Goal goal, int compound, const f1::Stop& stop, const std::string& words) {
+        const std::string tyres = compound < 0 ? "auto" : f1::to_string(static_cast<f1::Compound>(compound));
+        const std::string told = s.get("/api/judge?" + kSituation + "&case=3&car=" + code + "&compound=" + tyres +
+                                       "&goal=" + f1::to_string(goal) + words).body;
+        const f1::Judgement j = f1::judge(now, now.car(code), compound, goal, stop);
+        std::string plan;
+        for (const f1::Stop& x : j.best_plan.stops) {
+            if (x.lap != f1::kNoStop) {
+                plan += (plan.empty() ? "[" : ",[") + std::to_string(x.lap) + ",\"" +
+                        f1::to_string(static_cast<f1::Compound>(x.compound)) + "\"]";
+            }
+        }
+        char expected[200];
+        std::snprintf(expected, sizeof expected, "{\"plan\":[%s],\"best\":%.6g,\"same_lap\":%.6g,\"stop\":%.6g}", plan.c_str(),
+                      j.best, j.same_lap, j.stop);
+        return told == expected && j.best > j.stop;
+    };
+    expect(as_told("NOR", f1::kPodium, f1::kBestTyres, {40, f1::kMedium}, "&stop=40&tyres=MEDIUM"),
+           "a stop of Norris on lap 40 for mediums, if the tyres wear as in the third case");
+    expect(as_told("NOR", f1::kPlace, f1::kHard, {19, f1::kHard}, "&stop=19&tyres=HARD"), "or one for hards, against hards only");
+    expect(as_told("VER", f1::kWin, f1::kBestTyres, {}, "&stop=0"), "or no stop at all");
+}
+
 void refuses_the_rest() {
     std::printf("What it refuses\n");
     Served s;
@@ -274,6 +303,10 @@ void refuses_the_rest() {
     refuses("a lap that is no number", 400, "/api/state?race=2024_spain&lap=17x&neutral=sc&wear=100");
     refuses("another kind of safety car", 400, "/api/state?race=2024_spain&lap=17&neutral=red&wear=100");
     refuses("a case of the wear that the file does not have", 400, "/api/state?" + kSituation + "&case=21");
+    const std::string judge = "/api/judge?" + kSituation + "&car=NOR&compound=auto";
+    refuses("a stop on a lap that is over", 400, judge + "&goal=win&stop=17&tyres=HARD");
+    refuses("a stop for tyres that nobody has", 400, judge + "&goal=win&stop=30&tyres=WOOD");
+    refuses("to judge a stop without a goal", 400, judge + "&goal=auto&stop=30&tyres=HARD");
     refuses("a missing parameter", 400, "/api/state?race=2024_spain&lap=17&neutral=sc");
     refuses("no races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=0");
     refuses("too many races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=1048577");
@@ -292,5 +325,5 @@ void refuses_the_rest() {
 
 int main() {
     return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, runs_the_engines, tells_where_it_comes_out,
-                            refuses_the_rest);
+                            judges_a_stop, refuses_the_rest);
 }

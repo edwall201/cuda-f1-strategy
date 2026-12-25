@@ -70,7 +70,7 @@ void print_advice(const std::string& path, int lap, const f1::Snapshot& s, long 
         const f1::Stop stop = q.plans[f1::advised(f1::engines().back().run(q).plans, races, chosen.goal)].stops[0];
         std::printf("%s,%d,%s,%d", path.c_str(), lap, s.codes[static_cast<std::size_t>(q.focus)].c_str(),
                     stop.lap == f1::kNoStop ? 0 : stop.lap);
-        for (const bool held : f1::holds(s, q.focus, f1::kBestTyres, chosen.goal, stop, races)) {
+        for (const bool held : f1::holds(s, q.focus, f1::kBestTyres, chosen.goal, stop)) {
             std::printf(",%d", held);
         }
         std::printf("\n");

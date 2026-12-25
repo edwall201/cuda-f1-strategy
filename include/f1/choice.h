@@ -38,9 +38,20 @@ Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal);
 // percentage point, or 0.05 places.
 std::size_t advised(const std::vector<Tally>& plans, long long races, Goal goal);
 
-// The tyre wear is an estimate. Would this stop (on lap kNoStop: none) still be right if the tyres wore differently? For each
-// of s.wear_cases: whether it costs less than a percentage point, or a tenth of a place, against the best stop. That one is
-// for this compound, or with kBestTyres for any.
-std::vector<bool> holds(const Snapshot& s, int car, int compound, Goal goal, const Stop& stop, long long races);
+// What a stop is worth, and what else there is, all as score() has it.
+struct Judgement {
+    Plan best_plan;  // for the compound that was asked for, or with kBestTyres for any
+    double best = 0.0;
+    double same_lap = 0.0;  // the best that a stop on the same lap gives
+    double stop = 0.0;  // the stop itself, with the best ones after it
+};
+
+// Judges one stop (on lap kNoStop: none) for a goal other than kWithinReach. That takes far fewer races than the chances for
+// every lap: a plan that falls behind gets no more of them. Throws std::invalid_argument if there is no such stop.
+Judgement judge(const Snapshot& s, int car, int compound, Goal goal, const Stop& stop);
+
+// The tyre wear is an estimate. Would this stop still be right if the tyres wore differently? For each of s.wear_cases:
+// whether it costs less than a percentage point, or a tenth of a place, against the best plan.
+std::vector<bool> holds(const Snapshot& s, int car, int compound, Goal goal, const Stop& stop);
 
 }  // namespace f1

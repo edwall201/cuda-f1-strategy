@@ -4,7 +4,8 @@
 //   npm ci --prefix tests/browser                       once: gets playwright-core, which drives an installed browser
 //   node tests/browser/test_page.mjs build [chrome]     the folder of the programs, and the browser: Edge on Windows
 //
-// It asks only about the race that is in the repository, and the page stops after a few races here. So it needs no GPU.
+// It asks only about the race that is in the repository, and the page stops after a few races here, however long they take. So
+// it needs no GPU.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -16,7 +17,7 @@ const windows = process.platform === 'win32';
 const [folder = 'build', channel = windows ? 'msedge' : 'chrome'] = process.argv.slice(2);
 const program = name => path.resolve(folder, windows ? `${name}.exe` : name);
 const RACES = 4096;  // for each lap of the stop
-const PATIENCE = 120000;  // ms for an answer: a small computer without a GPU needs a quarter of it for the 20 cases of the wear
+const PATIENCE = 120000;  // ms for an answer: a small computer without a GPU needs a quarter of it until the page has nothing left to do
 
 let passed = 0, failed = 0;
 function expect(ok, what, seen = '') {
@@ -53,7 +54,7 @@ async function open(question, { at = address, ...options } = {}) {
   }
   await page.route(at, async route => {
     const answer = await route.fetch(), text = await answer.text();
-    const body = text.replace(/const ((?:MOST|CASE)_RACES) = [^;]+/g, `let $1 = ${RACES}`);
+    const body = text.replace(/const ((?:MOST|SIDE)_RACES) = [^;]+/g, `let $1 = ${RACES}`).replace(/const MOST_MS = [^;]+/, 'const MOST_MS = Infinity');
     await route.fulfill({ response: answer, body });
   });
   await page.goto(`${at}#race=2024_spain&lap=17&${question}`);
@@ -172,20 +173,37 @@ async function saysWhatTheCommandLineSays() {
     'and it has words for no stop at all', `${verdict} ${why}`);
   await late.close();
 
-  const page = await judged(await open('car=NOR')), answer = ask('--car', 'NOR', '--wear');
-  const [, best, tyres, holds] = answer.match(/stop on lap (\d+) for (\w+)\. It holds in (\d+) of 20/);
-  expect(await text(page, '#verdict') === `Stay out until lap ${best}, then ${tyres}.`, 'the same advice', await text(page, '#verdict'));
-  const dots = await page.locator('#wears circle').evaluateAll(dots => dots.map(dot => dot.getAttribute('fill') === 'var(--chosen)'));
-  expect(dots.length === 20 && dots.filter(Boolean).length === Number(holds) && (await text(page, '#sure-text')).includes(`holds in ${holds} of 20`),
-    'which holds for the wear in as many of the 20 cases', `${dots.filter(Boolean).length} of ${dots.length}, not ${holds}: ${await text(page, '#sure-text')}`);
-  const instead = await page.evaluate(() => {  // five cases in which every stop wins half of the races, but one of them more
-    const {advice, plans: {length, [advice]: {stops: [[lap, tyres]]}}} = view();
-    const sum = (best, stops) => ({races: 1000, ms: Infinity, plans: shown.total.plans.map((plan, k) => ({
-      stops: k === best && stops || plan.stops, finish: plan.finish.map((_, p) => p ? 0 : k === best ? 600 : 500)}))});
-    others.sums = [[advice], [advice, [[lap, 'SOFT']]], [advice - 3], [advice + 3], [length - 1, []]].map(best => ({auto: sum(...best), [tyres]: sum()}));
+  const compared = async (question, options) => {
+    const page = await judged(await open(question)), verdict = await text(page, '#verdict'), sure = await text(page, '#sure-text');
+    const [, lap, tyres, holds] = ask(...options.split(' ')).match(/stop on lap (\d+) for (\w+)\. It holds in (\d+) of 20/);
+    const dots = await page.locator('#wears circle').evaluateAll(dots => dots.filter(dot => dot.getAttribute('fill') === 'var(--chosen)').length);
+    expect(verdict === `Stay out until lap ${lap}, then ${tyres}.`, `the same advice as from f1_strategy ${options}`, verdict);
+    expect(dots === Number(holds) && sure.includes(`holds in ${holds} of 20`), `which holds for the wear in ${holds} of the 20 cases, too`, `${dots}: ${sure}`);
+    return [page, lap];
+  };
+  const [places] = await compared('car=ALB&goal=place', '--car ALB --goal place --wear');
+  await places.close();
+  const [page, best] = await compared('car=NOR', '--car NOR --wear');
+  const instead = await page.evaluate(() => {  // five cases in which one plan wins 60% of the races, and the others half of them
+    const {advice, plans: {[advice]: {stops: [[lap, tyres]]}}} = view(), is = (plan, same_lap, stop) => ({plan, best: 0.6, same_lap, stop});
+    others.cases = [is([[lap, tyres]], 0.6, 0.6), is([[lap, 'SOFT']], 0.6, 0.5), is([[lap - 3, tyres]], 0.5, 0.5), is([[lap + 3, tyres]], 0.5, 0.5), is([], 0.5, 0.5)];
     return surety(view()).map(c => c.holds ? 'nothing' : c.instead).sort().join(', ');
   });
   expect(instead === 'a later stop, an earlier stop, nothing, other tyres, staying out to the end', 'and it knows what is better in the others', instead);
+
+  const asked = [];
+  page.on('request', request => { if (request.url().includes('/api/judge')) asked.push(Object.fromEntries(new URL(request.url()).searchParams)); });
+  await page.locator('#wear').fill('60');
+  await judged(page);
+  const [stop, question] = await page.evaluate(() => [view().plans[view().advice].stops[0], {...shown.question, goal: shown.total.goal, wear: '100', engine: undefined}]);
+  const last = asked.slice(-20), wanted = i => JSON.stringify({...question, lap: '17', case: String(i + 1), stop: String(stop[0]), tyres: stop[1]});
+  expect(String(stop[0]) !== best && last.length === 20 && last.every((one, i) => JSON.stringify(one) === wanted(i)),
+    'it asks once for each case what the stop of the new advice is worth', `${stop}: ${JSON.stringify(last[0])}, not ${wanted(0)}`);
+  await page.locator('#car').selectOption('VER');
+  await page.locator('#wear').fill('40');
+  await judged(page);
+  expect(await text(page, '#verdict') === 'Stay out to the end.' && asked.slice(-20).every(({ car, stop, tyres }) => car === 'VER' && stop === '0' && !tyres),
+    'or what it is worth not to stop', `${await text(page, '#verdict')} ${JSON.stringify(asked.at(-1))}`);
   await page.close();
 }
 
@@ -324,14 +342,15 @@ async function comparesTheTyres() {
   release();
   await atRest(page);
   expect(/^other tyres: [MH] [\d.]+%$/.test(await line(page)) && await page.locator('#problem').isHidden(), 'and tyres that the rules do not allow are left out', await line(page));
-  const aside = asked.filter(question => question.get('engine') !== 'cpu_omp' && question.get('neutral') === 'sc' && !question.has('case'));
+  const aside = asked.filter(question => question.get('engine') !== 'cpu_omp' && question.get('neutral') === 'sc');
   expect(new Set(aside.map(question => question.get('compound'))).size === 3 && aside.every(question => question.get('wear') === '150' && question.get('goal') === 'win'),
     'the question is the same but for the tyres', aside.join('; '));
-  const keys = await page.evaluate(() => [tyresKey, othersKey, rejoinsKey].map(key => {
-    const {goal, ...question} = shown.question, now = key({...question, goal}, goal);
-    return [...Object.keys(question).filter(name => key({...question, goal, [name]: 'else'}, goal) !== now), ...(key({...question, goal: 'else'}, 'else') !== now ? ['goal'] : [])].join(' ');
+  const keys = await page.evaluate(() => [tyresKey, othersKey, rejoinsKey].map(make => {
+    const {goal, ...question} = shown.question, key = (question, goal, stops = [[20, 'HARD']]) => make({...question, goal}, goal, {stops}), now = key(question, goal);
+    return [...Object.keys(question).filter(name => key({...question, [name]: 'else'}, goal) !== now), ...(key(question, 'else') !== now ? ['goal'] : []),
+      ...([[[21, 'HARD']], [[20, 'SOFT']], []].every(stops => key(question, goal, stops) !== now) ? ['stop'] : [])].join(' ');
   }));
-  expect(keys.join('; ') === 'race lap neutral wear car goal; race lap neutral car compound goal; race lap neutral wear car compound goal',
+  expect(keys.join('; ') === 'race lap neutral wear car goal; race lap neutral car compound goal stop; race lap neutral wear car compound goal',
     'no answer on the side is kept for another question', keys.join('; '));
   const least = await page.evaluate(() => {  // as if hards had won far more of these races than of all
     const sum = share => ({races: 1000, ms: Infinity, plans: shown.total.plans.map(({stops, finish}) => ({stops, finish: finish.map((_, p) => p ? 0 : 1000 * share)}))});

@@ -236,7 +236,7 @@ int run(const Options& o) {
                 "that is most often ahead\n");
     if (o.wear) {
         const f1::Stop stop = q.plans[f1::advised(r.plans, o.races, chosen.goal)].stops[0];
-        const std::vector<bool> held = f1::holds(s, car, compound, chosen.goal, stop, o.races);
+        const std::vector<bool> held = f1::holds(s, car, compound, chosen.goal, stop);
         if (held.empty()) {
             fail("this race file has no other cases of the tyre wear (calibrate/fit.py writes them)");
         }

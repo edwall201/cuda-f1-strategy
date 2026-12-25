@@ -416,8 +416,8 @@ const MOST_MS = 15000;       // or this much work, for a slow engine
 const FIRST_MS = 8;          // the first answer should come within a frame,
 const NEXT_MS = 25;          // and a later one should not keep the next change waiting
 const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as long for fewer
-const CASE_RACES = 2 ** 16;  // for each question on the side and each lap of the stop, once the answer itself has as many,
-const CASE_MS = 400;         // or this much work,
+const SIDE_RACES = 2 ** 16;  // for other tyres and each lap of the stop, once the answer itself has as many,
+const SIDE_MS = 400;         // or this much work,
 const SOON_MS = 1000;        // once the answer itself has had this much
 
 const goals = {
@@ -436,7 +436,7 @@ let setup;                  // the engines and the races
 let state, stateKey;        // the cars, and for which question
 let total, totalKey;        // the sums over the races so far
 let shown;                  // what the charts show: {state, total, question, latency}
-let others = {};            // the sums for each case of the tyre wear, by the tyres, and for which question: {key, sums}
+let others = {};            // what the advice is worth in each case of the tyre wear, and for which question: {key, cases}
 let byTyre = {};            // the sums for each of the tyres, and for which question: {key, sums}
 let rejoins = {};           // where the car comes out after a stop on each lap, and for which question: {key, stops}
 let refused;                // a question that has no answer
@@ -535,7 +535,7 @@ async function step() {
   }
   // While a slider moves, the next answer should not have to wait for this.
   if (total && (finished(total) || performance.now() - changedAt > 100) && await askRejoins(question)) return true;
-  if (total && (total.races >= CASE_RACES || total.ms >= SOON_MS) && (await askTyres(question) || await askOthers(question))) return true;
+  if (total && (total.races >= SIDE_RACES || total.ms >= SOON_MS) && (await askOthers(question) || await askTyres(question))) return true;
   if (total && finished(total)) return askTyres(question, 4);  // more of them, for better numbers
 
   const done = total ? total.races : 0;
@@ -562,11 +562,11 @@ async function step() {
 
 // Some more races for a question on the side. All engines give the same answer, so the fastest one does it, whichever the user has
 // chosen.
-const enough = (sum, times = 1) => sum && (sum.races >= times * CASE_RACES || sum.ms >= times * CASE_MS);
+const enough = (sum, times = 1) => sum && (sum.races >= times * SIDE_RACES || sum.ms >= times * SIDE_MS);
 async function askMore(sum, question, times = 1) {
   const engine = setup.engines[setup.engines.length - 1].name, done = sum?.races ?? 0;
   const quick = (lately[engine] ?? 0) * NEXT_MS / total.plans.length;
-  const races = Math.min(Math.max(leastFor(engine), Math.round(quick / 256) * 256), times * CASE_RACES - done);
+  const races = Math.min(Math.max(leastFor(engine), Math.round(quick / 256) * 256), times * SIDE_RACES - done);
   const answer = await get('/api/run', {...question, goal: total.goal, engine, first: done, races});
   lately[engine] = answer.races * answer.plans.length / answer.ms;
   return add(sum, answer);
@@ -590,26 +590,18 @@ async function askTyres(question, times = 1) {
   return true;
 }
 
-// The same question for each case of the tyre wear that the file has. Does the next piece of that work; false: there is none.
-const othersKey = (question, goal) => JSON.stringify({...question, goal, wear: null, engine: null});
+// Is the advice still right in each case of the tyre wear that the file has? Does the next piece of that work; false: there is none.
+const othersKey = (question, goal, {stops: [stop]}) => JSON.stringify({...question, goal, stop, wear: null, engine: null});
 async function askOthers(question) {
-  const key = othersKey(question, total.goal);
-  if (others.key !== key) others = {key, sums: state.tyres[0].wear_cases_ms.map(() => ({}))};
-  const {advice} = view(), i = total.plans.length > 1 ? others.sums.findIndex(sums => missing(sums, advice)) : -1;
+  if (total.plans.length < 2) return false;
+  const {plans, advice} = view(), key = othersKey(question, total.goal, plans[advice]), [stop] = plans[advice].stops, {engine, ...rest} = question;
+  if (others.key !== key) others = {key, cases: state.tyres[0].wear_cases_ms.map(() => null)};
+  const {cases} = others, i = cases.indexOf(null);
   if (i < 0) return false;
-  const sums = others.sums[i], compound = missing(sums, advice);
-  sums[compound] = await askMore(sums[compound], {...question, compound, wear: 100, case: i + 1});
-  if (!others.sums.some(sums => missing(sums, advice))) redraw();
+  cases[i] = await get('/api/judge', {...rest, goal: total.goal, wear: 100, case: i + 1, ...(stop ? {stop: stop[0], tyres: stop[1]} : {stop: 0})});
+  if (!cases.includes(null)) redraw();
   return true;
 }
-// For which tyres a case still has to be asked, to know what the advice gives there: for those of the question, and if the
-// best ones on that lap are not those of the advice, for these too.
-function missing(sums, advice) {
-  const {compound} = shown.question, [stop] = shown.total.plans[advice].stops;
-  if (!enough(sums[compound])) return compound;
-  return stop && !enough(sums[stop[1]]) && onLap(sums[compound], stop[0]).stops[0]?.[1] !== stop[1] ? stop[1] : null;
-}
-const onLap = ({plans}, lap) => plans[nearest(plans, lap)];
 
 // Where the car comes out always comes from the same engine. False: it is known already.
 const rejoinsKey = question => JSON.stringify({...question, engine: null});
@@ -742,17 +734,14 @@ function conclusion(v) {
 // Does the advice hold if the tyres wear differently? For each case: which stop is best then, and what that of the advice gives.
 // It holds where it costs less than one percentage point, or a tenth of a place.
 function surety(v) {
-  const {question, total: {goal}, state: {tyres}} = shown, advice = v.plans[v.advice], lap = lapOf(advice);
-  if (others.key !== othersKey(question, goal) || !others.sums.length || others.sums.some(sums => missing(sums, v.advice))) return null;
+  const {goal, state: {tyres}} = v, advice = v.plans[v.advice], lap = lapOf(advice), {key, cases} = others;
+  if (key !== othersKey(shown.question, goal, advice) || !cases.length || cases.includes(null)) return null;
   const old = tyres.find(tyre => tyre.name === tyresOn(v));  // the wear of the tyres on the car decides more than that of the next
-  const better = (a, b) => (goal === 'place' ? a < b : a > b) ? a : b, close = (a, b) => Math.abs(a - b) < (goal === 'place' ? 0.1 : 1);
-  return others.sums.map((sums, i) => {
-    const all = sums[question.compound], values = all.plans.map(plan => worth(goal, plan, all.races)), there = nearest(all.plans, lap);
-    const same = all.plans[there].stops[0]?.[1] === advice.stops[0]?.[1], own = sums[advice.stops[0]?.[1]];
-    const mine = same ? values[there] : worth(goal, onLap(own, lap), own.races), best = [...values, mine].reduce(better);
-    const plan = best === mine ? advice : all.plans[values.indexOf(best)], other = lapOf(plan);
-    return {ms: tyres.map(tyre => tyre.wear_cases_ms[i]), wear: 100 * old.wear_cases_ms[i] / Math.max(old.expected_wear_ms, 1), best, plan, mine, holds: close(best, mine),
-            instead: close(best, values[there]) ? 'other tyres' : lap === Infinity ? 'a stop' : other === Infinity ? 'staying out to the end' : other < lap ? 'an earlier stop' : 'a later stop'};
+  const [value, close] = goal === 'place' ? [score => -score, 0.1] : [score => 100 * score, 1];
+  return cases.map((c, i) => {
+    const [best, there, mine] = [c.best, c.same_lap, c.stop].map(value), plan = c.best === c.stop ? advice : {stops: c.plan}, other = lapOf(plan);
+    return {ms: tyres.map(tyre => tyre.wear_cases_ms[i]), wear: 100 * old.wear_cases_ms[i] / Math.max(old.expected_wear_ms, 1), best, plan, mine, holds: Math.abs(best - mine) < close,
+            instead: Math.abs(best - there) < close ? 'other tyres' : lap === Infinity ? 'a stop' : other === Infinity ? 'staying out to the end' : other < lap ? 'an earlier stop' : 'a later stop'};
   }).sort((a, b) => a.wear - b.wear);
 }
 

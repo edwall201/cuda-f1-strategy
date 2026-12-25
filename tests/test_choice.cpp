@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <stdexcept>
 #include <vector>
 
 #include "f1/choice.h"
@@ -283,7 +284,7 @@ void test_other_wear() {
     s.race.cars[1].gap_ms = 10000;
     s.wear_cases = {{0, 0, 0}, {100, 100, 100}, {0, 0, 100}};
     f1::prepare(s);
-    const auto holds = [&](int car, int lap) { return f1::holds(s, car, f1::kHard, f1::kWin, {lap, f1::kHard}, 16); };
+    const auto holds = [&](int car, int lap) { return f1::holds(s, car, f1::kHard, f1::kWin, {lap, f1::kHard}); };
     const std::vector<bool> all = {true, true, true};
     expect(holds(0, 35) == std::vector<bool>{false, true, false} && holds(0, f1::kNoStop) == all,
            "the leader may only stop if the old tyres wear, too");
@@ -292,57 +293,139 @@ void test_other_wear() {
     s.race.cars[1].gap_ms = 30000;
     s.wear_cases = {{0, 0, 0}, {0, 0, 100}, {100, 100, 100}};
     f1::prepare(s);
-    const auto holds_for = [&](int tyres) { return f1::holds(s, 0, f1::kBestTyres, f1::kWin, {35, tyres}, 16); };
+    const auto holds_for = [&](int tyres) { return f1::holds(s, 0, f1::kBestTyres, f1::kWin, {35, tyres}); };
     expect(holds_for(f1::kMedium) == all && holds_for(f1::kHard) == std::vector<bool>{true, false, true},
            "with 30 s it may, but not for hards if only these wear");
     s.wear_cases.clear();
     expect(holds(0, 35).empty(), "a file without other cases");
+    const f1::Judgement lost = f1::judge(s, 1, f1::kBestTyres, f1::kWin, {35, f1::kMedium});
+    expect(lost.best == 0.0 && lost.stop == 0.0 && lost.best_plan.stops[0].lap == 35 &&
+               lost.best_plan.stops[0].compound == f1::kMedium,
+           "where nothing helps, no plan is better than the stop itself");
 
     const f1::Snapshot spain = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
     expect(spain.wear_cases.size() == 20, "the race file has 20 cases of the wear (calibrate/fit.py writes them)");
+}
+
+// What a single stop is worth, in every second case of the wear.
+void test_judge() {
+    std::printf("Spain 2024, what a single stop is worth\n");
+    const f1::Snapshot spain = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
     const int car = spain.car("NOR");
-    bool same = true;
-    int close = 0;
-    std::size_t first = 0;
     const struct {
         int compound;
         f1::Stop stop;
         f1::Goal goal;
-    } questions[] = {{f1::kHard, {18, f1::kHard}, f1::kWin},
-                     {f1::kHard, {18, f1::kHard}, f1::kPlace},
-                     {f1::kBestTyres, {27, f1::kHard}, f1::kWin},
-                     {f1::kBestTyres, {24, f1::kMedium}, f1::kPlace}};
-    for (const auto& [compound, stop, goal] : questions) {
-        s = spain;
-        s.wear_cases.clear();  // every fourth case, and other ones for each question: without a GPU, all of them take long
-        for (std::size_t i = first++; i < spain.wear_cases.size(); i += 4) {
-            s.wear_cases.push_back(spain.wear_cases[i]);
-        }
-        const std::vector<bool> held = f1::holds(s, car, compound, goal, stop, 1 << 12);
-        for (std::size_t i = 0; i < s.wear_cases.size(); ++i) {
-            f1::Snapshot other = s;
-            for (int c = 0; c < f1::kCompounds; ++c) {
-                other.race.tyre_wear_ms[c] = s.wear_cases[i][static_cast<std::size_t>(c)];
+    } questions[] = {{f1::kBestTyres, {28, f1::kHard}, f1::kWin},
+                     {f1::kHard, {18, f1::kHard}, f1::kWin},
+                     {f1::kHard, {19, f1::kHard}, f1::kPlace},
+                     {f1::kBestTyres, {23, f1::kMedium}, f1::kPodium}};
+    int exact = 0;
+    int close = 0;
+    int same_verdict = 0;
+    double most_lost = 0.0;  // by the plan that is called the best, in percentage points or tenths of a place
+    int cases = 0;
+    for (std::size_t i = 0; i < spain.wear_cases.size(); i += 2) {
+        const auto& [compound, stop, goal] = questions[cases++ % 4];
+        f1::Snapshot s = spain;
+        std::copy(spain.wear_cases[i].begin(), spain.wear_cases[i].end(), s.race.tyre_wear_ms);
+        f1::prepare(s);
+        const f1::Judgement j = f1::judge(s, car, compound, goal, stop);
+        const double unit = goal == f1::kPlace ? 0.1 : 0.01;
+        const double cost = (j.best - j.stop) / unit;
+
+        f1::Query q;
+        q.race = s.race;
+        q.focus = car;
+        const auto scores = [&](long long first, long long races) {
+            q.first_race = first;
+            q.races = races;
+            std::vector<double> out;
+            for (const f1::Tally& t : f1::engines().back().run(q).plans) {
+                out.push_back(f1::score(t, races, goal));
             }
-            f1::prepare(other);
-            f1::Query q;
-            q.race = other.race;
-            q.focus = car;
-            q.plans = f1::choose_plans(other, car, compound, goal).plans;
-            q.plans.push_back(f1::choose_plans(other, car, stop.compound, goal).plans[static_cast<std::size_t>(stop.lap - 18)]);
-            q.races = 1 << 12;
-            const f1::Result r = f1::engines().back().run(q);
-            double best = -1000.0;
-            for (const f1::Tally& t : r.plans) {
-                best = std::max(best, f1::score(t, q.races, goal));
+            return out;
+        };
+        const f1::Planner planner = s.planner();
+        const auto add = [&](int lap, int tyres, int later) {
+            const auto rest = planner.with_stops(later, lap, tyres, 0, tyres != s.race.cars[car].compound);
+            if (lap > s.race.lap && lap < s.race.laps && rest.cost < f1::Planner::kImpossible) {
+                f1::Plan plan;
+                plan.stops[0] = {lap, tyres};
+                std::copy_n(rest.plan.stops, later, plan.stops + 1);
+                q.plans.push_back(plan);
             }
-            const double cost = (best - f1::score(r.plans.back(), q.races, goal)) / (goal == f1::kPlace ? 0.1 : 0.01);
-            same = same && held[i] == (cost < 1.0);
-            close += cost > 0.5 && cost < 2.0;
+        };
+
+        // Its values are those of 21,504 races, or of 70,656 if the cost is close to the limit. A plan on a lap that was not
+        // among the first has 1,024 fewer.
+        q.plans = {j.best_plan};
+        for (int way = 0; way < f1::kCompounds * f1::kMaxStops; ++way) {
+            if (compound == f1::kBestTyres || way / f1::kMaxStops == compound) {
+                add(stop.lap, way / f1::kMaxStops, way % f1::kMaxStops);
+            }
         }
+        const auto of_races = [&](long long races) {
+            const std::vector<double> there = scores(1LL << 41, races);
+            double same_lap = there[1];
+            double same_stop = -1e9;
+            for (std::size_t k = 1; k < there.size(); ++k) {
+                same_lap = std::max(same_lap, there[k]);
+                same_stop = q.plans[k].stops[0].compound == stop.compound ? std::max(same_stop, there[k]) : same_stop;
+            }
+            return same_lap == j.same_lap && same_stop == j.stop &&
+                   (there[0] == j.best || scores((1LL << 41) + 1024, races - 1024)[0] == j.best);
+        };
+        const bool is_close = std::fabs(cost - 1.0) < 0.3;
+        close += is_close;
+        exact += of_races(70656) || (!is_close && of_races(21504));
+
+        // And there is no better plan: not on the laps around it nor on every third one, and not for other tyres. The three
+        // that look best after a few races get more of them.
+        const f1::Plan& best = j.best_plan;
+        const int later = static_cast<int>(std::count_if(best.stops + 1, best.stops + f1::kMaxStops,
+                                                         [](const f1::Stop& x) { return x.lap != f1::kNoStop; }));
+        q.plans = {best};
+        for (int lap = s.race.lap + 1; lap < s.race.laps; ++lap) {
+            if (lap % 3 == 0 || std::abs(lap - best.stops[0].lap) <= 2) {
+                add(lap, best.stops[0].compound, later);
+            }
+        }
+        for (int way = 0; way < f1::kCompounds * f1::kMaxStops; ++way) {
+            if (compound == f1::kBestTyres || way / f1::kMaxStops == compound) {
+                add(best.stops[0].lap, way / f1::kMaxStops, way % f1::kMaxStops);
+            }
+        }
+        std::vector<double> of_few = scores(0, 1 << 12);
+        std::vector<f1::Plan> rivals = {best};
+        while (rivals.size() < 4) {
+            const auto next = std::max_element(of_few.begin() + 1, of_few.end());
+            rivals.push_back(q.plans[static_cast<std::size_t>(next - of_few.begin())]);
+            *next = -1e9;
+        }
+        q.plans = rivals;
+        const std::vector<double> of_many = scores(1 << 12, 1 << 16);
+        most_lost = std::max(most_lost, (*std::max_element(of_many.begin(), of_many.end()) - of_many[0]) / unit);
+
+        f1::Snapshot only = spain;
+        only.wear_cases = {spain.wear_cases[i]};
+        same_verdict += f1::holds(only, car, compound, goal, stop) == std::vector<bool>{cost < 1.0};
     }
-    expect(same && close > 3, "Norris in Spain: it may cost a percentage point, or a tenth of a place (%d close cases)",
-           close);
+    expect(exact == cases && close > 0, "the values are those of 21,504 races, or of 70,656 where it is close (%d of %d, %d close)",
+           exact, cases, close);
+    expect(most_lost < 0.4, "no other plan is better than the best one (by %.2f points)", most_lost);
+    expect(same_verdict == cases, "a stop holds where it costs less than a point (%d of %d)", same_verdict, cases);
+
+    const auto refused = [&](int compound, const f1::Stop& stop) {
+        try {
+            f1::judge(spain, car, compound, f1::kWin, stop);
+            return false;
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+    };
+    expect(refused(f1::kBestTyres, {17, f1::kHard}) && refused(f1::kHard, {30, f1::kMedium}) && refused(f1::kBestTyres, {}),
+           "no stop on a lap that is over, for other tyres than those asked for, or against the rules");
 }
 
 void test_rules() {
@@ -484,6 +567,6 @@ void test_close_calls() {
 }  // namespace
 
 int main() {
-    return testing::run_all(test_score, test_traffic, test_tyres, test_wrong_planner, test_advice, test_other_wear, test_rules,
-                            test_real_race, test_real_tyres, test_close_calls);
+    return testing::run_all(test_score, test_traffic, test_tyres, test_wrong_planner, test_advice, test_other_wear, test_judge,
+                            test_rules, test_real_race, test_real_tyres, test_close_calls);
 }

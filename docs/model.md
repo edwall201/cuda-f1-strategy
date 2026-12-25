@@ -117,10 +117,18 @@ compounds together: some with more wear and some with less, and with the compoun
 errors are more common than in a normal distribution, so the cases are quantiles of Student's *t* with 5 degrees of
 freedom.
 
-The page and `f1_strategy --wear` simulate every lap again in each case, with the tyres and the number of later stops that are
-best there, and with rivals who know about the wear, too. The advice names a lap and a compound. It *holds* in a case if that
-stop costs less than one percentage point there against the best one, or 0.1 places. The page calls 19 or 20 of 20 "holds for
-any likely tyre wear" and warns when it is fewer than 15.
+The page and `f1_strategy --wear` look for the best stop again in each case, with any tyres and any number of later stops, and
+with rivals who know about the wear, too. The advice names a lap and a compound. It *holds* in a case if that stop costs less
+than one percentage point there against the best one, or 0.1 places. The page calls 19 or 20 of 20 "holds for any likely tyre
+wear" and warns when it is fewer than 15.
+
+For this, the chances of all the laps do not have to be known, only what is best. So a plan that falls behind gets no more
+races. The first 1,024 are for every third lap, as [below](#the-plans-that-are-compared), and the laps in between join with the
+ways on that are left there. Then come 4,096 more, 16,384 more and, if the cost is close to one point, another 49,152. After
+each round at most eight plans stay, and none that is more than two standard errors behind. The same goes for the plans with
+the stop of the advice, and for those with other tyres on that lap. A case takes a quarter of a million races in this way, and
+not 2.7 million. In 80 situations with 20 cases each, the verdict was wrong 12 times, against 10 times with all the races, and
+only where the cost was within half a point of the limit.
 
 Two simpler ideas did not work. With one factor for all compounds, the advice claimed to hold in 93% of the cases, and held
 in 75%. And the lap that is best on average over the 20 cases is no better than the one for the expected wear: against the
@@ -325,9 +333,9 @@ cases said:
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 316 | 44% | 41 ± 4% |
-| 15 to 18 | 117 | 82% | 79 ± 5% |
-| 19 or 20 | 239 | 99% | 97 ± 1% |
+| fewer than 15 of the 20 cases | 313 | 44% | 42 ± 4% |
+| 15 to 18 | 117 | 81% | 79 ± 5% |
+| 19 or 20 | 242 | 99% | 97 ± 2% |
 | all | 672 | 70% | 68 ± 3% |
 
 This is only about the wear. Whether the rest of the model is right, the tables above have to say.

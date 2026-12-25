@@ -352,21 +352,32 @@ struct LivePage::Impl {
         return car;
     }
 
-    // The plans to compare for this car.
-    static const Candidates& candidates(const httplib::Request& request, Situation& s, int car) {
+    // For which tyres.
+    static int compound_of(const httplib::Request& request) {
         const std::string tyres = text_param(request, "compound");
         const int compound = tyres == "auto" ? kBestTyres : parse_compound(tyres);
         if (compound < 0 && tyres != "auto") {
             throw BadRequest("compound must be SOFT, MEDIUM, HARD or auto");
         }
+        return compound;
+    }
+
+    static Goal goal_of(const httplib::Request& request) {
         const int goal = parse_goal(text_param(request, "goal"));
         if (goal < 0) {
             throw BadRequest("goal must be win, podium, top10, place or auto");
         }
+        return static_cast<Goal>(goal);
+    }
+
+    // The plans to compare for this car.
+    static const Candidates& candidates(const httplib::Request& request, Situation& s, int car) {
+        const int compound = compound_of(request);
+        const Goal goal = goal_of(request);
         const std::array<int, 3> asked = {car, compound, goal};
         auto known = s.plans.find(asked);
         if (known == s.plans.end()) {
-            known = s.plans.emplace(asked, choose_plans(s.now, car, compound, static_cast<Goal>(goal))).first;
+            known = s.plans.emplace(asked, choose_plans(s.now, car, compound, goal)).first;
         }
         if (known->second.plans.empty()) {
             throw BadRequest(compound == kBestTyres ? "no legal plan is left" : "no legal plan is left with these tyres");
@@ -397,6 +408,22 @@ struct LivePage::Impl {
             json.close('}').close('}');
         }
         return json.close(']').close('}').text();
+    }
+
+    std::string judge(const httplib::Request& request) {
+        const Situation& s = situation(request);
+        const int car = car_of(request, s.now);
+        const Goal goal = goal_of(request);
+        if (goal == kWithinReach) {
+            throw BadRequest("to judge a stop, the goal must be win, podium, top10 or place");
+        }
+        const int lap = static_cast<int>(number_param(request, "stop", 0, kMaxLaps));
+        const Stop stop = lap == 0 ? Stop{} : Stop{lap, parse_compound(text_param(request, "tyres"))};
+        const Judgement j = f1::judge(s.now, car, compound_of(request), goal, stop);
+        Json json;
+        json.open('{').key("plan");
+        stops(json, j.best_plan.stops);
+        return json.field("best", j.best).field("same_lap", j.same_lap).field("stop", j.stop).close('}').text();
     }
 
     std::string run(const httplib::Request& request) {
@@ -509,6 +536,7 @@ LivePage::LivePage(const std::filesystem::path& page) : impl_(std::make_unique<I
     i.answer("/api/state", [&i](const httplib::Request& request) { return i.state(request); });
     i.answer("/api/run", [&i](const httplib::Request& request) { return i.run(request); });
     i.answer("/api/rejoin", [&i](const httplib::Request& request) { return i.rejoin(request); });
+    i.answer("/api/judge", [&i](const httplib::Request& request) { return i.judge(request); });
 }
 
 LivePage::~LivePage() = default;
