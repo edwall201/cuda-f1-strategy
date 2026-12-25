@@ -85,9 +85,9 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.5 million races in 23 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 427 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 383. Nine do not change any result, three only make the choice of the plans take longer, one makes the
-chosen plans look slightly better, and 31 led to better tests.
+**Mistakes on purpose.** 448 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 401. Nine do not change any result, three only make the choice of the plans take longer, one makes the
+chosen plans look slightly better, and 34 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -148,8 +148,8 @@ build\f1_server.exe                                           # the page: open h
 On the page you can drag the lap of the stop, change the driver, the tyres and their wear, send out a safety car, and switch
 between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show [whether it
 depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take about ten seconds. The card on the
-right says where the car comes out after the stop, and behind whom if that is clear enough. The server listens on this
-computer only.
+right says where the car comes out after the stop, behind whom if that is clear enough, and what the same stop would give on
+other tyres. The server listens on this computer only.
 
 Which tyres to change to, and how many more stops should follow, depends on the lap, on the traffic and on what counts: a win,
 the podium, the top 10 or the mean place. So the programs first try all of that in a short simulation, and keep

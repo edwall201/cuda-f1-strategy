@@ -164,7 +164,7 @@ output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-num
 #verdict { font-size: 28px; line-height: 1.2; letter-spacing: -.018em; margin-bottom: 2px; }
 #why { text-wrap: pretty; min-height: 2lh; }  /* what follows should not move with every answer */
 #progress { text-align: right; min-height: 2lh; }
-.sure.stale, #choice-rejoin.stale { transition: opacity .2s .1s; }  /* later, or it would flicker */
+.sure.stale, #choice-rejoin.stale, #choice-tyres.stale { transition: opacity .2s .1s; }  /* later, or it would flicker */
 .sure h3 { font-size: 15px; margin-top: 12px; }
 #sure-text { list-style: none; min-height: 2lh; }
 #sure-text .key { width: 12px; margin-right: 7px; vertical-align: -1px; }
@@ -353,6 +353,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
       <p class="note" id="choice-rejoin">&nbsp;</p>
       <p><span class="hero" id="hero"></span> <span class="unit" id="hero-unit"></span></p>
       <p id="hero-gain"></p>
+      <p class="note" id="choice-tyres">&nbsp;</p>
       <dl class="tiles" id="tiles"></dl>
       <figure>
         <figcaption>
@@ -415,7 +416,7 @@ const MOST_MS = 15000;       // or this much work, for a slow engine
 const FIRST_MS = 8;          // the first answer should come within a frame,
 const NEXT_MS = 25;          // and a later one should not keep the next change waiting
 const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as long for fewer
-const CASE_RACES = 2 ** 16;  // for each case of the tyre wear and each lap of the stop, once the answer itself has as many,
+const CASE_RACES = 2 ** 16;  // for each question on the side and each lap of the stop, once the answer itself has as many,
 const CASE_MS = 400;         // or this much work,
 const SOON_MS = 1000;        // once the answer itself has had this much
 
@@ -436,6 +437,7 @@ let state, stateKey;        // the cars, and for which question
 let total, totalKey;        // the sums over the races so far
 let shown;                  // what the charts show: {state, total, question, latency}
 let others = {};            // the sums for each case of the tyre wear, by the tyres, and for which question: {key, sums}
+let byTyre = {};            // the sums for each of the tyres, and for which question: {key, sums}
 let rejoins = {};           // where the car comes out after a stop on each lap, and for which question: {key, stops}
 let refused;                // a question that has no answer
 let comparing = false;
@@ -533,8 +535,8 @@ async function step() {
   }
   // While a slider moves, the next answer should not have to wait for this.
   if (total && (finished(total) || performance.now() - changedAt > 100) && await askRejoins(question)) return true;
-  if (total && (total.races >= CASE_RACES || total.ms >= SOON_MS) && await askOthers(question)) return true;
-  if (total && finished(total)) return false;
+  if (total && (total.races >= CASE_RACES || total.ms >= SOON_MS) && (await askTyres(question) || await askOthers(question))) return true;
+  if (total && finished(total)) return askTyres(question, 4);  // more of them, for better numbers
 
   const done = total ? total.races : 0;
   const races = Math.min(batch(), MOST_RACES - done);
@@ -558,21 +560,45 @@ async function step() {
   return true;
 }
 
-// The same question for each case of the tyre wear that the file has. All engines give the same answer, so the fastest one does
-// it, whichever the user has chosen. Does the next piece of that work; false: there is none.
+// Some more races for a question on the side. All engines give the same answer, so the fastest one does it, whichever the user has
+// chosen.
+const enough = (sum, times = 1) => sum && (sum.races >= times * CASE_RACES || sum.ms >= times * CASE_MS);
+async function askMore(sum, question, times = 1) {
+  const engine = setup.engines[setup.engines.length - 1].name, done = sum?.races ?? 0;
+  const quick = (lately[engine] ?? 0) * NEXT_MS / total.plans.length;
+  const races = Math.min(Math.max(leastFor(engine), Math.round(quick / 256) * 256), times * CASE_RACES - done);
+  const answer = await get('/api/run', {...question, goal: total.goal, engine, first: done, races});
+  lately[engine] = answer.races * answer.plans.length / answer.ms;
+  return add(sum, answer);
+}
+
+// The same question for each of the tyres. Does the next piece of that work; false: there is none.
+const tyresKey = (question, goal) => JSON.stringify({...question, compound: null, goal, engine: null});
+const compounds = Object.keys(tyres).slice(0, 3);
+async function askTyres(question, times = 1) {
+  const key = tyresKey(question, total.goal);
+  if (byTyre.key !== key) byTyre = {key, sums: {}};
+  const {sums} = byTyre, compound = compounds.find(name => !enough(sums[name], times));
+  if (!compound) return false;
+  try {
+    sums[compound] = await askMore(sums[compound], {...question, compound}, times);
+  } catch (error) {
+    if (!error.refused) throw error;
+    sums[compound] = {plans: [], races: Infinity};  // the rules do not allow these tyres
+  }
+  if (compounds.every(name => enough(sums[name], times))) redraw();
+  return true;
+}
+
+// The same question for each case of the tyre wear that the file has. Does the next piece of that work; false: there is none.
 const othersKey = (question, goal) => JSON.stringify({...question, goal, wear: null, engine: null});
-const enough = sum => sum && (sum.races >= CASE_RACES || sum.ms >= CASE_MS);
 async function askOthers(question) {
-  const key = othersKey(question, total.goal), engine = setup.engines[setup.engines.length - 1].name;
+  const key = othersKey(question, total.goal);
   if (others.key !== key) others = {key, sums: state.tyres[0].wear_cases_ms.map(() => ({}))};
   const {advice} = view(), i = total.plans.length > 1 ? others.sums.findIndex(sums => missing(sums, advice)) : -1;
   if (i < 0) return false;
   const sums = others.sums[i], compound = missing(sums, advice);
-  const done = sums[compound]?.races ?? 0, quick = (lately[engine] ?? 0) * NEXT_MS / total.plans.length;
-  const races = Math.min(Math.max(leastFor(engine), Math.round(quick / 256) * 256), CASE_RACES - done);
-  const answer = await get('/api/run', {...question, compound, goal: total.goal, wear: 100, case: i + 1, engine, first: done, races});
-  lately[engine] = answer.races * answer.plans.length / answer.ms;
-  sums[compound] = add(sums[compound], answer);
+  sums[compound] = await askMore(sums[compound], {...question, compound, wear: 100, case: i + 1});
   if (!others.sums.some(sums => missing(sums, advice))) redraw();
   return true;
 }
@@ -729,6 +755,20 @@ function surety(v) {
             instead: close(best, values[there]) ? 'other tyres' : lap === Infinity ? 'a stop' : other === Infinity ? 'staying out to the end' : other < lap ? 'an earlier stop' : 'a later stop'};
   }).sort((a, b) => a.wear - b.wear);
 }
+
+// What the same stop would give for other tyres, the best ones first: [[tyres, value], ...]. null: that is not known yet.
+function otherTyres({goal, plans, all}, k) {
+  const [stop] = plans[k].stops, {key, sums} = byTyre;
+  if (!stop) return [];
+  if (key !== tyresKey(shown.question, goal) || !compounds.every(name => enough(sums[name]))) return null;
+  const value = name => sums[name].plans.filter(plan => lapOf(plan) === stop[0]).map(plan => worth(goal, plan, sums[name].races));
+  // They had fewer races than the answer, but all of them the same ones: the differences are surer than the numbers.
+  const [own] = value(stop[1]), [least, most] = goal === 'place' ? [1, Infinity] : [0, 100];
+  const corrected = other => Math.min(Math.max(all[k].value + other - own, least), most);
+  return compounds.filter(name => name !== stop[1]).flatMap(name => value(name).map(other => [name, corrected(other)]))
+    .sort(([, a], [, b]) => goal === 'place' ? a - b : b - a);
+}
+const tyreList = (goal, list) => list.flatMap(([name, value], i) => [i ? ', ' : '', tyre(name), ` ${text(goal, value)}`]);
 
 // Where the car comes out after a stop on this lap: the places without the best and the worst tenth of the races, and the car
 // that is most often ahead, or none if it mostly leads. null: that is not known yet.
@@ -887,7 +927,7 @@ let curve;  // how the last curve was drawn: its scales, for the pointer
 
 function drawCurve(v) {
   const {goal, plans, all, best, k} = v, box = $('curve'), width = widths.curve;
-  const height = Math.round(Math.min(Math.max(0.78 * width, 250), 400));  // about as high as the card beside it
+  const height = Math.round(Math.min(Math.max(0.78 * width, 250), 420));  // about as high as the card beside it
 
   // Laps are evenly spaced; "never" stands apart from them.
   const laps = plans.map(lapOf), firstLap = laps[0], lastLap = laps.findLast(lap => lap < Infinity) ?? firstLap;
@@ -1011,6 +1051,9 @@ function drawChoice(v) {
   const m = all[k];
   say($('hero-gain'), k === 0 ? 'The other laps are compared with this one.'
     : `${gainText(goal, m)} ${goal === 'place' ? 'places' : 'percentage points'} ${against(v)}`);
+  const instead = otherTyres(v, k);
+  $('choice-tyres').classList.toggle('stale', instead === null);
+  if (instead) $('choice-tyres').replaceChildren(...(instead.length ? ['other tyres: ', ...tyreList(goal, instead)] : ['\u00a0']));
   $('tiles').replaceChildren(...Object.keys(goals).filter(other => other !== goal).map(other =>
     html('div', {}, html('dt', {}, goals[other].button === 'Place' ? 'Mean place' : goals[other].button), html('dd', {}, text(other, measure(other, k).value)))));
 }
@@ -1056,15 +1099,16 @@ function drawTables(v) {
   const cell = words => html('td', {class: 'n'}, words), head = (...words) => html('thead', {}, html('tr', {}, ...words.map((w, i) => html('th', {class: i ? 'n' : null}, w))));
   $('tables').replaceChildren(
     html('table', {},
-      head('Stop', 'Win', 'Podium', 'Top 10', 'Mean place', `Win, against ${shortName(v, 0)}`, 'Places gained', 'Comes out', 'Behind', 'Later stops'),
-      html('tbody', {}, ...plans.map((plan, i) => ({plan, i, out: rejoin(lapOf(plan))})).map(({plan, i, out}) => html('tr', {class: i === k ? 'is-chosen' : null},
+      head('Stop', 'Win', 'Podium', 'Top 10', 'Mean place', `Win, against ${shortName(v, 0)}`, 'Places gained', 'Comes out', 'Behind', 'Later stops', `${goals[v.goal].title}, other tyres`),
+      html('tbody', {}, ...plans.map((plan, i) => ({plan, i, out: rejoin(lapOf(plan)), instead: otherTyres(v, i)})).map(({plan, i, out, instead}) => html('tr', {class: i === k ? 'is-chosen' : null},
         html('td', {class: 'stops'}, ...planName(v, plan), isNow(v, i) ? ` (lap ${lapOf(plan)})` : ''),
         ...names.map(goal => cell(goal === 'place' ? fixed(all[goal][i].value, 3) : `${fixed(all[goal][i].value, 2)}%`)),
         cell(i ? `${signed(all.win[i].gain, 2)} ± ${fixed(all.win[i].error, 2)}` : '–'),
         cell(i ? `${signed(all.place[i].gain, 3)} ± ${fixed(all.place[i].error, 3)}` : '–'),
         cell(out ? `${out.first}${out.last > out.first ? `–${out.last}` : ''}` : '–'),
         cell(out ? `${out.ahead || 'nobody'} ${out.percent}%` : '–'),
-        html('td', {class: 'n stops'}, ...(plan.stops.length > 1 ? stopList(plan.stops.slice(1)) : ['–'])))))),
+        html('td', {class: 'n stops'}, ...(plan.stops.length > 1 ? stopList(plan.stops.slice(1)) : ['–'])),
+        html('td', {class: 'n stops'}, ...(instead?.length ? tyreList(v.goal, instead) : ['–'])))))),
     html('p', {class: 'note'}, '\u00a0'),
     html('table', {},
       head('Finishing place', ...plans[k].finish.map((_, p) => p + 1)),
