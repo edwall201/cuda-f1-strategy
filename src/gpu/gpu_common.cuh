@@ -23,15 +23,35 @@ inline void throw_on_error(cudaError_t error, const char* call, const char* func
     }
 }
 
-// Zeroed device memory.
+// To get memory from the driver and to give it back takes longer than a small run. So the arrays share the memory pool of
+// the device, which keeps up to 64 MB for the next run. False if this device has none.
+inline bool has_pool() {
+    static const bool has = [] {
+        int device = 0;
+        int supported = 0;
+        CUDA_CHECK(cudaGetDevice(&device));
+        CUDA_CHECK(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, device));
+        if (supported) {
+            cudaMemPool_t pool = nullptr;
+            uint64_t kept = 64 << 20;
+            CUDA_CHECK(cudaDeviceGetDefaultMemPool(&pool, device));
+            CUDA_CHECK(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &kept));
+        }
+        return supported != 0;
+    }();
+    return has;
+}
+
+// Zeroed device memory, for work on the default stream.
 template <typename T>
 class DeviceArray {
 public:
     explicit DeviceArray(std::size_t count) : count_(count) {
-        CUDA_CHECK(cudaMalloc(&data_, count * sizeof(T)));
-        CUDA_CHECK(cudaMemset(data_, 0, count * sizeof(T)));
+        const std::size_t bytes = count * sizeof(T);
+        CUDA_CHECK(has_pool() ? cudaMallocAsync(&data_, bytes, 0) : cudaMalloc(&data_, bytes));
+        CUDA_CHECK(cudaMemset(data_, 0, bytes));
     }
-    ~DeviceArray() { cudaFree(data_); }
+    ~DeviceArray() { has_pool() ? cudaFreeAsync(data_, 0) : cudaFree(data_); }
     DeviceArray(const DeviceArray&) = delete;
     DeviceArray& operator=(const DeviceArray&) = delete;
 

@@ -172,7 +172,19 @@ What did not pay:
 
 **Where there is less to share, there is less to gain:** 1.8x after lap 10, 1.5x after lap 17, 1.2x after lap 42, and nothing
 after lap 58, where the whole question takes 1.3 ms. And three launches cost more than one: a question with 256 races per
-plan takes 1.2 ms instead of 0.8. From 4,096 on, v6 is ahead.
+plan takes 0.7 ms instead of 0.3. From 4,096 on, v6 is ahead.
+
+**Memory that stays:** each run asked the driver for memory, up to 18 MB for the saved races, and gave it back at the end.
+The timer on the GPU, from which all speeds here come, does not see that, but it was a third of a small run. Now all GPU
+engines take their memory from [CUDA's pool](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/stream-ordered-memory-allocation.html),
+which keeps up to 64 MB for the next run. Whole calls of v6 with 48 plans, in ms (median of 150, before and after in turns):
+
+| Races per plan | 256 | 1,024 | 4,096 | 16,384 | 65,536 |
+|---|---:|---:|---:|---:|---:|
+| Memory from the driver | 1.03 | 1.21 | 2.64 | 8.33 | 29.3 |
+| From the pool | 0.71 | 0.86 | 2.05 | 7.06 | 27.2 |
+
+The choice of the plans, which is three such runs, takes 8.5 ms instead of 10.3.
 
 **Correctness:** only two scenarios of `test_exact` had more than 16 plans, so it got five more, with a plan for every lap to
 come. Then 68 deliberate mistakes in v6 and in the CPU versions. The tests noticed 63. Three of the others do not change any
