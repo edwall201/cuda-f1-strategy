@@ -7,6 +7,7 @@ listed too.
 
 - GPU: RTX 3070 Laptop GPU, 40 SMs, sm_86, 8 GB, driver 621.47, CUDA 12.5. Profiles: Nsight Compute 2024.2.1
   (`scripts/profile.ps1`, one row per version in `results/ncu.csv`)
+- Built with CUDA 13.5 instead, every engine is as fast, within 2%
 - CPU: Intel Core i7-11370H, 4 cores / 8 threads, MSVC 19.44 with OpenMP
 - Default query: Spain 2024 after lap 17, 20 cars, 49 laps to go, 48 plans for Norris (stop at the end of each lap)
 - A "race" is one race under one plan. "ms to 0.1 pp" is the time until the difference between the win probabilities of

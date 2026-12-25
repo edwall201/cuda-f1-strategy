@@ -1,6 +1,7 @@
 # Configures, builds and tests the project with MSVC + Ninja.
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-Config Release] [-CpuOnly] [-Clean] [-NoTest]
-#        [-CudaArch 86]   the oldest GPU that it has to run on: 75 for the RTX 20 series, 86 for the 30, 89 for the 40
+#        [-CudaArch 86]   the oldest GPU that it has to run on: 75 for the RTX 20 series, 86 for the 30, 89 for the 40,
+#                         and 120 for the 50, from CUDA 12.8 on
 #        [-Portable]      programs that find their data next to them, in build-portable: for scripts\package.ps1
 
 param(

@@ -137,7 +137,7 @@ left. Simulated races have about a fifth more passes than real ones, and the cha
 
 ## Run it
 
-You need an NVIDIA GPU, the CUDA Toolkit 12 and the Visual Studio Build Tools with "Desktop development with C++".
+You need an NVIDIA GPU, the CUDA Toolkit 12 or 13 and the Visual Studio Build Tools with "Desktop development with C++".
 `scripts\check_env.ps1` says what is missing. The build is for the RTX 30 series and later; for the RTX 20 series add
 `-CudaArch 75`.
 
@@ -183,7 +183,8 @@ On Linux with an NVIDIA GPU and the CUDA Toolkit, leave out `-DF1_ENABLE_CUDA=OF
 WSL 2, and are as fast there as on Windows. Macs and other computers with 64-bit ARM have an engine of their own, `cpu_neon`:
 on GitHub's Macs, with three cores of an M1, it simulates about 2.3 million races per second, nine times as many as `cpu_omp`.
 
-CI tests the CPU engines on Windows, Linux and macOS. It has no GPU, so it only compiles the kernels.
+CI tests the CPU engines on Windows, Linux and macOS. It has no GPU, so it only compiles the kernels,
+with CUDA 12.5 and 13.5.
 
 ### Other races
 

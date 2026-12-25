@@ -16,7 +16,7 @@ function Write-Check([string]$Name, [string]$Detail, [string]$Hint) {
 $gpu = $null
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
     $gpu = (& nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader | Select-Object -First 1)
-    $m = (& nvidia-smi) | Select-String 'CUDA Version:\s*([\d.]+)' | Select-Object -First 1
+    $m = (& nvidia-smi) | Select-String 'CUDA (?:UMD )?Version:\s*([\d.]+)' | Select-Object -First 1
     if ($m) { $gpu = "$gpu  (driver supports CUDA <= $($m.Matches[0].Groups[1].Value))" }
 }
 Write-Check 'NVIDIA driver' $gpu 'nvidia-smi not found: install the NVIDIA GPU driver'

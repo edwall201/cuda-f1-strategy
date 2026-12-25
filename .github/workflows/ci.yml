@@ -83,11 +83,15 @@ jobs:
         run: ./build/f1_bench --engines cpu_omp,cpu_neon --rounds 9
 
   linux-cuda:
-    name: Linux, GCC and nvcc (kernels compiled, not run)
+    name: Linux, GCC and nvcc ${{ matrix.cuda }} (kernels compiled, not run)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['12-5', '13-5']
     env:
-      CUDA: 12-5
+      CUDA: ${{ matrix.cuda }}
     steps:
       - uses: actions/checkout@v7
       - name: Install the CUDA compiler
