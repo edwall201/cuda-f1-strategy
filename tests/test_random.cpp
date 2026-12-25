@@ -136,7 +136,10 @@ const Change kChanges[] = {
         r.sc_per_retirement = d.limit(0, 256);
         r.vsc_per_retirement = d.limit(0, 256 - r.sc_per_retirement);
     },
-    [](f1::Race& r, Dice& d) { f1::set_neutral(r, d.one_in(2) ? f1::kSafetyCar : f1::kVsc, d.limit(0, 40)); },
+    [](f1::Race& r, Dice& d) {
+        const int left = d.limit(0, 40);
+        f1::set_neutral(r, d.one_in(2) ? f1::kSafetyCar : f1::kVsc, left);
+    },
     [](f1::Race& r, Dice& d) { d.fill(r.neutral_left, 0, 127); },
 };
 
@@ -149,11 +152,14 @@ bool is_valid(const f1::Race& race) {
     }
 }
 
+// Never throws the dice for two arguments of one call: which one comes first depends on the compiler.
 f1::Query made_up(uint64_t number) {
     Dice d(number);
     f1::Query q;
     const int laps = d.one_in(4) ? d.in(2, f1::kMaxLaps) : d.in(40, f1::kMaxLaps);
-    q.race = busy_race(d.one_in(3) ? d.in(2, f1::kMaxCars) : d.in(18, f1::kMaxCars), d.in(0, d.one_in(3) ? laps - 1 : laps / 2), laps);
+    const int lap = d.in(0, d.one_in(3) ? laps - 1 : laps / 2);
+    const int cars = d.one_in(3) ? d.in(2, f1::kMaxCars) : d.in(18, f1::kMaxCars);
+    q.race = busy_race(cars, lap, laps);
     for (int changes = d.in(0, 12); changes > 0; --changes) {
         f1::Race next = q.race;
         kChanges[static_cast<std::size_t>(d.in(0, static_cast<int>(std::size(kChanges)) - 1))](next, d);
@@ -227,6 +233,7 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("%llu races made up, with %lld simulated\n", static_cast<unsigned long long>(count), simulated);
+    expect(count != 100 || first != 1 || simulated == 411308, "these are the races that every computer makes up");
     for (const Tested& t : tested) {
         const std::string examples = t.wrong.empty() ? "" : ", wrong: number " + t.wrong.front();
         expect(t.wrong.empty() && (count < 50 || 10 * static_cast<uint64_t>(t.refused) < count), "%s: %zu wrong, %d refused%s",
