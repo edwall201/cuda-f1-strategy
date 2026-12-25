@@ -6,10 +6,11 @@
 //   GET /api/setup       the engines and the races there are
 //   GET /api/state       ?race=2024_spain&lap=17&neutral=as_it_was&wear=100
 //                        the cars after that lap, and what they are expected to do; the tyres and their wear
-//   GET /api/run         the same and &car=NOR&compound=HARD&engine=gpu_v6&first=0&races=4096
-//                        how the race of that car ends, for a stop on every lap to come; with &case=1, for the first of
-//                        the cases of the wear instead of the expected one
-//   GET /api/rejoin      ?race=2024_spain&lap=17&neutral=as_it_was&wear=100&car=NOR&compound=HARD
+//   GET /api/run         the same and &car=NOR&compound=HARD&goal=win&engine=gpu_v6&first=0&races=4096
+//                        how the race of that car ends, for a stop on every lap to come. compound=auto takes the best one
+//                        for each lap, and goal=auto the first goal within reach. With &case=1, for the first of the cases
+//                        of the wear instead of the expected one
+//   GET /api/rejoin      the same up to the goal
 //                        in which places it comes out after such a stop, and behind which cars, by the number of races
 #pragma once
 

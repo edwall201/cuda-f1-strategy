@@ -622,7 +622,7 @@ void test_rejoin() {
     race.cars[1].gap_ms = 8000;
     race.cars[2].gap_ms = 30500;
     race.cars[2].pace_ms = -1000;
-    const std::vector<f1::Rejoin> quiet = f1::rejoin(race, 0, f1::kHard, 50);
+    const std::vector<f1::Rejoin> quiet = f1::rejoin(race, 0, every_lap(race, f1::kHard), 50);
     bool right = quiet.size() == 19;
     for (const f1::Rejoin& stop : quiet) {  // after a stop on lap 20, the third car has gained 11 s
         const std::size_t ahead = stop.lap < 20 ? 1 : 2;
@@ -630,7 +630,10 @@ void test_rejoin() {
                 stop.behind[ahead] == 50;
     }
     expect(right, "a leader who loses 20 s: 2nd after a stop on lap 11 to 19, and 3rd once a faster car is less than 20 s behind");
-    expect(f1::rejoin(quiet_race(3, 29, 30), 0, f1::kHard).empty(), "nowhere if there is no lap left for a stop");
+    const std::vector<f1::Rejoin> never = f1::rejoin(race, 0, {{}}, 50);
+    expect(never.size() == 1 && never[0].lap == f1::kNoStop && never[0].place == std::vector<long long>(3) &&
+               never[0].behind == never[0].place,
+           "nowhere without a stop");
     const auto in_short = [](std::vector<long long> place, std::vector<long long> behind) {
         const f1::RejoinSummary s = f1::summary({11, std::move(place), std::move(behind)});
         return std::vector<int>{s.first + 1, s.last + 1, s.ahead, static_cast<int>(std::lround(100.0 * s.share))};
@@ -648,27 +651,41 @@ void test_rejoin() {
         f1::set_neutral(q.race, phase, 0);
         q.focus = 3;
         q.race.cars[3].age = 2;  // so on the first laps, nothing brings its stop forward
+        // For any tyres and in any order, some with another stop on the next lap, two of them for the same lap, and one
+        // without a stop.
         q.plans = every_lap(q.race, f1::kSoft);
+        for (std::size_t k = 0; k < q.plans.size(); ++k) {
+            f1::Stop(&stops)[f1::kMaxStops] = q.plans[k].stops;
+            stops[0].compound = static_cast<int>(k % 3);
+            if (k % 4 == 1) {
+                stops[1] = {stops[0].lap + 1, f1::kMedium};
+            }
+        }
+        q.plans.push_back({{{23, f1::kSoft}}});
+        q.plans.push_back({});
+        std::rotate(q.plans.begin(), q.plans.begin() + 9, q.plans.end());
         q.seed = 7;
         constexpr int kRaces = 200;
-        const std::vector<f1::Rejoin> found = f1::rejoin(q.race, q.focus, f1::kSoft, kRaces, q.seed);
+        const std::vector<f1::Rejoin> found = f1::rejoin(q.race, q.focus, q.plans, kRaces, q.seed);
         bool same = found.size() == q.plans.size();
         int early = 0;
         int retired = 0;
         for (std::size_t k = 0; same && k < found.size(); ++k) {
             std::vector<long long> place(12);
             std::vector<long long> behind(12);
-            for (int r = 0; r < kRaces; ++r) {
+            const int lap = q.plans[k].stops[0].lap;
+            const std::size_t planned = static_cast<std::size_t>(lap - q.race.lap - 1);
+            for (int r = 0; r < kRaces && lap != f1::kNoStop; ++r) {
                 const std::vector<f1::LapRecord> laps = f1::replay(q, static_cast<int>(k), r);
                 std::size_t stop = 0;
                 while (stop < laps.size() && !laps[stop].stopped[q.focus]) {
                     ++stop;
                 }
-                if (stop < k) {
+                if (stop < planned) {
                     ++early;
                     continue;
                 }
-                const int(&time)[f1::kMaxCars] = laps[k + 1].time;
+                const int(&time)[f1::kMaxCars] = laps[planned + 1].time;
                 if (time[q.focus] >= f1::kOutTime) {
                     ++retired;
                     continue;
@@ -686,11 +703,11 @@ void test_rejoin() {
                     ++behind[static_cast<std::size_t>(next)];
                 }
             }
-            same = found[k].lap == q.plans[k].stops[0].lap && found[k].place == place && found[k].behind == behind;
+            same = found[k].lap == lap && found[k].place == place && found[k].behind == behind;
         }
         expect(same && early > 0 && retired > 0,
-               "from %s on: as in %d replays of each of %zu stops, without the %d that a safety car brings forward and the %d "
-               "in which the car retires",
+               "from %s on: as in %d replays of each of %zu plans, without the %d stops that a safety car brings forward and "
+               "the %d in which the car retires",
                f1::to_string(phase), kRaces, found.size(), early, retired);
     }
 }

@@ -197,6 +197,16 @@ void runs_the_engines() {
 
     now = spain;
     for (int& ms : now.race.tyre_wear_ms) {
+        ms = (2 * ms + 2) / 5;
+    }
+    f1::prepare(now);
+    const std::string lasting = "race=2024_spain&lap=17&neutral=as_it_was&wear=40&goal=win" + all;
+    const auto best = ask(lasting, "auto");
+    expect(best == direct(now, f1::kWin, f1::kBestTyres) && best != ask(lasting),
+           "the best tyres for each lap, if they last 2.5 times as long: not only hards");
+
+    now = spain;
+    for (int& ms : now.race.tyre_wear_ms) {
         ms = (3 * ms + 1) / 2;
     }
     f1::prepare(now);
@@ -218,12 +228,16 @@ void tells_where_it_comes_out() {
     std::printf("Where the car comes out\n");
     Served s;
     f1::Snapshot now = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
-    const auto as_told = [&](const std::string& question, const char* car, f1::Compound compound) {
-        const std::string told = s.get("/api/rejoin?" + question + "&car=" + car + "&compound=" + f1::to_string(compound)).body;
-        const std::vector<f1::Rejoin> stops = f1::rejoin(now.race, now.car(car), compound);
+    const auto as_told = [&](const std::string& question, const char* code, int compound = f1::kBestTyres) {
+        const std::string tyres = compound < 0 ? "auto" : f1::to_string(static_cast<f1::Compound>(compound));
+        const std::string told = s.get("/api/rejoin?" + question + "&goal=win&car=" + code + "&compound=" + tyres).body;
+        const int car = now.car(code);
+        std::vector<f1::Plan> plans = f1::choose_plans(now, car, compound, f1::kWin).plans;
+        plans.erase(std::remove_if(plans.begin(), plans.end(), [](const f1::Plan& p) { return p.stops[0].lap == f1::kNoStop; }),
+                    plans.end());
         std::size_t at = 0;
-        bool same = stops.size() == 48;
-        for (const f1::Rejoin& stop : stops) {
+        bool same = plans.size() == 48;
+        for (const f1::Rejoin& stop : f1::rejoin(now.race, car, plans)) {
             same = same && numbers(told, "lap", at) == std::vector<long long>{stop.lap} && numbers(told, "place", at) == stop.place;
             for (std::size_t c = 0; same && c < stop.behind.size(); ++c) {
                 same = stop.behind[c] == 0 || numbers(told, now.codes[c], at) == std::vector<long long>{stop.behind[c]};
@@ -231,13 +245,15 @@ void tells_where_it_comes_out() {
         }
         return same && numbers(told, "lap", at).empty();
     };
-    expect(as_told(kSituation, "NOR", f1::kHard) && as_told(kSituation, "HAM", f1::kSoft), "as the reference engine has it");
+    expect(as_told(kSituation, "NOR") && as_told(kSituation, "HAM", f1::kSoft), "as the reference engine has it");
+    expect(f1::choose_plans(now, now.car("VER"), f1::kBestTyres, f1::kWin).plans.size() == 49 && as_told(kSituation, "VER"),
+           "and nothing for the plan without a stop");
     for (int& ms : now.race.tyre_wear_ms) {
         ms = (3 * ms + 1) / 2;
     }
     f1::set_neutral(now.race, f1::kVsc, 0);
     f1::prepare(now);
-    expect(as_told("race=2024_spain&lap=17&neutral=vsc&wear=150", "NOR", f1::kHard) && !as_told(kSituation, "NOR", f1::kHard),
+    expect(as_told("race=2024_spain&lap=17&neutral=vsc&wear=150", "NOR", f1::kHard) && !as_told(kSituation, "NOR"),
            "also under a VSC, on tyres that wear 1.5 times as fast");
 }
 
@@ -266,8 +282,8 @@ void refuses_the_rest() {
     refuses("an unknown compound", 400, win + "&car=NOR&compound=WET&engine=cpu_omp&races=1");
     refuses("an unknown goal", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1&goal=points");
     refuses("no goal", 400, run + "&car=NOR&compound=HARD&engine=cpu_omp&races=1");
-    refuses("no compound", 400, "/api/rejoin?" + kSituation + "&car=NOR");
-    refuses("nobody", 400, "/api/rejoin?" + kSituation + "&car=&compound=HARD");
+    refuses("no compound", 400, "/api/rejoin?" + kSituation + "&goal=win&car=NOR");
+    refuses("nobody", 400, "/api/rejoin?" + kSituation + "&goal=win&car=&compound=HARD");
     refuses("other files", 404, "/CMakeLists.txt");
     refuses("other files by a path", 404, "/../CMakeLists.txt");
 }

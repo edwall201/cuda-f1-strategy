@@ -3,7 +3,7 @@ compares the chances of every finishing position with what happened.
 
     python calibrate/validate.py                 the dry races of 2024 and later
     python calibrate/validate.py --years 2023 2023 --set DRIFT=1.0
-    python calibrate/validate.py --advice        also whether the advice holds as often as it claims: some minutes more
+    python calibrate/validate.py --advice        also the last two tables below: some minutes more
     python calibrate/validate.py --hindsight     also what the forecasts would gain if they knew more: some minutes more
 
 Two baselines: every car keeps its position; and what happened in 2023 to cars that were in the same position at the
@@ -12,7 +12,9 @@ one position, and less for one that spreads its chances well.
 
 The other tables are about the decision itself. When two cars that run close together stop some laps apart, the gap
 between them changes by what the earlier stop was worth: here is how much the model expected, and how much it was. That
-depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it might be? And
+depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it might be?
+
+With --advice: which tyres would the advice have been for, on the lap of each real stop, and which did the team take? And
 the advice comes with the number of cases of the tyre wear in which it holds: did it hold as often for the real wear?
 
 Before that, a smaller question: where does a car come out after its stop? The usual answer, as on television, is to add
@@ -139,6 +141,49 @@ def _write(job):
     path = pathlib.Path(folder) / f"{name}.txt"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return outcomes(name)
+
+
+def _write_stops(job):
+    """A race file with the state one lap before every real stop. But if a safety car or VSC came out just then, the team knew
+    it. Returns the phase on the lap of the stop, and whether that was new, by the lap of the state."""
+    name, folder = job
+    r = rd.load(name)
+    past = history.History(history.load_summaries(), r.date)
+    prior = past.lap_time_prior(r)
+    lines, phases = fit.header(r, past), {}
+    for stop in map(int, np.flatnonzero(r.pits.any(axis=0))):
+        if not 2 <= stop < r.laps:
+            continue
+        before, phase = r.leader_phase[[stop - 1, stop]]
+        state = fit.after_lap(r, past, stop - 1, prior)
+        if phase != before:
+            state = [f"phase {fit.PHASES[phase]} 0" if line.startswith("phase ") else line for line in state]
+        lines += state
+        phases[stop - 1] = phase, phase != before
+    (pathlib.Path(folder) / f"{name}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return phases
+
+
+def report_tyres(names, constants):
+    with tempfile.TemporaryDirectory() as folder:
+        with workers(constants) as pool:
+            phases = dict(zip(names, pool.map(_write_stops, [(n, folder) for n in names], chunksize=2)))
+        paths = [str(pathlib.Path(folder) / f"{n}.txt") for n in names]
+        out = subprocess.run([str(FORECAST), "--tyres", *paths], capture_output=True, text=True, check=True)
+    stops = []
+    for line in out.stdout.splitlines():
+        path, lap, _, *tyres = line.split(",")
+        stops.append((*phases[pathlib.Path(path).stem][int(lap)], *tyres))
+    phase, new, real, alone, best = (np.array(v) for v in zip(*stops))
+    neutral = np.isin(phase, (rd.SC, rd.VSC))
+    print(f"\nThe tyres that the teams took at {len(stops)} stops: how often were they those of the fastest plan for a car alone on "
+          "the track, and how often the best ones in the simulation? And where these two differ, which were right?\n"
+          "   stops                              number   alone   simulation   they differ   alone   simulation")
+    for label, k in (("a safety car or VSC has just come out", neutral & new), ("one is out already", neutral & ~new),
+                     ("on a green track", ~neutral), ("all", phase == phase)):
+        d = k & (alone != best)
+        print(f"   {label:36} {k.sum():4} {(alone == real)[k].mean():7.1%} {(best == real)[k].mean():12.1%} {d.sum():13} "
+              f"{(alone == real)[d].sum():7} {(best == real)[d].sum():12}")
 
 
 def cases(years, constants, races, advice=False, known=()):
@@ -351,7 +396,7 @@ def main():
     parser.add_argument("--races", type=int, default=10000, help="simulated races per forecast")
     parser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
                         help="other values for constants of fit.py, model.py or history.py")
-    parser.add_argument("--advice", action="store_true", help="also compare the advice with its claims, best with a GPU")
+    parser.add_argument("--advice", action="store_true", help="also compare the advice with the teams' and with its claims, best with a GPU")
     parser.add_argument("--hindsight", action="store_true", help="also repeat the forecasts, knowing how the unknowns turned out")
     args = parser.parse_args()
     constants = {name: eval(value) for name, value in (item.split("=", 1) for item in args.set)}  # noqa: S307
@@ -362,6 +407,7 @@ def main():
     report_neighbours(names_of(args.years), constants)
     report_wear(names_of(args.years), constants)
     if claims:
+        report_tyres(names_of(args.years), constants)
         report_claims(claims)
     if args.hindsight:
         report_hindsight(rows, args.years, constants, args.races)

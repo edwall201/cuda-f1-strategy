@@ -3,8 +3,8 @@
 [![CI](https://github.com/edwall201/cuda-f1-strategy/actions/workflows/ci.yml/badge.svg)](https://github.com/edwall201/cuda-f1-strategy/actions/workflows/ci.yml)
 
 This program simulates the rest of a Grand Prix, up to a million times for every lap on which a driver could change tyres,
-and shows which lap gives the best chance to win. Safety cars, retirements, slow pit stops, overtaking and the stops of the
-other teams are random. The numbers behind them are fitted to the timing data of real races.
+and shows which lap and which tyres give the best chance to win. Safety cars, retirements, slow pit stops, overtaking and the
+stops of the other teams are random. The numbers behind them are fitted to the timing data of real races.
 
 On the GPU of a laptop (RTX 3070) it simulates **122 million races per second**, fast enough to redraw the whole curve
 while a slider moves. That is 11 to 13 times as fast as a CPU version with the same design, AVX-512 and all 8 threads, and
@@ -28,8 +28,8 @@ of hard tyres may then last to the end. The difference of 3.4 percentage points 
 the same safety cars and the same luck.
 
 How fast the tyres will wear is known much less well. So the page simulates 20 more cases of that, and warns: the advice
-holds in only 7 of them, and in 12 an earlier stop is clearly better. The race went like those 12: the hards wore nearly
-one and a half times as fast as expected, and every car stopped at least twice. For that wear, the program says lap 24, for
+holds in only 6 of them, and in 10 an earlier stop is clearly better. The race went like those 10: the hards wore nearly one
+and a half times as fast as expected, and every car stopped at least twice. For that wear, the program says lap 24, for
 mediums, and once more on lap 45. Norris stopped on laps 23, for mediums, and 47, and finished second, 2.2 s behind.
 
 [Run it](#run-it) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [What it leaves out](#what-it-leaves-out) ·
@@ -85,9 +85,9 @@ depends only on the race, the lap and the car that it is for. So a race has one 
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read: 3.5 million races in 23 scenarios,
 with the same places and the same times to the millisecond.
 
-**Mistakes on purpose.** 377 of them, one at a time, in the engines, the choice of the later stops, the server, the page and
-the fits. The tests noticed 339. Nine do not change any result, one only makes the chosen plans look slightly better, and 28
-led to better tests.
+**Mistakes on purpose.** 427 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 383. Nine do not change any result, three only make the choice of the plans take longer, one makes the
+chosen plans look slightly better, and 31 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -119,19 +119,19 @@ the 1001 pairs from 2024 on, without another 151 in which one car lost more than
 
 **Does the advice hold?** The wear of the tyres in the rest of a race is an estimate, and typically off by a quarter to a
 third in the first half of the race. For each lap there are 20 cases of it that are all as likely. The advice holds in a
-case if it costs less than one percentage point there against the best lap. If the 20 cases are honest, it has to hold as
+case if it costs less than one percentage point there against the best stop. If the 20 cases are honest, it has to hold as
 often for the wear that the race showed in the end. For 672 pieces of advice in the same 56 races, it did:
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 250 | 51% | 49 ± 4% |
-| 15 to 18 | 152 | 81% | 83 ± 3% |
-| 19 or 20 | 270 | 99% | 98 ± 1% |
+| fewer than 15 of the 20 cases | 319 | 44% | 42 ± 4% |
+| 15 to 18 | 113 | 82% | 78 ± 5% |
+| 19 or 20 | 240 | 99% | 98 ± 1% |
 
 ## What it leaves out
 
-Rain, red flags, lapped cars, damage, team orders, time penalties and special tyre rules. Simulated races have about a
-fifth more passes than real ones, and the chances to win are a little too cautious.
+Rain, red flags, lapped cars, damage, team orders, time penalties, special tyre rules, and which sets of tyres a car has
+left. Simulated races have about a fifth more passes than real ones, and the chances to win are a little too cautious.
 [The model](docs/model.md#the-honest-footnotes) has the details.
 
 ## Run it
@@ -151,9 +151,9 @@ depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU t
 right says where the car comes out after the stop, and behind whom if that is clear enough. The server listens on this
 computer only.
 
-How many stops follow the next one depends on the traffic and on what counts: a win, the podium, the top 10 or the mean
-place. So for each lap the programs first try no, one and two more stops in a short simulation, and keep
-[what is best](docs/model.md#the-plans-that-are-compared).
+Which tyres to change to, and how many more stops should follow, depends on the lap, on the traffic and on what counts: a win,
+the podium, the top 10 or the mean place. So the programs first try all of that in a short simulation, and keep
+[what is best for each lap](docs/model.md#the-plans-that-are-compared). You can also ask for one compound.
 
 The controls are glass, in the style of Apple's Liquid Glass. They blur what is behind them and, in Chrome and Edge, bend it
 at the rim as real glass would. *Tinted*, in the corner of the page, makes them nearly opaque.

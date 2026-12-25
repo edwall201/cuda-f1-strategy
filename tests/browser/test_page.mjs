@@ -66,7 +66,7 @@ const frame = page => page.evaluate(() => new Promise(done => requestAnimationFr
 async function settled(page) {
   await page.waitForFunction(() => shown && finished(shown.total) && stateKey === JSON.stringify(situation())
     && totalKey === JSON.stringify(shown.question) && shown.question.car === want.car && shown.question.engine === want.engine
-    && shown.question.goal === (want.goal ?? 'auto') && [null, shown.question.compound].includes(want.tyre)
+    && shown.question.goal === (want.goal ?? 'auto') && shown.question.compound === (want.tyre ?? 'auto')
     && rejoins.key === rejoinsKey(shown.question));
   await frame(page);
   return page;
@@ -86,14 +86,13 @@ const choose = (page, control, words) => page.locator(`#${control} label`, { has
 
 const ask = (...options) => execFileSync(program('f1_strategy'), ['--lap', '17', '--races', String(RACES), ...options], { encoding: 'utf8' });
 
-// [the lap, the numbers in the row, the stops that follow, where it comes out] for each lap of the stop: as printed, and as in
-// the table.
+// [the lap, the numbers in the row, the stops, where it comes out] for each lap of the stop: as printed, and as in the table.
 const numbers = words => (words.match(/[+−-]?\d+(\.\d+)?/g) ?? []).map(n => Number(n.replace('−', '-')));
-const later = words => (words.match(/\d+ [SMH]\b/g) ?? []).join();
+const stops = words => (words.match(/\d+ [SMH]\b/g) ?? []).join();
 const printed = answer => answer.split('\n').filter(line => /^(lap|never) /.test(line)).map(line => {
   const [all, places, ahead] = line.match(/ (\d+(?:-\d+)?) +(\w+ \d+%)/) ?? ['', '–', '–'];
   const [lap, win, podium, top10, place, gain, error, gained, gainedError] = numbers(line.replace(all, '').replace(/^never/, 'lap 0'));
-  return [lap, [win, podium, top10, place, gain, 2 * error, gained, 2 * gainedError], later(line), `${places.replace('-', '–')} ${ahead}`];
+  return [lap, [win, podium, top10, place, gain, 2 * error, gained, 2 * gainedError], stops(line), `${places.replace('-', '–')} ${ahead}`];
 });
 async function table(page) {
   if (!await page.evaluate(() => document.getElementById('numbers').open)) await page.locator('#numbers summary').click();
@@ -101,20 +100,30 @@ async function table(page) {
   await frame(page);
   const rows = await page.locator('#tables table').first().locator('tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell =>
     cell.textContent.replace(/soft|medium|hard/g, '').replace(/\s+/g, ' '))));
-  return rows.map(([lap, ...cells]) => [numbers(lap)[0] ?? 0, numbers(cells.slice(0, -3).join(' ')), later(cells.at(-1)), cells.slice(-3, -1).join(' ')]);
+  return rows.map(([stop, ...cells]) => {
+    const [lap = 0] = numbers(stop), [tyre] = stop.match(/\b[SMH]\b/) ?? [];
+    return [lap, numbers(cells.slice(0, -3).join(' ')), stops(`${lap} ${tyre} ${cells.at(-1)}`), cells.slice(-3, -1).join(' ')];
+  });
 }
 
 async function saysWhatTheCommandLineSays() {
   console.log('The numbers');
-  for (const [question, options] of [['car=NOR&tyre=HARD', '--car NOR --tyre HARD'], ['car=HAM&tyre=HARD&track=sc&goal=podium', '--car HAM --tyre HARD --sc --goal podium'],
+  for (const [question, options] of [['car=OCO', '--car OCO'], ['car=HAM&tyre=HARD&track=sc&goal=podium', '--car HAM --tyre HARD --sc --goal podium'],
     ['car=ALB&tyre=MEDIUM&track=vsc&goal=place', '--car ALB --tyre MEDIUM --vsc --goal place']]) {
     const page = await settled(await open(question)), rows = await table(page), lines = printed(ask(...options.split(' ')));
     const near = (a, b) => Math.abs(a - b) < (Math.abs(b) < 40 && String(a).length > 5 ? 0.011 : 0.016);
-    const wrong = lines.filter(([lap, values, stops, out], i) => {
+    const wrong = lines.filter(([lap, values, its, out], i) => {
       const [itsLap, itsValues, itsStops, itsOut] = rows[i] ?? [];
-      return itsLap !== lap || itsStops !== stops || itsOut !== out || itsValues.length !== (i ? 8 : 4) || !itsValues.every((v, k) => near(v, values[k]));
+      return itsLap !== lap || itsStops !== its || itsOut !== out || itsValues.length !== (i ? 8 : 4) || !itsValues.every((v, k) => near(v, values[k]));
     });
     expect(lines.length > 40 && rows.length === lines.length && wrong.length === 0, `as in f1_strategy ${options}`, `${rows.length} rows, ${lines.length} lines; ${JSON.stringify(wrong[0])}`);
+    // Above the chart: the tyres, and how many stops follow, for laps in a row.
+    const ways = lines.filter(([lap]) => lap).map(([, , its]) => `${its.match(/[SMH]/)[0]} ${its.split(',').length - 1}`), runs = ways.filter((way, i) => way !== ways[i - 1]);
+    const above = await page.locator('#curve svg svg').evaluateAll(marks => marks.map(mark => {
+      const words = mark.nextSibling?.nodeName === 'text' ? mark.nextSibling.textContent : '';
+      return `${mark.querySelector('text').textContent} ${words === '' ? '?' : /to the end/.test(words) ? 0 : parseInt(words.replace(/\D/g, ''))}`;
+    }));
+    expect(above.length === runs.length && above.every((way, i) => way === runs[i] || way === `${runs[i][0]} ?`), `and above the chart: ${runs.join(', ')}`, above.join());
     await page.close();
   }
 
@@ -136,7 +145,17 @@ async function saysWhatTheCommandLineSays() {
     await page.close();
   }
 
-  const late = await settled(await open('car=VER&goal=win')), [verdict, why] = await late.evaluate(() => {
+  const late = await settled(await open('car=VER&goal=win')), said = await late.evaluate(() => {
+    const cases = (n, holds, wear, instead) => Array(n).fill({ holds, wear, instead });
+    return [[cases(20, true, 100)], [cases(16, true, 100), cases(3, false, 130, 'an earlier stop'), cases(1, false, 60, 'other tyres')],
+      [cases(9, true, 100), cases(5, false, 100, 'other tyres'), cases(3, false, 70, 'a later stop'), cases(2, false, 130, 'an earlier stop'), cases(1, false, 60, 'staying out to the end')]]
+      .map(all => suretyWords(all.flat()).join(' ').trim());
+  });
+  expect(said.join(' | ') === 'Holds for any likely tyre wear The advice holds in all 20 equally likely cases. '
+    + '| Holds for most of the likely tyre wear The advice holds in 16 of 20 equally likely cases. In 3 with more wear, an earlier stop is clearly better; in 1 with less wear, other tyres. '
+    + '| ⚠ Depends on the tyre wear The advice holds in 9 of 20 equally likely cases. In 5, other tyres are clearly better; in 6, a later stop, an earlier stop or staying out to the end.',
+    'it says for which wear the advice does not hold, and what is better then', said.join(' | '));
+  const [verdict, why] = await late.evaluate(() => {
     const {plans, races} = shown.total;  // as if every lap that the stop comes later were worth 0.4 points
     plans.forEach((plan, k) => plan.finish = plan.finish.map((_, p) => p ? 0 : races * (0.3 + 0.004 * k)));
     return conclusion(view());
@@ -145,12 +164,20 @@ async function saysWhatTheCommandLineSays() {
     'and it has words for no stop at all', `${verdict} ${why}`);
   await late.close();
 
-  const page = await judged(await open('car=NOR&tyre=HARD')), answer = ask('--car', 'NOR', '--tyre', 'HARD', '--wear');
-  const [, best, holds] = answer.match(/stop on lap (\d+)\. It holds in (\d+) of 20/);
-  expect(await text(page, '#verdict') === `Stay out until lap ${best}.`, 'the same advice', await text(page, '#verdict'));
+  const page = await judged(await open('car=NOR')), answer = ask('--car', 'NOR', '--wear');
+  const [, best, tyres, holds] = answer.match(/stop on lap (\d+) for (\w+)\. It holds in (\d+) of 20/);
+  expect(await text(page, '#verdict') === `Stay out until lap ${best}, then ${tyres}.`, 'the same advice', await text(page, '#verdict'));
   const dots = await page.locator('#wears circle').evaluateAll(dots => dots.map(dot => dot.getAttribute('fill') === 'var(--chosen)'));
   expect(dots.length === 20 && dots.filter(Boolean).length === Number(holds) && (await text(page, '#sure-text')).includes(`holds in ${holds} of 20`),
     'which holds for the wear in as many of the 20 cases', `${dots.filter(Boolean).length} of ${dots.length}, not ${holds}: ${await text(page, '#sure-text')}`);
+  const instead = await page.evaluate(() => {  // five cases in which every stop wins half of the races, but one of them more
+    const {advice, plans: {length, [advice]: {stops: [[lap, tyres]]}}} = view();
+    const sum = (best, stops) => ({races: 1000, ms: Infinity, plans: shown.total.plans.map((plan, k) => ({
+      stops: k === best && stops || plan.stops, finish: plan.finish.map((_, p) => p ? 0 : k === best ? 600 : 500)}))});
+    others.sums = [[advice], [advice, [[lap, 'SOFT']]], [advice - 3], [advice + 3], [length - 1, []]].map(best => ({auto: sum(...best), [tyres]: sum()}));
+    return surety(view()).map(c => c.holds ? 'nothing' : c.instead).sort().join(', ');
+  });
+  expect(instead === 'a later stop, an earlier stop, nothing, other tyres, staying out to the end', 'and it knows what is better in the others', instead);
   await page.close();
 }
 
@@ -159,7 +186,7 @@ async function movesTheStop() {
   const page = await judged(await open('car=NOR'));
   let asked = 0;
   page.on('request', () => ++asked);
-  const plot = await page.locator('#curve svg').boundingBox(), titles = new Set(), values = new Set();
+  const plot = await page.locator('#curve > svg').boundingBox(), titles = new Set(), values = new Set();
   await page.mouse.move(plot.x + 150, plot.y + 120);
   await page.mouse.down();
   for (let x = 150; x <= 600; x += 30) {
@@ -211,10 +238,13 @@ async function saysWhereItComesOut() {
 
   await page.keyboard.press('Home');
   asked.length = 0;
-  await choose(page, 'goal', 'Podium');
   await page.locator('input[value=cpu_omp]').check();
   await settled(page);
-  expect(asked.length === 0, 'it does not depend on what counts, nor on the engine', asked.join());
+  const forWins = asked.length;
+  await choose(page, 'goal', 'Podium');
+  await settled(page);
+  expect(forWins === 0 && asked.length === 1 && asked[0].includes('goal=podium'), 'it does not depend on the engine, but on what counts', asked.join());
+  asked.length = 0;
   let release;
   const held = new Promise(done => { release = done; });
   await page.route('**/api/rejoin*', async route => {
@@ -252,17 +282,23 @@ async function answersTheLastQuestion() {
   await choose(page, 'goal', 'Podium');
   await page.unroute('**/api/run*');
   await settled(page);
-  const rows = JSON.stringify((await table(page)).map(([lap, [win, podium]]) => [lap, win, podium]));
-  const lines = printed(ask('--car', 'VER', '--tyre', 'MEDIUM', '--sc', '--goal', 'podium')).map(([lap, [win, podium]]) => [lap, win, podium]);
-  expect(JSON.parse(rows).every(([lap, win, podium], i) => lap === lines[i][0] && Math.abs(win - lines[i][1]) < 0.011 && Math.abs(podium - lines[i][2]) < 0.011),
-    'the answer is the one to the last question', rows);
+  const some = rows => rows.map(([lap, [win, podium]]) => [lap, win, podium]);
+  const answers = (rows, ...tyre) => {
+    const lines = some(printed(ask('--car', 'VER', '--sc', '--goal', 'podium', ...tyre)));
+    return rows.length === lines.length && rows.every(([lap, win, podium], i) => lap === lines[i][0] && Math.abs(win - lines[i][1]) < 0.011 && Math.abs(podium - lines[i][2]) < 0.011);
+  };
+  const mediums = some(await table(page)), rows = JSON.stringify(mediums);
+  expect(answers(mediums, '--tyre', 'MEDIUM'), 'the answer is the one to the last question', rows);
   expect(/^VER is on the podium in /.test(await text(page, '#why')), 'and says so', await text(page, '#why'));
 
   await page.waitForFunction(() => location.hash.includes('goal=podium'));
   await page.reload();
   await settled(page);
-  const again = JSON.stringify((await table(page)).map(([lap, [win, podium]]) => [lap, win, podium]));
-  expect(again === rows, 'the address has the whole question', await page.evaluate(() => location.hash));
+  expect(JSON.stringify(some(await table(page))) === rows, 'the address has the whole question', await page.evaluate(() => location.hash));
+  await choose(page, 'tyre', 'Best');
+  await settled(page);
+  const best = some(await table(page));
+  expect(answers(best) && !answers(best, '--tyre', 'MEDIUM'), 'and the best tyres can be chosen again', JSON.stringify(best));
   await page.close();
 
   const other = await settled(await open('car=XYZ&tyre=WOOD&track=snow&wear=999&goal=glory&engine=steam&stop=-4').then(async page => {
@@ -359,7 +395,7 @@ async function canBeUsedWithoutAMouse() {
 
   const phone = await judged(await open('car=NOR', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
   await phone.locator('#curve').scrollIntoViewIfNeeded();
-  const plot = await phone.locator('#curve svg').boundingBox(), session = await phone.context().newCDPSession(phone);
+  const plot = await phone.locator('#curve > svg').boundingBox(), session = await phone.context().newCDPSession(phone);
   const touch = (type, x, y) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
   const swipe = async (dx, dy) => {
     await touch('touchStart', plot.x + 150, plot.y + 200);

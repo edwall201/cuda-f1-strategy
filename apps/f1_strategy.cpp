@@ -22,7 +22,7 @@ using namespace f1::cli;
 struct Options {
     std::string race = "2024_spain";
     std::string car = "NOR";
-    std::string tyre;  // the planner's choice
+    std::string tyre;  // the best for each lap
     int goal = f1::kWithinReach;
     std::string engine;  // the fastest
     int lap = 0;  // the first that the file has
@@ -40,9 +40,9 @@ void print_usage(const char* prog) {
         "  --race NAME     race file (default 2024_spain), see races/\n"
         "  --lap L         the race so far: L laps (default: the first that the file has)\n"
         "  --car CODE      whose stop (default NOR)\n"
-        "  --tyre T        SOFT, MEDIUM or HARD to change to (default: the planner's choice)\n"
-        "  --goal G        win, podium, top10 or place: what decides how many stops follow (default: the first of\n"
-        "                  these that is within reach)\n"
+        "  --tyre T        SOFT, MEDIUM or HARD to change to (default: the best ones for each lap)\n"
+        "  --goal G        win, podium, top10 or place: what decides on the tyres and how many stops follow (default:\n"
+        "                  the first of these that is within reach)\n"
         "  --races N       simulated races per plan, e.g. 65536 or 2^20 (default 2^16)\n"
         "  --sc, --vsc     a safety car or virtual safety car comes out now\n"
         "  --engine NAME   see --list (default: the last one in the list)\n"
@@ -106,9 +106,9 @@ Options parse_args(int argc, char** argv) {
     return o;
 }
 
-std::string describe(const f1::Plan& plan, std::size_t from) {
+std::string describe(const f1::Plan& plan, std::size_t from, std::size_t to = f1::kMaxStops) {
     std::string text;
-    for (std::size_t k = from; k < f1::kMaxStops && plan.stops[k].lap != f1::kNoStop; ++k) {
+    for (std::size_t k = from; k < to && plan.stops[k].lap != f1::kNoStop; ++k) {
         const char* name = f1::to_string(static_cast<f1::Compound>(plan.stops[k].compound));
         text += (text.empty() ? "" : ", ") + std::to_string(plan.stops[k].lap) + " " + name[0];
     }
@@ -149,14 +149,9 @@ int run(const Options& o) {
         fail("unknown engine " + o.engine + " (see --list)");
     }
 
-    int compound = 0;
-    if (!o.tyre.empty()) {
-        compound = f1::parse_compound(o.tyre);
-        if (compound < 0) {
-            fail("unknown tyre " + o.tyre);
-        }
-    } else {
-        compound = f1::next_compound(s, car);
+    const int compound = o.tyre.empty() ? f1::kBestTyres : f1::parse_compound(o.tyre);
+    if (!o.tyre.empty() && compound < 0) {
+        fail("unknown tyre " + o.tyre);
     }
 
     std::printf("%s %s, after lap %d of %d%s\n", file.title.c_str(), file.date.substr(0, 4).c_str(), s.race.lap,
@@ -202,18 +197,20 @@ int run(const Options& o) {
     q.races = o.races;
     q.seed = o.seed;
     if (q.plans.empty()) {
-        fail("no legal plan is left with these tyres");
+        fail(o.tyre.empty() ? "no legal plan is left" : "no legal plan is left with these tyres");
     }
     const f1::Result r = engine->run(q);
-    const std::vector<f1::Rejoin> rejoins = f1::rejoin(s.race, car, compound);
+    const std::vector<f1::Rejoin> rejoins = f1::rejoin(s.race, car, q.plans);
 
-    std::printf("\n%s on %s, %d laps old: when to change to %s?  %lld races per plan, %s, %.1f ms\n\n", o.car.c_str(),
-                f1::to_string(static_cast<f1::Compound>(now.compound)), now.age,
-                f1::to_string(static_cast<f1::Compound>(compound)), o.races, engine->name.c_str(), r.elapsed_ms);
+    const std::string question = o.tyre.empty() ? "stop, and for which tyres"
+                                                : std::string("change to ") + f1::to_string(static_cast<f1::Compound>(compound));
+    std::printf("\n%s on %s, %d laps old: when to %s?  %lld races per plan, %s, %.1f ms\n\n", o.car.c_str(),
+                f1::to_string(static_cast<f1::Compound>(now.compound)), now.age, question.c_str(), o.races,
+                engine->name.c_str(), r.elapsed_ms);
     const int first_lap = q.plans[0].stops[0].lap;
-    std::printf("stop on      win   podium   top 10   mean   comes out          against %s\n",
+    std::printf("stop on        win   podium   top 10   mean   comes out          against %s\n",
                 first_lap == f1::kNoStop ? "no stop" : ("stopping on lap " + std::to_string(first_lap)).c_str());
-    std::printf("               %%        %%        %%  place   place  behind      win, %% points       places         then\n");
+    std::printf("                 %%        %%        %%  place   place  behind      win, %% points       places         then\n");
     const char* const mark[] = {"   <- best for a win", "   <- best for the podium", "   <- best for the top 10",
                                 "   <- best mean place"};
     std::size_t best = 0;
@@ -226,10 +223,10 @@ int run(const Options& o) {
         const f1::Tally& t = r.plans[k];
         const f1::Estimate win = f1::win_gain(t, o.races);
         const f1::Estimate places = f1::places_gain(t, o.races);
-        const int lap = q.plans[k].stops[0].lap;
-        const std::string out = lap == f1::kNoStop ? "" : describe(rejoins[static_cast<std::size_t>(lap - s.race.lap - 1)], s);
-        std::printf("%-7s %8.2f %8.2f %8.2f %6.2f   %-17s  %+6.2f +- %.2f   %+6.3f +- %.3f   %s%s\n",
-                    lap == f1::kNoStop ? "never" : ("lap " + std::to_string(lap)).c_str(),
+        const bool stops = q.plans[k].stops[0].lap != f1::kNoStop;
+        const std::string out = stops ? describe(rejoins[k], s) : "";
+        std::printf("%-9s %8.2f %8.2f %8.2f %6.2f   %-17s  %+6.2f +- %.2f   %+6.3f +- %.3f   %s%s\n",
+                    stops ? ("lap " + describe(q.plans[k], 0, 1)).c_str() : "never",
                     100.0 * f1::chance_of_top(t, o.races, 1).value, 100.0 * f1::chance_of_top(t, o.races, 3).value,
                     100.0 * f1::chance_of_top(t, o.races, 10).value, f1::mean_position(t, o.races).value, out.c_str(),
                     100.0 * win.value, 100.0 * win.std_error, places.value, places.std_error, describe(q.plans[k], 1).c_str(),
@@ -238,13 +235,15 @@ int run(const Options& o) {
     std::printf("\ncomes out: its places one lap after the stop, without the best and the worst tenth of the races, and the car "
                 "that is most often ahead\n");
     if (o.wear) {
-        const int stop = q.plans[f1::advised(r.plans, o.races, chosen.goal)].stops[0].lap;
+        const f1::Stop stop = q.plans[f1::advised(r.plans, o.races, chosen.goal)].stops[0];
         const std::vector<bool> held = f1::holds(s, car, compound, chosen.goal, stop, o.races);
         if (held.empty()) {
             fail("this race file has no other cases of the tyre wear (calibrate/fit.py writes them)");
         }
+        const char* const names[] = {"softs", "mediums", "hards"};
         std::printf("\nThe advice is %s. It holds in %d of %d equally likely cases of the tyre wear.\n",
-                    stop == f1::kNoStop ? "not to stop" : ("to stop on lap " + std::to_string(stop)).c_str(),
+                    stop.lap == f1::kNoStop ? "not to stop"
+                                            : ("to stop on lap " + std::to_string(stop.lap) + " for " + names[stop.compound]).c_str(),
                     static_cast<int>(std::count(held.begin(), held.end(), true)), static_cast<int>(held.size()));
     }
     return done();

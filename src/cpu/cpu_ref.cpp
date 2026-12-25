@@ -385,22 +385,22 @@ std::vector<std::vector<long long>> forecast(const Race& race, long long races, 
     return count;
 }
 
-std::vector<Rejoin> rejoin(const Race& race, int car, int compound, long long races, uint64_t seed) {
+std::vector<Rejoin> rejoin(const Race& race, int car, const std::vector<Plan>& plans, long long races, uint64_t seed) {
     Query q;
     q.race = race;
     q.focus = car;
+    q.plans = plans;
     q.races = races;
     q.seed = seed;
+    check(q);
     const std::size_t n = static_cast<std::size_t>(race.num_cars);
     std::vector<Rejoin> count;
-    for (int lap = race.lap + 1; lap < race.laps; ++lap) {
-        q.plans.push_back({{{lap, compound}}});
+    int last = race.lap;
+    for (const Plan& plan : plans) {
+        const int lap = plan.stops[0].lap;
         count.push_back({lap, std::vector<long long>(n), std::vector<long long>(n)});
+        last = lap < race.laps ? std::max(last, lap) : last;
     }
-    if (count.empty()) {
-        return count;
-    }
-    check(q);
 #pragma omp parallel
     {
         std::vector<Rejoin> mine = count;
@@ -411,11 +411,13 @@ std::vector<Rejoin> rejoin(const Race& race, int car, int compound, long long ra
             // from every lap on which the car could stop.
             Field stays_out = start(q, {}, race_index);
             int called_in = race.lap;  // a safety car or VSC has already brought forward the stops planned up to here
-            for (std::size_t k = 0; k < mine.size() && mine[k].lap + 1 < stays_out.cars[car].out_lap; ++k) {
-                const int lap = mine[k].lap;
-                if (lap > called_in) {
+            for (int lap = race.lap + 1; lap <= last && lap + 1 < stays_out.cars[car].out_lap; ++lap) {
+                for (std::size_t k = 0; k < mine.size() && lap > called_in; ++k) {
+                    if (mine[k].lap != lap) {
+                        continue;
+                    }
                     Field stops = stays_out;
-                    stops.cars[car].plan = q.plans[k];
+                    stops.cars[car].plan = plans[k];
                     drive(q, race_index, lap, stops);
                     drive(q, race_index, lap + 1, stops);
                     const int place = place_of(car, stops, race.num_cars);

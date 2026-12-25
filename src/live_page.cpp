@@ -16,7 +16,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -275,7 +274,6 @@ struct LivePage::Impl {
         const Situation& s = situation(request);
         const Race& race = s.now.race;
         const RaceFile& file = load(s.race);
-        const Planner planner = s.now.planner();
         std::vector<int> order;
         int fastest = 1 << 30;
         for (int c = 0; c < race.num_cars; ++c) {
@@ -325,7 +323,6 @@ struct LivePage::Impl {
                 }
                 json.field("gap_ms", car.gap_ms).field("compound", to_string(static_cast<Compound>(car.compound)));
                 json.field("age", car.age).field("pace_ms", car.pace_ms - fastest);
-                json.field("next_compound", to_string(static_cast<Compound>(next_compound(s.now, planner, c))));
                 json.field("chance", chance / 256.0).key("stops");
                 stops(json, car.plans[likely].stops);
             }
@@ -346,25 +343,47 @@ struct LivePage::Impl {
         json.close(']');
     }
 
-    // Whose stop, and for which tyres.
-    static std::pair<int, int> stop_of(const httplib::Request& request, const Snapshot& now) {
+    // Whose stop.
+    static int car_of(const httplib::Request& request, const Snapshot& now) {
         const int car = now.car(text_param(request, "car"));
         if (car < 0 || now.race.cars[car].out) {
             throw BadRequest(text_param(request, "car") + " is not in the race");
         }
-        const int compound = parse_compound(text_param(request, "compound"));
-        if (compound < 0) {
-            throw BadRequest("compound must be SOFT, MEDIUM or HARD");
+        return car;
+    }
+
+    // The plans to compare for this car.
+    static const Candidates& candidates(const httplib::Request& request, Situation& s, int car) {
+        const std::string tyres = text_param(request, "compound");
+        const int compound = tyres == "auto" ? kBestTyres : parse_compound(tyres);
+        if (compound < 0 && tyres != "auto") {
+            throw BadRequest("compound must be SOFT, MEDIUM, HARD or auto");
         }
-        return {car, compound};
+        const int goal = parse_goal(text_param(request, "goal"));
+        if (goal < 0) {
+            throw BadRequest("goal must be win, podium, top10, place or auto");
+        }
+        const std::array<int, 3> asked = {car, compound, goal};
+        auto known = s.plans.find(asked);
+        if (known == s.plans.end()) {
+            known = s.plans.emplace(asked, choose_plans(s.now, car, compound, static_cast<Goal>(goal))).first;
+        }
+        if (known->second.plans.empty()) {
+            throw BadRequest(compound == kBestTyres ? "no legal plan is left" : "no legal plan is left with these tyres");
+        }
+        return known->second;
     }
 
     std::string rejoin(const httplib::Request& request) {
-        const Snapshot& now = situation(request).now;
-        const auto [car, compound] = stop_of(request, now);
+        Situation& s = situation(request);
+        const Snapshot& now = s.now;
+        const int car = car_of(request, now);
         Json json;
         json.open('{').key("stops").open('[');
-        for (const Rejoin& stop : f1::rejoin(now.race, car, compound)) {
+        for (const Rejoin& stop : f1::rejoin(now.race, car, candidates(request, s, car).plans)) {
+            if (stop.lap == kNoStop) {
+                continue;
+            }
             json.open('{').field("lap", stop.lap).key("place").open('[');
             for (const long long count : stop.place) {
                 json.value(count);
@@ -384,31 +403,19 @@ struct LivePage::Impl {
         Situation& s = situation(request);
         Query q;
         q.race = s.now.race;
-        int compound = 0;
-        std::tie(q.focus, compound) = stop_of(request, s.now);
+        q.focus = car_of(request, s.now);
         const Engine* const engine = find_engine(text_param(request, "engine"));
         if (engine == nullptr) {
             throw BadRequest("no engine called " + text_param(request, "engine"));
         }
-        const int goal = parse_goal(text_param(request, "goal"));
-        if (goal < 0) {
-            throw BadRequest("goal must be win, podium, top10, place or auto");
-        }
-        const std::array<int, 3> asked = {q.focus, compound, goal};
-        auto known = s.plans.find(asked);
-        if (known == s.plans.end()) {
-            known = s.plans.emplace(asked, choose_plans(s.now, q.focus, compound, static_cast<Goal>(goal))).first;
-        }
-        q.plans = known->second.plans;
-        if (q.plans.empty()) {
-            throw BadRequest("no legal plan is left with these tyres");
-        }
+        const Candidates& chosen = candidates(request, s, q.focus);
+        q.plans = chosen.plans;
         q.races = number_param(request, "races", 1, kMostRaces);
         q.first_race = number_param(request, "first", 0, 1LL << 40);
         const Result result = engine->run(q);
 
         Json json;
-        json.open('{').field("ms", result.elapsed_ms).field("races", q.races).field("goal", to_string(known->second.goal));
+        json.open('{').field("ms", result.elapsed_ms).field("races", q.races).field("goal", to_string(chosen.goal));
         json.key("plans").open('[');
         uint64_t checksum = 0;
         for (std::size_t k = 0; k < q.plans.size(); ++k) {

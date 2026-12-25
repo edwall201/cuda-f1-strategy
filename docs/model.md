@@ -117,10 +117,10 @@ compounds together: some with more wear and some with less, and with the compoun
 errors are more common than in a normal distribution, so the cases are quantiles of Student's *t* with 5 degrees of
 freedom.
 
-The page and `f1_strategy --wear` simulate every lap again in each case, with the best number of later stops and with
-rivals who know about the wear, too. The advice *holds* in a case if it costs less than one percentage point there against
-the best lap, or 0.1 places. The page calls 19 or 20 of 20 "holds for any likely tyre wear" and warns when it is fewer
-than 15.
+The page and `f1_strategy --wear` simulate every lap again in each case, with the tyres and the number of later stops that are
+best there, and with rivals who know about the wear, too. The advice names a lap and a compound. It *holds* in a case if that
+stop costs less than one percentage point there against the best one, or 0.1 places. The page calls 19 or 20 of 20 "holds for
+any likely tyre wear" and warns when it is fewer than 15.
 
 Two simpler ideas did not work. With one factor for all compounds, the advice claimed to hold in 93% of the cases, and held
 in 75%. And the lap that is best on average over the 20 cases is no better than the one for the expected wear: against the
@@ -135,18 +135,32 @@ likely.
 
 ### The plans that are compared
 
-They differ in the lap of the next stop. What follows it is up to the simulator. For no, one and two more stops, the
-planner finds the laps and tyres that are the fastest alone on the track. How many stops it should be depends on the
-traffic, so all three are tried in 4,096 races, and the one that is best for the goal is kept: the chance to win, to be on
-the podium or in the top 10, or the mean place. On the laps around a change from one number to another, both are about as
-good, so these two are tried in 16,384 more. None of these are races of the result, because a plan looks better than it is
-in the races that chose it.
+They differ in the lap of the next stop. What comes with it is up to the simulator: the tyres, and no, one or two more stops
+after it. For each of these nine ways on, the planner finds the later stops that are the fastest alone on the track. Which
+way is best for a lap depends on the traffic, and on the goal: the chance to win, to be on the podium or in the top 10, or
+the mean place. So they are tried:
 
-To see what this is worth, every way on was simulated 32,768 times in 2,920 situations: 73 races after 15, 30, 50 and 70%
-of the distance, with and without a safety car, for five cars each. If the planner chose the number of stops too, as it
-does for the rivals, that would cost more than half a percentage point on 2.5% of the laps, and up to 32 points. The number
-that did best in the trial does so on 0.01%, and costs 1 point at most. Where the two differ, the trial has fewer stops in
-nine of ten cases: a car that is alone on the track loses no place by a stop.
+1. Every way in 1,024 races, for every third lap. If it is more than two percentage points behind the best one both before and
+   after some lap, it is dropped for that lap.
+2. All others in 4,096 races, for every lap. For each lap the best way is chosen. But a change from one lap to the next has
+   to gain a quarter of a point, and so have other tyres than the planner's. Otherwise chance would decide between ways that
+   are about as good.
+3. Around each change, both ways in 16,384 more races, and then the choice again.
+
+None of these are races of the result, because a plan looks better than it is in the races that chose it.
+
+To see what this is worth, every way was simulated 32,768 times in 2,860 situations: 73 races after 15, 30, 50 and 70% of the
+distance, as they were and with a safety car now, for five cars each. So much is lost against the best way for the same lap,
+in percentage points, or in tenths of a place where the place is the goal:
+
+| The tyres | The number of later stops | Lost on average | More than one point | At most |
+|---|---|---:|---:|---:|
+| of the planner, for any lap | of the planner | 0.57 | 9.1% | 48 |
+| of the planner, for any lap | tried | 0.40 | 6.8% | 41 |
+| tried | tried | **0.02** | **0.01%** | **1.5** |
+
+The planner can be so far off because it names one compound for the next stop, whenever that is, and because a car that is
+alone on the track loses no place by a stop.
 
 ### Constants
 
@@ -310,12 +324,26 @@ cases said:
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 250 | 51% | 49 ± 4% |
-| 15 to 18 | 152 | 81% | 83 ± 3% |
-| 19 or 20 | 270 | 99% | 98 ± 1% |
-| all | 672 | 77% | 76 ± 2% |
+| fewer than 15 of the 20 cases | 319 | 44% | 42 ± 4% |
+| 15 to 18 | 113 | 82% | 78 ± 5% |
+| 19 or 20 | 240 | 99% | 98 ± 1% |
+| all | 672 | 70% | 68 ± 3% |
 
 This is only about the wear. Whether the rest of the model is right, the tables above have to say.
+
+And the tyres? For the 1,695 stops in these races, here are the best ones one lap before, and those that the team took. If a
+safety car or VSC came out on the lap of the stop, the program knows that, as the team did:
+
+| Stops | Number | As the planner's | As the simulation's | Where these two differ: planner | Simulation |
+|---|---:|---:|---:|---:|---:|
+| a safety car or VSC has just come out | 233 | 57.9% | **64.4%** | 7 | **22** |
+| one is out already | 27 | 74.1% | 74.1% | 0 | 0 |
+| on a green track | 1435 | 63.2% | 63.7% | 38 | 45 |
+| all | 1695 | 62.7% | **64.0%** | 45 | **67** |
+
+On a green track the two are about as good a guess. When a safety car has just come out, many cars come in at once and the
+traffic decides, and there the teams side with the simulation. Neither can come close to 100%: a team also knows which sets it
+has left, and what its drivers say about them.
 
 ### The honest footnotes
 
