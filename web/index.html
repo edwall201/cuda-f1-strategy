@@ -45,7 +45,7 @@ body {
   margin: 0; color: var(--ink); font: 15px/1.47 -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   background: var(--page); position: relative;
 }
-h1, h2, h3, p, figure, fieldset, legend, ul, dl, dd { margin: 0; padding: 0; }
+h1, h2, h3, p, figure, ul, dl, dd { margin: 0; padding: 0; }
 h1, h2, .hero, .tiles dd { font-family: -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
 h1 { font-size: 36px; line-height: 1.15; letter-spacing: -.022em; }
 h2 { font-size: 17px; line-height: 1.35; letter-spacing: -.008em; }
@@ -88,7 +88,7 @@ h2 { font-size: 17px; line-height: 1.35; letter-spacing: -.008em; }
 .glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
 .glass::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: radial-gradient(90px circle at var(--x, 50%) var(--y, 50%), light-dark(rgba(255, 255, 255, .8), rgba(255, 255, 255, .2)), transparent); opacity: 0; transition: opacity .35s; }
 @media (hover: hover) { .glass:hover::after { opacity: 1; } }
-.glass .name { flex: none; float: left; }  /* float: without it a legend stays out of the row */
+.glass .name { flex: none; }
 
 header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; }
 header .note { flex: 1; min-width: 250px; padding-top: 10px; }
@@ -137,7 +137,7 @@ option { color: var(--ink); background: var(--surface); }
 
 /* A slider: the browser's own one does the work, and what can be seen of its thumb is drawn over it, because a browser's
    thumb cannot bend what is behind it. While it is held, it is a lens. */
-.slider { position: relative; flex: 1; display: block; min-width: 70px; height: 34px; --w: 34px; --h: 22px; }
+.slider { position: relative; flex: 1; display: block; width: 130px; min-width: 70px; height: 34px; --w: 34px; --h: 22px; }
 .slider input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 100%; margin: 0; background: none; outline: 0; cursor: pointer; }
 .slider input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--chosen) calc(var(--w) / 2 + var(--at, 0) * (100% - var(--w))), var(--fill) 0); }
 .slider input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--chosen) calc(var(--w) / 2 + var(--at, 0) * (100% - var(--w))), var(--fill) 0); }
@@ -154,7 +154,7 @@ option { color: var(--ink); background: var(--surface); }
   scale: 1.5; background: light-dark(rgba(255, 255, 255, .16), rgba(255, 255, 255, .06)); backdrop-filter: var(--lens,);
   box-shadow: inset 1px 1px 1.5px -.5px var(--rim), inset -1px -1px 1.5px -.5px var(--rim-2), 0 0 0 .5px rgba(0, 0, 0, .14), 0 4px 14px rgba(0, 0, 0, .20);
 }
-.slider.large { height: 26px; margin-bottom: 8px; --w: 40px; --h: 26px; }
+.slider.large { width: auto; height: 26px; margin-bottom: 8px; --w: 40px; --h: 26px; }
 #stop { cursor: ew-resize; }
 output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #lap-text { min-width: 7.6ch; }  /* a width that changes would move the other controls, too */
@@ -249,8 +249,8 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
   .minor { display: none; }
 }
 @media (max-width: 400px) {
-  fieldset.glass:not(.small) { flex-wrap: wrap; gap: 0; height: auto; padding: 9px 16px 5px; }
-  fieldset.glass:not(.small) .name { width: 100%; }
+  .glass[role]:not(.small) { flex-wrap: wrap; gap: 0; height: auto; padding: 9px 16px 5px; }
+  .glass[role]:not(.small) .name { width: 100%; }
   .controls .segments { margin: 0 -11px; }
 }
 @media (prefers-contrast: more), (forced-colors: active) {  /* nothing shines through, and everything has an edge */
@@ -296,6 +296,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
   <g mask="url(#low)"><use href="#cars" filter="url(#near)"/></g>
   <g mask="url(#top)">
     <g fill="none" filter="url(#glow)" opacity=".5">
+      <rect width="1920" height="420"/>  <!-- not to be seen, but without it Safari cuts the glow off beside the lines -->
       <path d="M-90 416C158 322 480 255 812 231C1102 212 1260 160 1324 63C1359 10 1372 -40 1378 -90" stroke="var(--hot)" stroke-width="60"/>
       <path d="M-90 524C182 388 510 311 848 283C1168 260 1332 190 1396 73C1427 14 1440 -40 1444 -90" stroke="var(--cold)" stroke-width="64"/>
     </g>
@@ -307,17 +308,17 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
   <header>
     <h1>Pit now, or later?</h1>
     <p class="note" id="machine">Starting…</p>
-    <fieldset class="glass small"><legend class="name">Glass</legend><span class="segments" id="look"></span></fieldset>
+    <div class="glass small" role="radiogroup" aria-labelledby="look-name"><span class="name" id="look-name">Glass</span><span class="segments" id="look"></span></div>
   </header>
 
   <form class="controls" id="controls" aria-label="The situation" onsubmit="return false">
     <label class="glass race"><span class="name">Race</span><select id="race"></select></label>
     <label class="glass"><span class="name">Laps done</span><span class="slider"><input type="range" id="lap" min="0" max="0" value="0"><i></i></span><output id="lap-text" for="lap"></output></label>
     <label class="glass driver"><span class="name">Driver</span><select id="car"></select></label>
-    <fieldset class="glass"><legend class="name">Change to</legend><span class="segments" id="tyre"></span></fieldset>
-    <fieldset class="glass"><legend class="name">Track</legend><span class="segments" id="track"></span></fieldset>
+    <div class="glass" role="radiogroup" aria-labelledby="tyre-name"><span class="name" id="tyre-name">Change to</span><span class="segments" id="tyre"></span></div>
+    <div class="glass" role="radiogroup" aria-labelledby="track-name"><span class="name" id="track-name">Track</span><span class="segments" id="track"></span></div>
     <label class="glass"><span class="name">Tyre wear</span><span class="slider"><input type="range" id="wear" min="40" max="200" step="5" value="100"><i></i></span><output id="wear-text" for="wear"></output></label>
-    <fieldset class="glass"><legend class="name">What counts</legend><span class="segments" id="goal"></span></fieldset>
+    <div class="glass" role="radiogroup" aria-labelledby="goal-name"><span class="name" id="goal-name">What counts</span><span class="segments" id="goal"></span></div>
   </form>
 
   <p class="card" id="problem" role="alert" hidden></p>
@@ -351,7 +352,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
       <h2 id="choice-title"></h2>
       <p class="note" id="choice-then"></p>
       <p class="note" id="choice-rejoin">&nbsp;</p>
-      <p><span class="hero" id="hero"></span> <span class="unit" id="hero-unit"></span></p>
+      <p id="choice-value"><span class="hero" id="hero"></span> <span class="unit" id="hero-unit"></span></p>
       <p id="hero-gain"></p>
       <p class="note" id="choice-tyres">&nbsp;</p>
       <dl class="tiles" id="tiles"></dl>
@@ -783,7 +784,7 @@ const tyresOn = v => v.state.cars.find(car => car.code === v.code).compound;
 
 function suretyWords(cases) {
   const n = cases.length, held = cases.filter(c => c.holds).length;
-  const title = held > 0.9 * n ? 'Holds for any likely tyre wear' : held >= 0.75 * n ? 'Holds for most of the likely tyre wear' : '⚠ Depends on the tyre wear';
+  const title = held > 0.9 * n ? 'Holds for any likely tyre wear' : held >= 0.75 * n ? 'Holds for most of the likely tyre wear' : '⚠\ufe0e Depends on the tyre wear';
   const kinds = Object.entries(Object.groupBy(cases.filter(c => !c.holds), c => c.instead)).sort(([, a], [, b]) => b.length - a.length);
   const others = kinds.length > 2 ? kinds.splice(1) : [];  // in one, or the line would be too long
   const better = kinds.map(([instead, those], i) => {
@@ -844,8 +845,9 @@ function redraw() {
   }
 }
 
-// The texts of the advice take more or fewer lines. They only grow, until the window gets another width: or the charts below
-// would jump while a slider moves.
+// These texts take more or fewer lines. They only grow, until the window gets another width: or the charts below them would
+// jump while a slider moves.
+const texts = ['verdict', 'why', 'sure-text', 'choice-then', 'choice-rejoin', 'choice-value', 'hero-gain', 'choice-tyres'].map($);
 let roomFor = 0;
 const room = new ResizeObserver(entries => {
   for (const {target, contentRect: {height}} of entries) if (height) target.style.minHeight = `${height}px`;
@@ -853,7 +855,7 @@ const room = new ResizeObserver(entries => {
 
 function drawAnswer(v) {
   const [verdict, why] = conclusion(v), sum = shown.total;
-  if (roomFor !== widths.wears) for (const e of [$('verdict'), $('why'), $('sure-text')]) {
+  if (roomFor !== widths.wears) for (const e of texts) {
     e.style.minHeight = '';
     room.unobserve(e);
     room.observe(e);  // anew, or it would not tell a height that is the same as before

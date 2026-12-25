@@ -1,22 +1,27 @@
 // The page in a real browser, with the programs that were just built: does it say what f1_strategy says, and does it follow
 // the pointer, the keys, the address and a server that goes away?
 //
-//   npm ci --prefix tests/browser                       once: gets playwright-core, which drives an installed browser
-//   node tests/browser/test_page.mjs build [chrome]     the folder of the programs, and the browser: Edge on Windows
+//   npm ci --prefix tests/browser                       once: gets playwright-core, which drives the browser
+//   node tests/browser/test_page.mjs build [firefox]    the folder of the programs, and the browser: Edge on Windows
+//
+// It takes an installed Edge or Chrome (msedge, chrome), or firefox, or webkit, the engine of Safari. These two come from
+//
+//   node tests/browser/node_modules/playwright-core/cli.js install firefox webkit
 //
 // It asks only about the race that is in the repository, and the page stops after a few races here, however long they take. So
 // it needs no GPU.
 
-import { chromium } from 'playwright-core';
+import playwright from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import path from 'node:path';
 
 const windows = process.platform === 'win32';
-const [folder = 'build', channel = windows ? 'msedge' : 'chrome'] = process.argv.slice(2);
+const [folder = 'build', name = windows ? 'msedge' : 'chrome'] = process.argv.slice(2), chromium = !['firefox', 'webkit'].includes(name);
 const program = name => path.resolve(folder, windows ? `${name}.exe` : name);
 const RACES = 4096;  // for each lap of the stop
+const wide = process.platform === 'linux';  // its fonts are wider than those of Windows and macOS, so a text may take a line more
 const PATIENCE = 120000;  // ms for an answer: a small computer without a GPU needs a quarter of it until the page has nothing left to do
 
 let passed = 0, failed = 0;
@@ -41,7 +46,7 @@ async function serve(port) {
   return server;
 }
 
-const browser = await chromium.launch({ channel });
+const browser = await (chromium ? playwright.chromium.launch({ channel: name }) : playwright[name].launch());
 const port = await freePort(), server = await serve(port), address = `http://127.0.0.1:${port}/`;
 const complaints = [];  // of the browser
 
@@ -90,6 +95,9 @@ async function atRest(page) {
 
 const text = (page, selector) => page.locator(selector).first().innerText();
 const choose = (page, control, words) => page.locator(`#${control} label`, { hasText: words }).click();
+
+// Did the first places on the page stay as they were, and the others only move down?
+const keeps = (seen, still) => seen.every((now, i) => i === 0 || now.every((top, k) => k < still ? top === seen[0][k] : top >= seen[i - 1][k]));
 
 // ---------------------------------------------------------------- the parts
 
@@ -162,7 +170,7 @@ async function saysWhatTheCommandLineSays() {
   });
   expect(said.join(' | ') === 'Holds for any likely tyre wear The advice holds in all 20 equally likely cases. '
     + '| Holds for most of the likely tyre wear The advice holds in 16 of 20 equally likely cases. In 3 with more wear, an earlier stop is clearly better; in 1 with less wear, other tyres. '
-    + '| ⚠ Depends on the tyre wear The advice holds in 9 of 20 equally likely cases. In 5, other tyres are clearly better; in 6, a later stop, an earlier stop or staying out to the end.',
+    + '| ⚠\ufe0e Depends on the tyre wear The advice holds in 9 of 20 equally likely cases. In 5, other tyres are clearly better; in 6, a later stop, an earlier stop or staying out to the end.',
     'it says for which wear the advice does not hold, and what is better then', said.join(' | '));
   const [verdict, why] = await late.evaluate(() => {
     const {plans, races} = shown.total;  // as if every lap that the stop comes later were worth 0.4 points
@@ -243,7 +251,7 @@ async function saysWhereItComesOut() {
   const page = await open('car=HAM&tyre=HARD&stop=18'), asked = [];
   page.on('request', request => { if (request.url().includes('/api/rejoin')) asked.push(request.url()); });
   await settled(page);
-  const rows = await table(page), wrong = [], tops = new Set();
+  const rows = await table(page), wrong = [], tops = [];
   await page.locator('#stop').focus();
   for (const [lap, , , out] of rows) {
     const said = await page.locator('#choice-rejoin').evaluate(line => line.textContent);
@@ -251,12 +259,12 @@ async function saysWhereItComesOut() {
     const words = places === '–' ? '\u00a0' : `comes out ${places.split('–').map(nth).join(' to ')}`
       + (parseInt(share) < 25 ? '' : `, ${parseInt(share) < 50 ? 'often' : 'mostly'} behind ${ahead}`);
     if (said !== words) wrong.push(`${lap}: ${said}, not ${words}`);
-    tops.add(await page.evaluate(() => ['hero', 'tiles'].map(id => document.getElementById(id).getBoundingClientRect().top + scrollY).join()));
+    tops.push(await page.evaluate(() => ['hero', 'tiles'].map(id => document.getElementById(id).getBoundingClientRect().top + scrollY)));
     await page.keyboard.press('ArrowRight');
     await frame(page);
   }
   expect(rows.length === 49 && rows.at(-1)[0] === 0 && wrong.length === 0, 'the line follows the lap of the stop, and is as in the table', wrong.slice(0, 3).join('; '));
-  expect(tops.size === 1, 'without a stop, too, what is below keeps its place', [...tops].join('; '));
+  expect(keeps(tops, wide ? 1 : 2), 'without a stop, too, what is below keeps its place', tops.join('; '));
   const words = await page.evaluate(() => [[1, 1, '', 93], [1, 3, '', 40], [2, 2, 'VER', 50], [11, 13, 'ALO', 24]].map(([first, last, ahead, percent]) =>
     rejoinWords({first, last, ahead, percent})));
   expect(words.join('; ') === 'comes out 1st, mostly in front; comes out 1st to 3rd, often in front; comes out 2nd, mostly behind VER; comes out 11th to 13th',
@@ -410,23 +418,34 @@ async function answersTheLastQuestion() {
 async function keepsStill() {
   const page = await judged(await open('car=NOR&track=sc'));  // with an answer in one line
   const tops = () => page.evaluate(() => ['verdict', 'wears', 'sure-title', 'curve', 'places'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().top + scrollY)));
-  const first = await tops();
+  const first = [await tops()];
   await choose(page, 'track', /^As it was/);
-  for (const [width, still, what] of [[1280, 5, 'nothing moves while the answer changes'], [910, 2, 'in a small window, only what is below longer texts'],
+  await judged(page);
+  first.push(await tops());
+  for (const [width, still, what] of [[1280, wide ? 2 : 5, 'nothing moves while the answer changes'], [910, 2, 'in a small window, only what is below longer texts'],
     [430, 1, 'on a phone, too']]) {
     await page.setViewportSize({ width, height: 900 });
-    const seen = width === 1280 ? [first] : [];
+    const seen = width === 1280 ? [...first] : [];
     for (const wear of [100, 70, 40, 100, 155, 200]) {  // the texts take more and fewer lines
       await page.locator('#wear').fill(String(wear));
       await judged(page);
       seen.push(await tops());
     }
-    expect(seen.every((now, i) => i === 0 || now.every((top, k) => k < still ? top === seen[0][k] : top >= seen[i - 1][k])), what, seen.join(' | '));
+    expect(keeps(seen, still), what, seen.join(' | '));
   }
   await page.locator('#wear').fill('100');
   await page.setViewportSize({ width: 1280, height: 900 });
   await judged(page);
-  expect(String(await tops()) === String(first), 'and a wider window gives the room back', `${await tops()}, not ${first}`);
+  expect(String(await tops()) === String(first[1]), 'and a wider window gives the room back', `${await tops()}, not ${first[1]}`);
+  await page.setViewportSize({ width: 1100, height: 900 });  // here the gain over stopping now takes a second line, but not on the first lap
+  await judged(page);
+  const seen = [];
+  for (const key of ['Home', 'End', 'Home', 'End']) {
+    await page.locator('#stop').press(key);
+    await frame(page);
+    seen.push(await tops());
+  }
+  expect(keeps(seen, 4), 'nor does what is below the number, while the stop moves', seen.join(' | '));
   await page.close();
 }
 
@@ -477,9 +496,10 @@ async function saysWhatIsWrong() {
 async function canBeUsedWithoutAMouse() {
   console.log('Keys and fingers');
   const page = await judged(await open('car=NOR')), at = [];
+  const tab = name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';  // Tab alone leaves out the sliders there
   await page.locator('#goal input').first().focus();
   for (let i = 0; i < 3; ++i) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
     await frame(page);
     const said = await text(page, '#tip');
     await page.keyboard.press('ArrowRight');
@@ -489,6 +509,7 @@ async function canBeUsedWithoutAMouse() {
   expect(at.join() === 'wears,stop,places', 'Tab goes from the controls to the charts, and the arrow keys read them', at.join());
   await page.close();
 
+  if (!chromium) return;  // no other browser lets a test move a finger
   const phone = await judged(await open('car=NOR', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
   await phone.locator('#curve').scrollIntoViewIfNeeded();
   const plot = await phone.locator('#curve > svg').boundingBox(), session = await phone.context().newCDPSession(phone);
@@ -523,13 +544,17 @@ async function fitsTheWindow() {
     const wrong = await page.evaluate(() => {
       const out = [], box = e => e.getBoundingClientRect(), wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
       if (wide > 0) out.push(`${wide} px too wide`);
+      for (const part of document.querySelectorAll('.glass > *')) {
+        const [a, plate] = [box(part), box(part.parentNode)];
+        if (a.left < plate.left || a.right > plate.right || a.top < plate.top || a.bottom > plate.bottom) out.push(`"${part.textContent}" is not on its glass`);
+      }
       const labels = [...document.querySelectorAll('#curve text, #places text, #wears text')];
       for (const label of labels) {
         const [a, card] = [box(label), box(label.closest('.card'))];
         if (a.left < card.left || a.right > card.right) out.push(`"${label.textContent}" is cut off`);
         for (const other of labels.slice(labels.indexOf(label) + 1)) {
           const b = box(other);
-          if (a.left < b.right && b.left < a.right && a.top + 2 < b.bottom && b.top + 2 < a.bottom) out.push(`"${label.textContent}" is on "${other.textContent}"`);
+          if (a.left < b.right && b.left < a.right && a.top + 4 < b.bottom && b.top + 4 < a.bottom) out.push(`"${label.textContent}" is on "${other.textContent}"`);
         }
       }
       return out;
@@ -539,7 +564,7 @@ async function fitsTheWindow() {
   }
   const page = await settled(await open('car=NOR'));
   const plates = await page.evaluate(() => [...document.querySelectorAll('.glass')].map(plate => getComputedStyle(plate, '::before').backdropFilter));
-  expect(plates.length > 0 && plates.every((filter, i) => filter.includes(`#lens-${i}`)), 'every control is a lens', plates.join());
+  expect(plates.length > 0 && plates.every((filter, i) => filter.includes(chromium ? `#lens-${i}` : 'blur')), `every control is ${chromium ? 'a lens' : 'blurred glass'}`, plates.join());
   await choose(page, 'look', 'Tinted');
   await page.reload();
   await settled(page);

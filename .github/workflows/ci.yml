@@ -66,8 +66,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: 'macOS on an Apple chip, Apple Clang', image: macos-26}
-          - {name: 'Linux on ARM, GCC', image: ubuntu-24.04-arm}
+          - {name: 'macOS on an Apple chip, Apple Clang, with the page in Safari''s engine', image: macos-26, browser: webkit}
+          - {name: 'Linux on ARM, GCC, with the page in Firefox', image: ubuntu-24.04-arm, browser: firefox}
     steps:
       - uses: actions/checkout@v7
       - name: OpenMP for Apple's compiler
@@ -81,6 +81,11 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 3
       - name: Time the engines
         run: ./build/f1_bench --engines cpu_omp,cpu_neon --rounds 9
+      - name: Test the page in a browser
+        run: |
+          npm ci --prefix tests/browser
+          node tests/browser/node_modules/playwright-core/cli.js install --with-deps ${{ matrix.browser }}
+          node tests/browser/test_page.mjs build ${{ matrix.browser }}
 
   linux-cuda:
     name: Linux, GCC and nvcc ${{ matrix.cuda }} (kernels compiled, not run)
