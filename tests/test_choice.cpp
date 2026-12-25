@@ -326,7 +326,10 @@ void test_judge() {
     double most_lost = 0.0;  // by the plan that is called the best, in percentage points or tenths of a place
     int cases = 0;
     for (std::size_t i = 0; i < spain.wear_cases.size(); i += 2) {
-        const auto& [compound, stop, goal] = questions[cases++ % 4];
+        const auto& question = questions[cases++ % 4];
+        const int compound = question.compound;
+        const f1::Stop stop = question.stop;
+        const f1::Goal goal = question.goal;
         f1::Snapshot s = spain;
         std::copy(spain.wear_cases[i].begin(), spain.wear_cases[i].end(), s.race.tyre_wear_ms);
         f1::prepare(s);

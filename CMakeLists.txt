@@ -23,6 +23,10 @@ target_compile_options(f1_warnings INTERFACE
   $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/W4>
   $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wall -Wextra>)
 
+# Apple's compiler comes without OpenMP. This is where Homebrew puts it, on a Mac with an Apple chip and with an Intel one.
+if(APPLE AND NOT DEFINED OpenMP_ROOT)
+  set(OpenMP_ROOT /opt/homebrew/opt/libomp /usr/local/opt/libomp)
+endif()
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 
 add_library(f1_core STATIC
@@ -45,7 +49,7 @@ target_link_libraries(f1_core PUBLIC OpenMP::OpenMP_CXX PRIVATE f1_warnings)
 # The vectorized CPU engines. Each instruction set has a file of its own, which only runs on a CPU that has it.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
   target_sources(f1_core PRIVATE src/cpu/cpu_simd.cpp src/cpu/cpu_avx2.cpp src/cpu/cpu_avx512.cpp)
-  target_compile_definitions(f1_core PUBLIC F1_HAS_SIMD)
+  target_compile_definitions(f1_core PUBLIC F1_HAS_AVX)
   if(MSVC)
     set(F1_AVX2_FLAGS /arch:AVX2)
     set(F1_AVX512_FLAGS /arch:AVX512)
@@ -55,6 +59,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
   endif()
   set_source_files_properties(src/cpu/cpu_avx2.cpp PROPERTIES COMPILE_OPTIONS "${F1_AVX2_FLAGS}")
   set_source_files_properties(src/cpu/cpu_avx512.cpp PROPERTIES COMPILE_OPTIONS "${F1_AVX512_FLAGS}")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  target_sources(f1_core PRIVATE src/cpu/cpu_simd.cpp src/cpu/cpu_neon.cpp)
+  target_compile_definitions(f1_core PUBLIC F1_HAS_NEON)
 endif()
 
 if(F1_ENABLE_CUDA)

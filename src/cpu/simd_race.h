@@ -1,13 +1,14 @@
-// The cpu_avx2 and cpu_avx512 engines, written once for a vector type V. They are built like gpu_v6: a vector runs one
-// race, and each of its lanes is one plan, so all lanes share the luck, the phases and the retirements, and nearly
-// always do the same. And the laps before a stop are run only once: see plan_order.h.
+// The cpu_avx2, cpu_avx512 and cpu_neon engines, written once for a vector type V. They are built like gpu_v6: a vector
+// runs one race, and each of its lanes is one plan, so all lanes share the luck, the phases and the retirements, and
+// nearly always do the same. And the laps before a stop are run only once: see plan_order.h.
 //
 // Two things differ from the GPU. The state of a car moves with its key through the running order, because reading it by
 // car would take a gather per place. And cars that are out of the race are not looked at again, since every lane has the
 // same number of them.
 //
 // Everything here has internal linkage, and nothing calls an inline function of another header: each file compiles its
-// own copy for its own instruction set, and the linker must not take the AVX-512 copy for a CPU that lacks it.
+// own copy for its own instruction set, and the linker must not take the AVX-512 copy for a CPU that lacks it. That is also
+// why these files hand out their Vectors, and not an engine: it returns a Result, and MSVC would compile the destructor.
 #pragma once
 
 #include <cstdint>
@@ -37,7 +38,6 @@ constexpr int kCarBits = kKeyUnit - 1;
 constexpr int kNobody = -(1 << 30) | 31;
 constexpr int kOutKey = kOutTime * kKeyUnit;
 constexpr int kTable = 32;  // entries of a table by car
-constexpr int kMaxLanes = 16;
 
 // The question, and what cpu_simd.cpp can prepare for all races.
 struct Job {
@@ -46,8 +46,8 @@ struct Job {
     uint64_t seed;
     int num_plans;
     int num_groups;  // of as many plans as a vector has lanes
-    // Of the focus car, in the order of plan_order.h, with copies of the last plan up to a multiple of kMaxLanes. A plan is
-    // packed as in Draws.
+    // Of the focus car, in the order of plan_order.h, with copies of the last plan until all groups are full. A plan is packed
+    // as in Draws.
     const int32_t* plans;
     const int32_t* first_stops;
     const int* group_stops;  // the earliest stop of every group but the first
@@ -75,9 +75,15 @@ struct Checkpoint {
     int32_t record[kMaxCars];
 };
 
-// Simulates races [first, first + count) and adds them to one tally per plan. `starts` has room for one race of each group.
-void run_avx2(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies);
-void run_avx512(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies);
+// What an engine has in the file for its instruction set. run_races() simulates races [first, first + count) and adds them
+// to one tally per plan. `starts` has room for one race of each group.
+struct Vectors {
+    int lanes;
+    void (*run_races)(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies);
+};
+extern const Vectors kAvx2;
+extern const Vectors kAvx512;
+extern const Vectors kNeon;
 
 namespace {
 
@@ -212,7 +218,7 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
     }
 
     constexpr int kSetupDraws = kSetupRaceSlot / kSetupCarsPerDraw + 1;
-    uint32_t setup[kSetupDraws + kMaxLanes][4];
+    uint32_t setup[kSetupDraws + V::kLanes][4];
     draw<V>(kSetupDraw, kSetupDraws, race_index, job.seed, setup);
     const uint32_t* const common = setup[kSetupRaceSlot / kSetupCarsPerDraw];
     for (int c = 0; c < race.num_cars; ++c) {
@@ -279,7 +285,7 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
         d.still_running[lap] = running;
     }
 
-    uint32_t words[kDrawsPerLap * kMaxLaps + kMaxLanes][4];
+    uint32_t words[kDrawsPerLap * kMaxLaps + V::kLanes][4];
     draw<V>(static_cast<uint32_t>(kDrawsPerLap * (race.lap + 1)), kDrawsPerLap * (race.laps - race.lap), race_index, job.seed,
             words);
     for (int lap = race.lap + 1; lap <= race.laps; ++lap) {
@@ -400,7 +406,7 @@ F1_SIMD_INLINE void special_place(const Job& job, const Draws& d, const Lap& lap
             const I other_car = car_of<V>(other_key);
             const I other_stop = next_stop_of<V>(other_state);
             const I other_age = V::sub(V::set1(lap.number + kFitBias), fitted_of<V>(record_of<V>(f, other_car)));
-            const I distance = V::sub(V::template sra<kKeyShift>(key), V::template sra<kKeyShift>(other_key));
+            const I distance = V::sub(V::template srl<kKeyShift>(key), V::template srl<kKeyShift>(other_key));
             M cannot = V::or_m(q.left, V::lt(V::set1(race.cover_gap_ms), distance));
             cannot = V::or_m(cannot, V::lt(other_age, V::set1(kMinStint)));
             cannot = V::or_m(cannot, V::eq(other_car, V::set1(job.focus)));
@@ -636,7 +642,7 @@ F1_SIMD_INLINE void run_plans(const Job& job, const Draws& d, int group, Checkpo
 }
 
 template <typename V>
-F1_SIMD_INLINE void run_races(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies) {
+void run_races(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies) {
     using I = typename V::I;
     using M = typename V::M;
     Draws d;

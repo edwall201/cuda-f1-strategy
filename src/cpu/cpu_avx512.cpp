@@ -40,8 +40,6 @@ struct Avx512 {
     static I sll(I a) { return _mm512_slli_epi32(a, kBits); }
     template <int kBits>
     static I srl(I a) { return _mm512_srli_epi32(a, kBits); }
-    template <int kBits>
-    static I sra(I a) { return _mm512_srai_epi32(a, kBits); }
     static I srlv(I a, I bits) { return _mm512_srlv_epi32(a, bits); }
 
     static M lt(I a, I b) { return _mm512_cmplt_epi32_mask(a, b); }
@@ -65,9 +63,7 @@ struct Avx512 {
 
 }  // namespace
 
-void run_avx512(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies) {
-    run_races<Avx512>(job, first, count, starts, tallies);
-}
+const Vectors kAvx512 = {Avx512::kLanes, run_races<Avx512>};
 
 }  // namespace simd
 }  // namespace f1

@@ -86,8 +86,8 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 479 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 424. Nine do not change any result, four only cost time, one makes the chosen plans look slightly
+**Mistakes on purpose.** 502 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 445. Ten do not change any result, five only cost time, one makes the chosen plans look slightly
 better, and 41 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
@@ -171,8 +171,19 @@ needs no compiler, CUDA toolkit or Python there, and without an NVIDIA GPU the C
 
 If there is Node, `npm ci --prefix tests\browser` adds a test of the page in Edge.
 
-On Linux it builds with CMake and GCC. CI tests the CPU engines there and compiles the kernels. The GPU engines pass the same
-tests under WSL 2, and are as fast there as on Windows.
+### On Linux or a Mac
+
+```bash
+cmake -S . -B build -DF1_ENABLE_CUDA=OFF          # on a Mac, first: brew install cmake libomp
+cmake --build build --parallel 8
+build/f1_server --open                            # the page
+```
+
+On Linux with an NVIDIA GPU and the CUDA Toolkit, leave out `-DF1_ENABLE_CUDA=OFF`. The GPU engines pass the same tests under
+WSL 2, and are as fast there as on Windows. Macs and other computers with 64-bit ARM have an engine of their own, `cpu_neon`:
+on GitHub's Macs, with three cores of an M1, it simulates about 2.3 million races per second, nine times as many as `cpu_omp`.
+
+CI tests the CPU engines on Windows, Linux and macOS. It has no GPU, so it only compiles the kernels.
 
 ### Other races
 
@@ -192,7 +203,7 @@ python -m venv .venv
 | File | What it is |
 |---|---|
 | [`src/cpu/cpu_ref.cpp`](src/cpu/cpu_ref.cpp) | the rules of a race, written to be read |
-| [`src/cpu/simd_race.h`](src/cpu/simd_race.h) | the same for vectors of 8 (AVX2) and 16 plans (AVX-512) |
+| [`src/cpu/simd_race.h`](src/cpu/simd_race.h) | the same for vectors of 8 (AVX2, NEON) and 16 plans (AVX-512) |
 | [`src/gpu/`](src/gpu) | the GPU versions, one file each (v3 is an option of v2) |
 | [`src/planner.cpp`](src/planner.cpp), [`src/choice.cpp`](src/choice.cpp) | the fastest stops alone on the track, and how many of them are best in traffic |
 | [`src/live_page.cpp`](src/live_page.cpp), [`web/index.html`](web/index.html) | the server and the page |

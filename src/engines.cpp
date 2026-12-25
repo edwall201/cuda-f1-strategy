@@ -44,13 +44,16 @@ const std::vector<Engine>& engines() {
             {"cpu_ref", "the rules as written, one thread", false, run_cpu_ref},
             {"cpu_omp", "cpu_ref on every core", false, run_cpu_omp},
         };
-#if defined(F1_HAS_SIMD)
+#if defined(F1_HAS_AVX)
         if (cpu_has_avx2()) {
             e.push_back({"cpu_avx2", "every core, a vector runs one race under 8 plans", false, run_cpu_avx2});
         }
         if (cpu_has_avx512()) {
             e.push_back({"cpu_avx512", "the same under 16 plans", false, run_cpu_avx512});
         }
+#endif
+#if defined(F1_HAS_NEON)
+        e.push_back({"cpu_neon", "every core, a vector runs one race under 8 plans", false, run_cpu_neon});
 #endif
 #if defined(F1_HAS_CUDA)
         if (gpu_available()) {

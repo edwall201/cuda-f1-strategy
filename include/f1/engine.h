@@ -58,12 +58,15 @@ const Engine* find_engine(const std::string& name);
 
 Result run_cpu_ref(const Query& query);
 Result run_cpu_omp(const Query& query);
-#if defined(F1_HAS_SIMD)
+#if defined(F1_HAS_AVX)
 Result run_cpu_avx2(const Query& query);
 Result run_cpu_avx512(const Query& query);
 
 bool cpu_has_avx2();
 bool cpu_has_avx512();
+#endif
+#if defined(F1_HAS_NEON)
+Result run_cpu_neon(const Query& query);
 #endif
 #if defined(F1_HAS_CUDA)
 Result run_gpu_v0(const Query& query);

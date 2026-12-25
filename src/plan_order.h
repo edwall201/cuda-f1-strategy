@@ -1,4 +1,4 @@
-// For the engines that run the laps before a stop only once: gpu_v6, cpu_avx2 and cpu_avx512.
+// For the engines that run the laps before a stop only once: gpu_v6, cpu_avx2, cpu_avx512 and cpu_neon.
 //
 // Until the car stops, a race goes the same way under every plan that stops later. So these engines sort the plans by
 // their first stop and cut them into groups of as many as they run side by side. The first group starts with the race.

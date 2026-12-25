@@ -15,8 +15,10 @@
 namespace {
 
 void open_browser(const std::string& address) {
-#ifdef _WIN32
+#if defined(_WIN32)
     const std::string command = "start " + address;
+#elif defined(__APPLE__)
+    const std::string command = "open " + address;
 #else
     const std::string command = "xdg-open " + address + " >/dev/null 2>&1 &";
 #endif

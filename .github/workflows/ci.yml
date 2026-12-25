@@ -1,5 +1,5 @@
-# Builds everything and runs the tests that need no GPU. GitHub's runners have none, so the CUDA job compiles the
-# kernels but does not run them: run scripts/build.ps1 (or ctest) on a machine with an NVIDIA GPU for those tests.
+# Builds everything and runs the tests that need no GPU. GitHub's runners have none, so the CUDA jobs compile the
+# kernels but do not run them: run scripts/build.ps1 (or ctest) on a machine with an NVIDIA GPU for those tests.
 name: CI
 
 on:
@@ -57,6 +57,30 @@ jobs:
         run: ctest --test-dir build --output-on-failure --exclude-regex "exact|random" --parallel 4
       - name: Test the engines against the reference, with fewer races
         run: ./build/test_exact --quick && ./build/test_random 25
+
+  arm:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: 'macOS on an Apple chip, Apple Clang', image: macos-26}
+          - {name: 'Linux on ARM, GCC', image: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v7
+      - name: OpenMP for Apple's compiler
+        if: runner.os == 'macOS'
+        run: brew install libomp
+      - name: Configure, with warnings as errors
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_ENABLE_CUDA=OFF -DCMAKE_CXX_FLAGS=-Werror
+      - name: Build
+        run: cmake --build build --parallel 4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 3
+      - name: Time the engines
+        run: ./build/f1_bench --engines cpu_omp,cpu_neon --rounds 9
 
   linux-cuda:
     name: Linux, GCC and nvcc (kernels compiled, not run)

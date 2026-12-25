@@ -39,8 +39,6 @@ struct Avx2 {
     static I sll(I a) { return _mm256_slli_epi32(a, kBits); }
     template <int kBits>
     static I srl(I a) { return _mm256_srli_epi32(a, kBits); }
-    template <int kBits>
-    static I sra(I a) { return _mm256_srai_epi32(a, kBits); }
     static I srlv(I a, I bits) { return _mm256_srlv_epi32(a, bits); }
 
     static M lt(I a, I b) { return _mm256_cmpgt_epi32(b, a); }
@@ -85,9 +83,7 @@ struct Avx2 {
 
 }  // namespace
 
-void run_avx2(const Job& job, uint64_t first, long long count, Checkpoint* starts, Tally* tallies) {
-    run_races<Avx2>(job, first, count, starts, tallies);
-}
+const Vectors kAvx2 = {Avx2::kLanes, run_races<Avx2>};
 
 }  // namespace simd
 }  // namespace f1

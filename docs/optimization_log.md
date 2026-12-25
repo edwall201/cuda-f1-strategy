@@ -273,7 +273,7 @@ instruction but no time. And if the lanes already meet again inside the rare bra
 **Correctness:** 46 deliberate mistakes in the GPU versions, the CPU versions and the reading of the race file. The tests
 noticed 43. Two of the others do not change any result, and the third led to a better test.
 
-## cpu_avx2 and cpu_avx512: the same design on the CPU
+## cpu_avx2, cpu_avx512 and cpu_neon: the same design on the CPU
 
 **Why:** a GPU looks good against slow CPU code. These engines were built like v5, and later got the idea of v6: a vector
 runs one race under 8 or 16 plans, its lanes share the luck, a key holds time and car, and one pass over the field keeps the
@@ -301,3 +301,17 @@ stop of its own to bring forward, which no scenario had made possible. There is 
 
 **The laps before a stop only once,** as in v6: 1.41x for AVX2 (4.0 to 5.6 M races/s) and 1.27x for AVX-512 (8.0 to 10.1). A
 vector still runs a single race, so nothing has to be sorted. With 8 lanes the groups are smaller, and share more.
+
+**On ARM,** `cpu_neon` is the same code with a third vector type. `f1_bench` on two kinds of GitHub's computers, in M races/s:
+
+| | `cpu_ref` | `cpu_omp` | `cpu_neon` |
+|---|---:|---:|---:|
+| Apple M1, 3 cores, macOS | 0.097 | 0.25 (0.19 - 0.29) | 2.29 (1.62 - 2.80) |
+| Neoverse N2, 4 cores, Linux | 0.104 | 0.42 (0.32 - 0.42) | 2.42 (2.42 - 2.49) |
+
+These are the medians and extremes of ten runs on the M1, whose speed changes a lot from run to run, and six on the N2.
+
+A register holds only 4 plans there. Two of them taken as one vector of 8 are 24% faster than a single one on the M1, which can
+start four vector instructions in a cycle, and 5% on the N2, which can start two. On the CPU of this log, two registers per
+vector cost AVX2 10% and AVX-512 12%, with GCC. Of four other ways to look a value up in a table, none was faster on both
+computers.

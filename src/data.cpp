@@ -11,6 +11,7 @@
 namespace f1 {
 namespace {
 
+// Empty where it is not known, as on macOS.
 std::filesystem::path program_dir() {
 #ifdef _WIN32
     std::wstring path(32768, L'\0');  // no path is longer

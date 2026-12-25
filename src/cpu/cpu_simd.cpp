@@ -1,5 +1,5 @@
-// What cpu_avx2 and cpu_avx512 share and what must run on any CPU: the choice between them, the preparation of a query,
-// and the threads. simd_race.h has the races.
+// What cpu_avx2, cpu_avx512 and cpu_neon share and what must run on any CPU: the choice between them, the preparation of
+// a query, and the threads. simd_race.h has the races.
 #include <algorithm>
 #include <vector>
 
@@ -46,20 +46,22 @@ int32_t pack_plan(const Plan& p) {
         static_cast<uint32_t>(p.stops[2].lap) << 7);
 }
 
-Result run(const Query& q, int lanes, void (*run_races)(const Job&, uint64_t, long long, Checkpoint*, Tally*)) {
+Result run(const Query& q, const Vectors& vectors) {
     check(q);
     check_packed(q.race);
     check_front_place(q.race);
     const Race& race = q.race;
 
-    const PlanOrder order = order_plans(q, static_cast<std::size_t>(lanes));
+    const std::size_t lanes = static_cast<std::size_t>(vectors.lanes);
+    const PlanOrder order = order_plans(q, lanes);
     std::vector<int32_t> plans;
     std::vector<int32_t> first_stops;
     for (const Plan& p : order.plans) {
         plans.push_back(pack_plan(p));
         first_stops.push_back(p.stops[0].lap);
     }
-    plans.resize((plans.size() + kMaxLanes - 1) / kMaxLanes * kMaxLanes, plans.back());
+    const std::size_t num_groups = 1 + order.group_stops.size();
+    plans.resize(num_groups * lanes, plans.back());
     first_stops.resize(plans.size(), first_stops.back());
 
     Job job = {};
@@ -67,7 +69,7 @@ Result run(const Query& q, int lanes, void (*run_races)(const Job&, uint64_t, lo
     job.focus = q.focus;
     job.seed = q.seed;
     job.num_plans = static_cast<int>(q.plans.size());
-    job.num_groups = 1 + static_cast<int>(order.group_stops.size());
+    job.num_groups = static_cast<int>(num_groups);
     job.plans = plans.data();
     job.first_stops = first_stops.data();
     job.group_stops = order.group_stops.data();
@@ -102,12 +104,12 @@ Result run(const Query& q, int lanes, void (*run_races)(const Job&, uint64_t, lo
 #pragma omp parallel num_threads(threads)
     {
         std::vector<Tally> mine(q.plans.size());
-        std::vector<Checkpoint> starts(static_cast<std::size_t>(job.num_groups));
+        std::vector<Checkpoint> starts(num_groups);
 #pragma omp for schedule(dynamic)
         for (long long i = 0; i < chunks; ++i) {
             const long long first = i * kChunk;
-            run_races(job, static_cast<uint64_t>(q.first_race + first), std::min(kChunk, q.races - first), starts.data(),
-                      mine.data());
+            vectors.run_races(job, static_cast<uint64_t>(q.first_race + first), std::min(kChunk, q.races - first),
+                              starts.data(), mine.data());
         }
 #pragma omp critical
         for (std::size_t k = 0; k < mine.size(); ++k) {
@@ -120,6 +122,7 @@ Result run(const Query& q, int lanes, void (*run_races)(const Job&, uint64_t, lo
 
 }  // namespace
 
+#if defined(F1_HAS_AVX)
 bool cpu_has_avx2() {
 #if defined(_MSC_VER)
     return cpu_has(0x6, kAvxFma, kAvx2Bmi);
@@ -138,11 +141,18 @@ bool cpu_has_avx512() {
 }
 
 Result run_cpu_avx2(const Query& q) {
-    return run(q, 8, run_avx2);
+    return run(q, kAvx2);
 }
 
 Result run_cpu_avx512(const Query& q) {
-    return run(q, 16, run_avx512);
+    return run(q, kAvx512);
 }
+#endif
+
+#if defined(F1_HAS_NEON)
+Result run_cpu_neon(const Query& q) {
+    return run(q, kNeon);
+}
+#endif
 
 }  // namespace f1
