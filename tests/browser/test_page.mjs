@@ -151,6 +151,12 @@ async function atRest(page) {
   return page;
 }
 
+// The engines come last on the page. They move until everything above them is there, and a click could miss them.
+async function takeEngine(page, name) {
+  await atRest(page);
+  await page.locator(`input[value=${name}]`).check();
+}
+
 const text = (page, selector) => page.locator(selector).first().innerText();
 const choose = (page, control, words) => page.locator(`#${control} label`, { hasText: words }).click();
 // Where something is in the window. Asked in one step, because the page may put a new picture in the place of an old one at any time.
@@ -172,7 +178,7 @@ const printed = answer => answer.split('\n').filter(line => /^(lap|never) /.test
   return [lap, [win, podium, top10, place, gain, 2 * error, gained, 2 * gainedError], stops(line), `${places.replace('-', '–')} ${ahead}`];
 });
 async function table(page) {  // but for the last column, which comes later
-  if (!await page.evaluate(() => document.getElementById('numbers').open)) await page.locator('#numbers summary').click();
+  await page.evaluate(() => { document.getElementById('numbers').open = true; });  // while the cards above it come, a click could miss it
   await page.waitForFunction(() => document.querySelector('#tables tr'));
   await frame(page);
   const rows = await page.locator('#tables table').first().locator('tbody tr').evaluateAll(rows => rows.map(row =>
@@ -475,8 +481,9 @@ async function saysWhereItComesOut() {
     'it has words for a car that leads, and for one that could be behind anybody', words.join('; '));
 
   await page.keyboard.press('Home');
+  await atRest(page);
   asked.length = 0;
-  await page.locator('input[value=cpu_omp]').check();
+  await takeEngine(page, 'cpu_omp');
   await settled(page);
   const forWins = asked.length;
   await choose(page, 'goal', 'Podium');
@@ -537,7 +544,7 @@ async function comparesTheTyres() {
 
   const page = await atRest(await open('car=NOR')), asked = [], before = await line(page);
   page.on('request', request => { if (request.url().includes('/api/run')) asked.push(new URL(request.url()).searchParams); });
-  await page.locator('input[value=cpu_omp]').check();
+  await takeEngine(page, 'cpu_omp');
   await atRest(page);
   expect(asked.length > 0 && asked.every(question => question.get('engine') === 'cpu_omp') && await line(page) === before, 'it does not depend on the engine', `${before}, then ${await line(page)}`);
   let release;
@@ -881,11 +888,12 @@ async function getsTheSameFromEveryEngine() {
   const page = await settled(await open('car=NOR')), first = JSON.stringify(await table(page));
   const names = await page.locator('input[name=engine]').evaluateAll(all => all.map(input => input.value)), wrong = [];
   for (const name of names) {
-    await page.locator(`input[value=${name}]`).check();
+    await takeEngine(page, name);
     await settled(page);
     if (JSON.stringify(await table(page)) !== first) wrong.push(name);
   }
   expect(names.length > 1 && wrong.length === 0, 'they fill the same tables', wrong.join());
+  await atRest(page);
   await page.locator('#compare').click();
   await page.waitForFunction(() => !document.getElementById('compare').disabled);
   expect((await text(page, '#compare-text')).includes(`All ${names.length} agree`), 'and agree on every race', await text(page, '#compare-text'));
