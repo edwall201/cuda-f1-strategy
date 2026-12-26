@@ -212,6 +212,9 @@ tr:last-child td { border-bottom: 0; }
 tr.is-chosen td { background: color-mix(in srgb, var(--chosen) 12%, transparent); }
 tr.out { color: var(--ink-2); }
 .pick { height: auto; padding: 1px 9px; border-radius: 12px; background: none; margin-left: -9px; }
+.pick.tyres { padding: 1px 9px 1px 4px; margin-left: -4px; font-weight: 400; background: var(--fill); }
+.pick.tyres[aria-pressed=true] { background: color-mix(in srgb, var(--chosen) 28%, transparent); font-weight: 600; }
+#pitted .pick { margin-left: 0; padding: 0 9px; background: var(--fill); }
 
 #engine-rows label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; font-weight: 600; }
 #engine-rows input { accent-color: var(--chosen); margin: 0; }
@@ -399,7 +402,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
 
     <section class="card" id="order">
       <h2 id="order-title"></h2>
-      <p class="note">What the simulator expects the others to do, and what happened in the race. Tyres with a broken ring are not new, and of faded ones none are left.</p>
+      <p class="note">What the simulator expects the others to do, and what happened in the race. Tyres with a broken ring are not new, and of faded ones none are left. <span id="pitted"></span></p>
       <div class="scroll"><table>
         <thead><tr><th class="n">Place</th><th>Driver</th><th class="n">Gap, s</th><th>Tyres, laps</th><th>Sets left</th><th class="n minor" title="per lap">Pace, s</th>
           <th>Most likely stops</th><th>In the race</th></tr></thead>
@@ -446,7 +449,7 @@ const tracks = {as_it_was: ['As it was', ''], vsc: ['Virtual safety car', ' now'
 const tyres = {SOFT: ['S', '#ff3b30'], MEDIUM: ['M', '#ffd12e'], HARD: ['H', '#ffffff'], UNKNOWN: ['?', '#8f8f8f']};
 
 // What the controls say. null: up to the page, and for the tyres that is the best ones for each lap.
-const want = {race: '2024_spain', lap: 17, car: 'NOR', tyre: null, track: 'as_it_was', wear: 100, goal: null, stop: null, engine: null};
+const want = {race: '2024_spain', lap: 17, car: 'NOR', tyre: null, track: 'as_it_was', wear: 100, pitted: [], goal: null, stop: null, engine: null};
 
 let setup;                  // the engines and the races
 let state, stateKey;        // the cars, and for which question
@@ -509,7 +512,7 @@ async function get(path, parameters = {}) {
 
 // ---------------------------------------------------------------- the work: one request at a time, always for the latest question
 
-const situation = () => ({race: want.race, lap: want.lap, neutral: want.track, wear: want.wear});
+const situation = () => ({race: want.race, lap: want.lap, neutral: want.track, wear: want.wear, ...(want.pitted.length && {pitted: want.pitted.join()})});
 const focus = () => state.cars.find(car => car.code === want.car);
 
 function changed() {
@@ -537,7 +540,10 @@ async function work() {
 async function step() {
   const asked = situation(), askedAt = changedAt;
   if (JSON.stringify(asked) !== stateKey) {
-    state = await get('/api/state', asked);
+    try { state = await get('/api/state', asked); } catch (error) {
+      if (error.refused) want.pitted = [];  // a car that this race does not have, from an old address
+      throw error;
+    }
     stateKey = JSON.stringify(asked);
     showWants();
     showCars();
@@ -755,6 +761,12 @@ const shortName = (v, k) => lapName(v, lapOf(v.plans[k]));
 const planName = (v, plan) => [lapName(v, lapOf(plan)), ...plan.stops.slice(0, 1).flatMap(([, name, laps]) => [' ', tyre(name, laps)])];
 const against = v => isNow(v, 0) ? 'against stopping now' : `against ${shortName(v, 0)}`;
 
+// What the answer takes for granted, although it did not happen. A car that is out of the race cannot have pitted.
+function asIf({pitted = ''}, {cars}) {
+  const codes = cars.filter(car => !car.out && pitted.split(',').includes(car.code)).map(car => car.code);
+  return codes.length ? `As if ${new Intl.ListFormat('en').format(codes)} had just pitted` : '';
+}
+
 function conclusion(v) {
   const {goal, all, best, from, to, named, plans, code} = v, least = small(goal);
   const gains = all.map(m => m.gain), spread = Math.max(...gains) - Math.min(...gains);
@@ -912,7 +924,7 @@ const room = new ResizeObserver(entries => {
 });
 
 function drawAnswer(v) {
-  const [verdict, why] = conclusion(v), sum = shown.total;
+  const [verdict, reason] = conclusion(v), sum = shown.total, granted = asIf(shown.question, v.state), why = `${granted && `${granted}: `}${reason}`;
   if (roomFor !== widths.wears) for (const e of texts) {
     e.style.minHeight = '';
     room.unobserve(e);
@@ -1619,23 +1631,32 @@ const bestSets = car => compounds.map((name, k) => {
 
 function drawOrder() {
   $('order-title').textContent = `${raceOf(state.race).title} ${raceOf(state.race).date.slice(0, 4)}, after lap ${state.lap} of ${state.laps}`;
-  const lead = Math.min(...state.cars.filter(car => !car.out).map(car => car.gap_ms));
+  const lead = Math.min(...state.cars.filter(car => !car.out).map(car => car.gap_ms)), held = $('order').contains(document.activeElement) && document.activeElement.dataset.of, granted = asIf(situation(), state);
+  $('pitted').replaceChildren(...(granted ? [`${granted}. `, html('button', {type: 'button', class: 'pick', onclick: () => { want.pitted = []; changed(); }}, 'As it was')]
+    : ['Click on the tyres of a car: what if it had just pitted?']));
   $('order-rows').replaceChildren(...state.cars.map((car, i) => {
     const real = car.raced, rest = real ? real.stops.filter(([lap]) => lap > state.lap) : [];
     const result = real ? html('td', {class: 'stops'}, real.place ? ordinal(real.place) : 'out', ...(rest.length ? [': ', ...stopList(rest)] : [])) : html('td');
     if (car.out) return html('tr', {class: 'out'}, html('td', {class: 'n'}, '–'), html('td', {}, car.code), html('td', {colspan: 5}, 'out of the race'), result);
     return html('tr', {class: car.code === want.car ? 'is-chosen' : null},
       html('td', {class: 'n'}, i + 1),
-      html('td', {}, html('button', {type: 'button', class: 'pick', title: `Ask for ${car.code}`, onclick: () => chooseCar(car.code)}, car.code)),
+      html('td', {}, html('button', {type: 'button', class: 'pick', 'data-of': car.code, title: `Ask for ${car.code}`, onclick: () => chooseCar(car.code)}, car.code)),
       html('td', {class: 'n'}, i ? `+${fixed((car.gap_ms - lead) / 1000, 1)}` : ''),
-      html('td', {class: 'stops'}, tyre(car.compound), ` ${car.age}`),
+      html('td', {}, html('button', {type: 'button', class: 'pick tyres', 'data-of': `tyres of ${car.code}`, title: `What if ${car.code} had just pitted?`, 'aria-pressed': want.pitted.includes(car.code),
+        onclick: () => pit(car.code)}, tyre(car.compound), ` ${car.age}`)),
       html('td', {class: 'sets'}, ...bestSets(car)),
       html('td', {class: 'n minor'}, car.pace_ms ? `+${fixed(car.pace_ms / 1000, 2)}` : 'fastest'),
       html('td', {class: 'stops'}, ...stopList(car.stops), html('span', {class: 'soft'}, ` \u00a0${fixed(100 * car.chance, 0)}%`)),
       result);
   }));
+  if (held) $('order-rows').querySelector(`[data-of="${held}"]`)?.focus({preventScroll: true});  // the rows are new ones
 }
 
+// What if this car had just pitted? Asked again: it has not.
+function pit(code) {
+  want.pitted = want.pitted.includes(code) ? want.pitted.filter(other => other !== code) : [...want.pitted, code].sort();
+  changed();
+}
 function anew() {  // another car or race: nothing that was chosen for the last one makes sense
   want.tyre = want.goal = want.stop = null;
 }
@@ -1648,6 +1669,7 @@ function chooseCar(code) {
 function chooseRace(name, lap) {
   const {known_laps: known, laps} = raceOf(name), near = lap ?? Math.round(0.26 * laps);
   want.race = name;
+  want.pitted = [];
   want.lap = known.reduce((b, l) => Math.abs(l - near) < Math.abs(b - near) ? l : b, known[0]);
 }
 
@@ -1657,6 +1679,7 @@ function remember() {
   if (want.tyre) words.tyre = want.tyre;
   if (want.track !== 'as_it_was') words.track = want.track;
   if (want.wear !== 100) words.wear = want.wear;
+  if (want.pitted.length) words.pitted = want.pitted.join('-');
   if (want.goal) words.goal = want.goal;
   if (want.stop !== null) words.stop = want.stop === Infinity ? 'never' : want.stop;
   clearTimeout(remember.timer);  // browsers limit how often the address may change
@@ -1670,6 +1693,7 @@ function recall() {
   want.tyre = one('tyre', ['SOFT', 'MEDIUM', 'HARD']);
   want.track = one('track', Object.keys(tracks)) ?? 'as_it_was';
   want.wear = Math.min(Math.max(whole('wear') ?? 100, 40), 200);
+  want.pitted = [...new Set(words.get('pitted')?.match(/[A-Z]{3}/g))].sort();
   want.goal = one('goal', Object.keys(goals));
   want.stop = words.get('stop') === 'never' ? Infinity : whole('stop');
   want.engine = one('engine', setup.engines.map(engine => engine.name)) ?? setup.engines[setup.engines.length - 1].name;

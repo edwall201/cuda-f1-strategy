@@ -183,7 +183,7 @@ async function saysWhatTheCommandLineSays() {
   console.log('The numbers');
   const sets = [];
   for (const [question, options] of [['car=RUS', '--car RUS'], ['car=HAM&tyre=HARD&track=sc&goal=podium', '--car HAM --tyre HARD --sc --goal podium'],
-    ['car=ALO&tyre=SOFT&track=vsc&goal=place', '--car ALO --tyre SOFT --vsc --goal place']]) {
+    ['car=ALO&tyre=SOFT&track=vsc&goal=place', '--car ALO --tyre SOFT --vsc --goal place'], ['car=NOR&track=sc&pitted=PIA-LEC', '--car NOR --sc --pitted LEC,PIA']]) {
     const page = await settled(await open(question)), rows = await table(page), lines = printed(ask(...options.split(' ')));
     const near = (a, b) => Math.abs(a - b) < (Math.abs(b) < 40 && String(a).length > 5 ? 0.011 : 0.016);
     const wrong = lines.filter(([lap, values, its, out], i) => {
@@ -343,6 +343,71 @@ async function tellsSpecialRules() {
   expect([[], ['--whole-race']].every(more => said.test(ask('--race', file, '--car', 'NOR', ...more)) && !/No set|still has/.test(ask('--car', 'NOR', ...more)))
     && rows.length > 1 && rows.every(([lap, , stops]) => lap && stops.split(',').length > 1), 'f1_strategy says it, too, and has only plans that are allowed', JSON.stringify(rows));
   rmSync(place, { recursive: true });
+}
+
+async function asksWhatIfACarHadPitted() {
+  console.log('What if a car had just pitted');
+  const page = await judged(await open('car=NOR')), tyres = code => page.locator(`button[data-of="tyres of ${code}"]`), press = async (key = 'Enter') => {
+    await page.keyboard.press(key);
+    await judged(page);
+    await page.waitForFunction(() => !waiting.size);
+  };
+  const note = () => page.locator('#pitted').textContent();  // Safari draws nothing that is out of sight, and then it has no inner text
+  const now = async () => ({ why: await text(page, '#why'), note: await note(), in: await page.locator('#order-rows [aria-pressed=true]').evaluateAll(all => all.map(one => one.dataset.of)),
+    order: await page.locator('#order-rows .pick:not(.tyres)').allTextContents(), lec: await page.locator('#order-rows tr', { has: tyres('LEC') }).evaluate(row => reads(row.cells[3]).trim()) });
+  const first = await now();
+  await tyres('LEC').focus();
+  await press();
+  const one = await now();
+  expect(one.why.startsWith('As if LEC had just pitted: NOR wins ') && one.note.startsWith('As if LEC had just pitted.') && first.note === 'Click on the tyres of a car: what if it had just pitted?' && !first.why.startsWith('As if'),
+    'the answer says that it is for that', JSON.stringify(one));
+  expect(first.order[1] === 'LEC' && first.lec === 'S 17' && one.order.indexOf('LEC') > 4 && one.lec === 'M 0' && String(one.in) === 'tyres of LEC', 'the car falls back in the running order, on new tyres', JSON.stringify([first, one]));
+  await page.waitForFunction(() => location.hash.includes('pitted=LEC'));
+  await press();
+  expect(JSON.stringify(await now()) === JSON.stringify(first), 'the same button, which has moved with the car, takes it back', JSON.stringify(await now()));
+  await tyres('PIA').click();
+  await tyres('LEC').click();
+  await judged(page);
+  const said = ask('--car', 'NOR', '--pitted', 'LEC,PIA', '--wear'), [, holds] = said.match(/It holds in (\d+) of 20/), sure = await text(page, '#sure-text');
+  expect((await text(page, '#why')).startsWith('As if LEC and PIA had just pitted: ') && said.includes('As if LEC,PIA had just pitted.') && sure.includes(`holds in ${holds} of 20`), 'two cars, and for which wear the advice holds then', `${sure} / ${said}`);
+  await page.getByRole('button', { name: 'As it was', exact: true }).click();
+  await judged(page);
+  await page.waitForFunction(() => !location.hash.includes('pitted') && !waiting.size);
+  expect(JSON.stringify(await now()) === JSON.stringify(first), 'and as it was', JSON.stringify(await now()));
+
+  await tyres('LEC').click();
+  await page.waitForFunction(() => location.hash.includes('pitted'));
+  await page.locator('#race').dispatchEvent('change');  // as if another one were chosen, but there may be only one
+  await page.waitForFunction(() => !location.hash.includes('pitted'));
+  await judged(page);
+  expect(JSON.stringify(await now()) === JSON.stringify(first), 'the next race starts as it was, too', JSON.stringify(await now()));
+
+  await tyres('PIA').click();
+  await tyres('LEC').click();
+  await page.route('**/api/state*', async route => {
+    const answer = await route.fetch(), state = await answer.json();
+    state.cars = state.cars.map(car => car.code === 'LEC' ? { code: 'LEC', out: true } : car);
+    await route.fulfill({ response: answer, json: state });
+  });
+  const told = async (wear, some) => {
+    await page.locator('#wear').fill(wear);
+    await page.waitForFunction(([wear, some]) => shown.question.wear === +wear && shown.question.pitted === some, [wear, some]);
+    await frame(page);
+    return [await text(page, '#why'), await note()];
+  };
+  const other = await told('105', 'LEC,PIA');
+  await tyres('PIA').click();
+  const none = await told('110', 'LEC');
+  expect(other[0].startsWith('As if PIA had just pitted: ') && other[1].startsWith('As if PIA had just pitted.') && none[0].startsWith('NOR wins') && none[1].startsWith('Click on the tyres'),
+    'a car that is out of the race has not pitted', JSON.stringify([other, none]));
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.close();
+
+  const old = await browser.newPage();  // an address from a time when the race file had other cars
+  await old.goto(`${address}#race=2024_spain&lap=17&car=NOR&pitted=LEC-XYZ`);
+  await settled(old);
+  expect(await old.locator('#problem').isHidden() && (await text(old, '#why')).startsWith('NOR wins'), 'a car that is not in the race is forgotten', await text(old, '#why'));
+  await old.close();
 }
 
 async function movesTheStop() {
@@ -836,6 +901,7 @@ try {
   await saysWhatTheCommandLineSays();
   await showsWhatIsLeft();
   await tellsSpecialRules();
+  await asksWhatIfACarHadPitted();
   await movesTheStop();
   await saysWhereItComesOut();
   await comparesTheTyres();

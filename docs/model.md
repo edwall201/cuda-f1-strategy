@@ -362,6 +362,16 @@ a safety car comes out. A fifth of these stops were made because one just had, a
 ahead than expected. For the others the claim is right. So is the one about the car ahead: it was the one that the simulation
 had there most often in 44% of the cases, and 42% were claimed.
 
+### What if a car had just pitted?
+
+The page and `f1_strategy --pitted` can put any car into the pits at the end of the current lap. It loses the time of the
+fastest stop and half of the usual delays, gets the tyres that the planner finds best for it, and has one set less from then
+on. Everybody's stops are planned anew, as after a real one.
+
+Every real stop shows how good that is. One lap before it, put the car into the pits, and compare that with the timing a lap
+later. At the 1,898 stops on a green track in all 73 races, the car's place among those that had stayed out was the right one
+in 82% of the cases. Its gap to them was off by less than 0.9 s in half of them, and the tyres were right in 68%.
+
 ### And the decision itself?
 
 "What if the car had stopped earlier?" has no true answer to compare with. The closest thing in the data: two cars that run

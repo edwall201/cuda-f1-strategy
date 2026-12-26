@@ -5,6 +5,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -321,6 +322,63 @@ void prepare(Snapshot& s) {
     }
     normalize_pace(race);
     check(race);
+}
+
+std::string just_pitted(Snapshot& s, const std::string& codes) {
+    Race& race = s.race;
+    std::set<int> cars;
+    std::string did;
+    std::istringstream in(codes);
+    for (std::string code; std::getline(in, code, ',');) {
+        const int car = s.car(code);
+        if (car < 0) {
+            throw std::invalid_argument(code + " is not in the race");
+        }
+        if (!race.cars[car].out && cars.insert(car).second) {
+            did += (did.empty() ? "" : ",") + code;
+        }
+    }
+    if (cars.empty()) {
+        return did;
+    }
+    std::vector<int> delays(std::begin(race.pit_delay_ms), std::end(race.pit_delay_ms));
+    std::nth_element(delays.begin(), delays.begin() + 128, delays.end());
+    const int loss = race.pit_loss_ms[race.neutral_laps > 0 ? race.neutral_phase : kGreen] + delays[128];
+    for (const int c : cars) {
+        const auto i = static_cast<std::size_t>(c);
+        Car& car = race.cars[c];
+        const Planner planner = s.planner(c);
+        const auto two = [&](int compound) { return s.two_compounds[i] || compound != car.compound; };
+        const auto cost = [&](int compound) {
+            long long least = std::numeric_limits<long long>::max();
+            for (int later = 0; later < kMaxStops; ++later) {
+                least = std::min(least, planner.after_stop(later, race.lap, compound, two(compound)).cost +
+                                            static_cast<long long>(later) * s.stop_extra(race.lap));
+            }
+            return least;
+        };
+        int best = 0;
+        for (int compound = 1; compound < kCompounds; ++compound) {
+            best = cost(compound) < cost(best) ? compound : best;
+        }
+        auto& sets = s.sets[i][static_cast<std::size_t>(best)];
+        s.two_compounds[i] = two(best);
+        s.least_stops[i] = std::max(s.least_stops[i] - 1, 0);
+        s.given_plan[i] = false;
+        car.gap_ms += loss;
+        car.compound = best;
+        car.age = std::min(sets[0], kWorstSet);
+        sets = {sets[1], kNoSet};
+    }
+    int lead = std::numeric_limits<int>::max();  // it may have been the leader
+    for (int c = 0; c < race.num_cars; ++c) {
+        lead = race.cars[c].out ? lead : std::min(lead, race.cars[c].gap_ms);
+    }
+    for (int c = 0; c < race.num_cars; ++c) {
+        race.cars[c].gap_ms -= lead;
+    }
+    prepare(s);
+    return did;
 }
 
 RaceFile load_race(const std::filesystem::path& path) {

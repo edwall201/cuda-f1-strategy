@@ -212,8 +212,9 @@ struct LivePage::Impl {
         const int wear = static_cast<int>(number_param(request, "wear", 0, 300));
         // One of the cases that the file has for the wear, or 0 for the wear that it expects.
         const int which = request.has_param("case") ? static_cast<int>(number_param(request, "case", 0, 1000)) : 0;
+        const std::string pitted = request.get_param_value("pitted");  // what if these cars had just done so? May be missing
         const std::string key = race + '/' + std::to_string(lap) + '/' + neutral + '/' + std::to_string(wear) + '/' +
-                                std::to_string(which);
+                                std::to_string(which) + '/' + pitted;
         const auto known = std::find_if(recent.begin(), recent.end(), [&](const Situation& s) { return s.key == key; });
         if (known != recent.end()) {
             recent.splice(recent.begin(), recent, known);
@@ -226,6 +227,7 @@ struct LivePage::Impl {
             throw BadRequest(race + " has no state after lap " + std::to_string(lap));
         }
         Situation s = {key, race, it->second, {}};
+        just_pitted(s.now, pitted);  // first, so that the tyres that they got do not depend on the rest
         Race& r = s.now.race;
         if (which > static_cast<int>(s.now.wear_cases.size())) {
             throw BadRequest(race + " has no case " + std::to_string(which) + " of the wear after lap " +

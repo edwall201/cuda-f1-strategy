@@ -30,6 +30,7 @@ struct Options {
     long long races = 1 << 16;
     unsigned long long seed = 1;
     int neutral = f1::kGreen;
+    std::string pitted;
     bool rivals = false;
     bool wear = false;
     bool whole_race = false;
@@ -47,6 +48,7 @@ void print_usage(const char* prog) {
         "                  the first of these that is within reach)\n"
         "  --races N       simulated races per plan, e.g. 65536 or 2^20 (default 2^16)\n"
         "  --sc, --vsc     a safety car or virtual safety car comes out now\n"
+        "  --pitted CODES  what if these cars had just pitted, at the end of the last lap? E.g. VER or VER,LEC\n"
         "  --engine NAME   see --list (default: the last one in the list)\n"
         "  --seed S        random seed (default 1)\n"
         "  --rivals        also print the state of the race and what the others are expected to do\n"
@@ -95,6 +97,8 @@ Options parse_args(int argc, char** argv) {
             o.neutral = f1::kSafetyCar;
         } else if (arg == "--vsc") {
             o.neutral = f1::kVsc;
+        } else if (arg == "--pitted") {
+            o.pitted = value();
         } else if (arg == "--engine") {
             o.engine = value();
         } else if (arg == "--seed") {
@@ -221,6 +225,10 @@ int run(const Options& o) {
         fail(file.name + " has no state after lap " + std::to_string(o.lap));
     }
     f1::Snapshot s = it->second;
+    const std::string pitted = f1::just_pitted(s, o.pitted);
+    if (pitted.empty() && !o.pitted.empty()) {
+        fail(o.pitted + " is not in the race");
+    }
     if (o.neutral != f1::kGreen) {
         f1::set_neutral(s.race, static_cast<f1::Phase>(o.neutral), 0);
     }
@@ -243,6 +251,9 @@ int run(const Options& o) {
                 file.laps, s.race.neutral_phase == f1::kSafetyCar ? ", safety car"
                             : s.race.neutral_phase == f1::kVsc    ? ", virtual safety car"
                                                                   : "");
+    if (!pitted.empty()) {
+        std::printf("As if %s had just pitted.\n", pitted.c_str());
+    }
     print_rules(s, o.car);
     if (o.rivals) {
         std::vector<int> order;

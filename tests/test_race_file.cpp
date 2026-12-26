@@ -278,6 +278,78 @@ void test_special_rules() {
     }
 }
 
+void test_just_pitted() {
+    std::printf("What if a car had just pitted\n");
+    const auto after = [](int lap, const std::string& codes, const std::string& text = kFile) {
+        f1::Snapshot s = read(text).after_lap.at(lap);
+        f1::just_pitted(s, codes);
+        return s;
+    };
+    const auto stops = [](const f1::Car& car, int lap) {  // on this lap, in some plan that it may follow
+        return std::any_of(std::begin(car.plans), std::end(car.plans), [&](const f1::Plan& p) { return p.stops[0].lap == lap; });
+    };
+    const int loss = 20000 + 4;  // the fastest stop and half of the delays
+    const f1::Snapshot one = after(10, "VER"), both = after(10, "NOR,VER,NOR");
+    const f1::Car &nor = one.race.cars[0], &ver = one.race.cars[1];
+    expect(nor.gap_ms == 0 && ver.gap_ms == loss - 1500, "the leader falls behind the second car: %d", ver.gap_ms);
+    expect(ver.compound == f1::kHard && ver.age == 0 && one.sets[1][f1::kHard] == std::array{0, f1::kNoSet} &&
+               one.sets[1][f1::kMedium] == std::array{0, 0},
+           "on the hards, which are best for the 30 laps to go, and then it has one set less");
+    expect(nor.compound == f1::kSoft && nor.age == 10 && !one.two_compounds[0], "the other one stays as it was");
+    expect(both.race.cars[1].gap_ms == 0 && both.race.cars[0].gap_ms == 1500, "both of them, and nobody twice: the gap stays");
+    expect(both.race.cars[0].compound == f1::kMedium && both.two_compounds[0] &&
+               both.sets[0][f1::kMedium] == std::array{5, f1::kNoSet},
+           "mediums for the one that has only old hards, and that is its second compound");
+
+    std::string text = kFile;
+    text.replace(text.find("sets NOR 1 3 0 5 21 99"), 22, "sets NOR 1 3 5 7 21 99");
+    const f1::Snapshot used = after(10, "NOR", text);
+    expect(used.race.cars[0].compound == f1::kMedium && used.race.cars[0].age == 5 &&
+               used.sets[0][f1::kMedium] == std::array{7, f1::kNoSet},
+           "used tyres are as old as they are");
+    text.replace(text.find("sets NOR 1 3 5 7 21 99"), 22, "sets NOR 99 99 99 99 99 99");
+    expect(after(10, "NOR", text).race.cars[0].age == 20, "a car without any gets worn ones");
+
+    text = with("tyre SOFT 0 100 20\ntyre MEDIUM 200 60 30\ntyre HARD 400 40 40\nwear_cases",
+                "tyre SOFT 0 1 90\ntyre MEDIUM 2000 60 30\ntyre HARD 4000 40 40\nwear_cases");
+    const f1::Snapshot again = after(10, "NOR", text);
+    text.insert(text.find("lap 10\n"), "stop_choice 900000 0 11000\n");
+    const f1::Snapshot once = after(10, "NOR", text);
+    expect(again.race.cars[0].compound == f1::kSoft && !again.two_compounds[0],
+           "softs again if the others are much slower, and then it still needs a second compound");
+    expect(once.race.cars[0].compound == f1::kMedium && once.two_compounds[0], "but not if teams hate to stop once more for that");
+
+    const f1::Snapshot behind = after(11, "NOR");
+    expect(behind.race.cars[0].gap_ms == 1600 + 14000 + 4, "less is lost behind the safety car: %d", behind.race.cars[0].gap_ms);
+    f1::Snapshot now = read(kFile).after_lap.at(11);
+    now.race.neutral_laps = 0;
+    f1::just_pitted(now, "NOR");
+    expect(now.race.cars[0].gap_ms == 1600 + 21000 + 4, "but not when it has only just come out: %d", now.race.cars[0].gap_ms);
+    expect(stops(read(kFile).after_lap.at(11).race.cars[1], 20) && !stops(after(11, "VER").race.cars[1], 20),
+           "the stops that the file gives are forgotten");
+
+    text = kFile;
+    text.insert(text.find("car SAR"), "least_stops VER 2\n");
+    expect(after(10, "VER", text).least_stops[1] == 1 && after(10, "VER").least_stops[1] == 0,
+           "it is one of the stops that it has to make");
+
+    const auto as_it_was = [&](const std::string& codes) {
+        const f1::Snapshot was = read(kFile).after_lap.at(10), is = after(10, codes);
+        return is.race.cars[0].gap_ms == was.race.cars[0].gap_ms && is.race.cars[1].gap_ms == 0 && is.sets == was.sets &&
+               is.race.cars[2].out;
+    };
+    expect(as_it_was("") && as_it_was("SAR"), "nobody, or one that has retired: nothing changes");
+    f1::Snapshot some = read(kFile).after_lap.at(10);
+    expect(f1::just_pitted(some, "SAR,VER,NOR,VER") == "VER,NOR" && f1::just_pitted(some, "SAR").empty(), "it says who did");
+    std::string error;
+    try {
+        after(10, "VER,XYZ");
+    } catch (const std::invalid_argument& e) {
+        error = e.what();
+    }
+    expect(error == "XYZ is not in the race", "a car that there is not: %s", error.c_str());
+}
+
 void test_what_happened() {
     std::printf("What happened in the race\n");
     const auto raced = read(kFile).raced;
@@ -366,6 +438,6 @@ void test_candidates() {
 }  // namespace
 
 int main() {
-    return testing::run_all(test_values, test_tables, test_later_lap, test_sets, test_special_rules, test_what_happened,
-                            test_mistakes, test_last_laps, test_candidates);
+    return testing::run_all(test_values, test_tables, test_later_lap, test_sets, test_special_rules, test_just_pitted,
+                            test_what_happened, test_mistakes, test_last_laps, test_candidates);
 }

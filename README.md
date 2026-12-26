@@ -87,9 +87,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 765 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 671. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 77 led to better tests.
+**Mistakes on purpose.** 815 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 717. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 81 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -154,8 +154,9 @@ On the page you can drag the lap of the stop, change the driver, the tyres and t
 between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show [whether it
 depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take a few seconds. The card on the
 right says where the car comes out after the stop, behind whom if that is clear enough, and what the same stop would give on
-other tyres. A broken ring means that the tyres are not new, and a faded one that there are none left. The server listens on
-this computer only.
+other tyres. A broken ring means that the tyres are not new, and a faded one that there are none left. In the running order,
+a click on the tyres of a rival asks [what if it had just pitted](docs/model.md#what-if-a-car-had-just-pitted). The server
+listens on this computer only.
 
 Which tyres to change to, and how many more stops should follow, depends on the lap, on the traffic and on what counts: a win,
 the podium, the top 10 or the mean place. So the programs first try all of that in a short simulation, and keep
@@ -167,6 +168,7 @@ at the rim as real glass would. *Tinted*, in the corner of the page, makes them 
 ```powershell
 build\f1_strategy.exe --lap 17 --car NOR          # the same question on the command line
 build\f1_strategy.exe --lap 17 --car NOR --sc     # and if a safety car comes out now?
+build\f1_strategy.exe --lap 17 --car NOR --pitted LEC,PIA   # or if these two had just pitted?
 build\f1_strategy.exe --lap 17 --car NOR --wear   # does the advice hold for other tyre wear?
 build\f1_bench.exe                                # times every engine, half a minute
 ```

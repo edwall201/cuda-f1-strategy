@@ -162,6 +162,18 @@ void tells_the_state() {
            "the best two sets of softs, mediums and hards that it has left");
     expect(state.find("\"most_laps\":null") != std::string::npos && state.find("\"least_stops\":0") != std::string::npos,
            "that this race has no special rules");
+    f1::Snapshot in = now;
+    f1::just_pitted(in, "NOR,LEC");
+    const std::string told = s.get("/api/state?" + kSituation + "&pitted=NOR,LEC").body;
+    const auto gap = [&](const char* code) {
+        at = told.find(std::string("\"code\":\"") + code + '"');
+        return at == std::string::npos ? std::vector<long long>{} : numbers(told, "gap_ms", at);
+    };
+    const int nor = in.car("NOR"), lec = in.car("LEC");
+    expect(in.race.cars[nor].gap_ms > now.race.cars[nor].gap_ms &&
+               gap("NOR") == std::vector<long long>{in.race.cars[nor].gap_ms} &&
+               gap("LEC") == std::vector<long long>{in.race.cars[lec].gap_ms},
+           "or what it would be if two cars had just pitted");
 }
 
 void tells_special_rules() {
@@ -228,6 +240,13 @@ void runs_the_engines() {
     f1::Snapshot now = spain;
     f1::set_neutral(now.race, f1::kSafetyCar, 0);
     expect(ask("race=2024_spain&lap=17&neutral=sc&wear=100&goal=win" + all) == direct(now, f1::kWin), "a safety car now");
+
+    now = spain;
+    f1::just_pitted(now, "LEC,PIA");
+    f1::set_neutral(now.race, f1::kSafetyCar, 0);
+    const auto two_in = ask("race=2024_spain&lap=17&neutral=sc&wear=100&pitted=LEC,PIA&goal=win" + all);
+    expect(two_in == direct(now, f1::kWin) && two_in != ask("race=2024_spain&lap=17&neutral=sc&wear=100&goal=win" + all),
+           "right after two rivals have pitted");
 
     now = spain;
     for (int& ms : now.race.tyre_wear_ms) {
@@ -358,6 +377,7 @@ void refuses_the_rest() {
     refuses("a lap that is no number", 400, "/api/state?race=2024_spain&lap=17x&neutral=sc&wear=100");
     refuses("another kind of safety car", 400, "/api/state?race=2024_spain&lap=17&neutral=red&wear=100");
     refuses("a case of the wear that the file does not have", 400, "/api/state?" + kSituation + "&case=21");
+    refuses("that an unknown car had just pitted", 400, "/api/state?" + kSituation + "&pitted=VER,XYZ");
     const std::string judge = "/api/judge?" + kSituation + "&car=NOR&compound=auto";
     refuses("a stop for tyres that nobody has", 400, judge + "&goal=win&stop=30&tyres=WOOD");
     refuses("to judge a stop without a goal", 400, judge + "&goal=auto&stop=30&tyres=HARD");

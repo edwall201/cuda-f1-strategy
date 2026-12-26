@@ -5,7 +5,8 @@
 //   GET /                the page
 //   GET /api/setup       the engines and the races there are
 //   GET /api/state       ?race=2024_spain&lap=17&neutral=as_it_was&wear=100
-//                        the cars after that lap, and what they are expected to do; the tyres and their wear
+//                        the cars after that lap, and what they are expected to do; the tyres and their wear. With
+//                        &pitted=LEC,PIA, here and below, as if these cars had just pitted
 //   GET /api/run         the same and &car=NOR&compound=HARD&goal=win&engine=gpu_v6&first=0&races=4096
 //                        how the race of that car ends, for a stop on every lap to come. compound=auto takes the best one
 //                        for each lap, and goal=auto the first goal within reach. With &case=1, for the first of the cases

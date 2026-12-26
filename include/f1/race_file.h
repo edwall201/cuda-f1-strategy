@@ -92,6 +92,11 @@ RaceFile read_race(std::istream& in, const std::string& path);  // path: for the
 // std::invalid_argument when a value is out of range.
 void prepare(Snapshot& s);
 
+// What if these cars ("VER,LEC") had just pitted, at the end of the current lap? Each loses the usual time for that and gets
+// the tyres that the planner finds best. Returns those that did: cars that are out of the race do not. Throws
+// std::invalid_argument for one that there is not.
+std::string just_pitted(Snapshot& s, const std::string& codes);
+
 // The plans to compare for one car: a stop at the end of each lap from the next one on for tyres of this compound,
 // followed by what the planner finds best. The last plan is to stay out to the finish. Plans that would end the race
 // on a single compound, which the regulations forbid, are left out. choose_plans() in choice.h knows the traffic too.
