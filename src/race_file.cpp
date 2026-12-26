@@ -303,6 +303,8 @@ void prepare(Snapshot& s) {
     Race& race = s.race;
     set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);
     use_sets(s);
+    race.firm = 0;
+    const int most_shifted = *std::max_element(std::begin(race.plan_shift), std::end(race.plan_shift));
     std::map<std::pair<SetsLeft, int>, Planner> planners;  // one for all cars with the same tyres left, and stops to make
     for (int c = 0; c < race.num_cars; ++c) {
         Car& car = race.cars[c];
@@ -316,6 +318,14 @@ void prepare(Snapshot& s) {
         const Planner& planner = planners.at(key);
         if (!s.given_plan[static_cast<std::size_t>(c)]) {
             make_plans(s, planner, car, s.two_compounds[static_cast<std::size_t>(c)]);
+        }
+        // In the races, a rival leaves out a second or third stop that comes in the last laps. If the rules ask for it, the car
+        // follows its plan to the lap instead.
+        if (key.second > 1 && std::any_of(std::begin(car.plans), std::end(car.plans), [&](const Plan& plan) {
+                const int last = plan.stops[key.second - 1].lap;
+                return last + most_shifted > race.laps - kMinStint && last != kNoStop;
+            })) {
+            race.firm |= 1u << c;
         }
         for (int lap = race.lap; lap < race.laps; ++lap) {
             const auto order = planner.to_finish(lap);

@@ -80,7 +80,7 @@ Duel duel(const Snapshot& s, int car, const Candidates& own, int other, const Ca
           uint64_t seed, const std::function<void()>& between) {
     Query q;
     q.race = s.race;
-    q.race.firm = 1u << other;
+    q.race.firm |= 1u << other;
     q.focus = car;
     q.other = other;
     q.plans = own.plans;

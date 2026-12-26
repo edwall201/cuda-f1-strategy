@@ -162,9 +162,11 @@ void test_play_against_every_decision() {
 
 void test_chances_of_the_races() {
     std::printf("The chances are those of the races\n");
-    const f1::Snapshot s = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    f1::Snapshot s = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
     const int nor = s.car("NOR");
     const int ver = s.car("VER");
+    const int lec = s.car("LEC");
+    s.race.firm = 1u << lec;  // as if the rules of the race asked for that
     f1::Candidates own = f1::choose_plans(s, nor, f1::kBestTyres, f1::kWin);
     f1::Candidates its = f1::choose_plans(s, ver, f1::kBestTyres, f1::kPodium);
     own.plans.resize(12);
@@ -184,7 +186,7 @@ void test_chances_of_the_races() {
                 f1::Query q;
                 q.race = s.race;
                 q.race.cars[other].follow(its_plan);
-                q.race.firm = 1u << other;
+                q.race.firm = 1u << other | 1u << lec;
                 q.focus = car;
                 q.plans = {plan};
                 q.races = kRaces;

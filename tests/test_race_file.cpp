@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "f1/engine.h"
 #include "f1/race_file.h"
 #include "testing.h"
 
@@ -268,6 +269,24 @@ void test_special_rules() {
     expect(f1::candidate_plans(s, 1, f1::kHard).size() == 12, "near the finish, they may stay on");
     s.least_stops = {0, 1, 0};
     expect(f1::candidate_plans(s, 1, f1::kHard).size() == 11, "but not if the car has to stop once more");
+
+    int too_few = 0;
+    for (s.race.lap = 26; s.race.lap < 34; ++s.race.lap) {  // later, there is no plan for that any more
+        s.least_stops = {0, 2, 0};
+        f1::prepare(s);
+        f1::Query q;
+        q.race = s.race;
+        q.plans = {{}};
+        for (int race = 0; race < 50; ++race) {
+            const auto laps = f1::replay(q, 0, race);
+            const auto stops = std::count_if(laps.begin(), laps.end(), [](const f1::LapRecord& lap) { return lap.stopped[1]; });
+            too_few += stops < 2 && laps.back().time[1] < f1::kOutTime;
+        }
+    }
+    expect(too_few == 0, "a rival that still has to stop twice does so, even in the last laps: %d times not", too_few);
+    s.least_stops = {0, 1, 0};
+    f1::prepare(s);
+    expect(s.race.firm == 0, "and is free again after the first of them");
 
     expect(error_of(with("lap 10\n", "most_laps 0\nlap 10\n")) == "test:23: expected at least one lap", "no laps at all");
     expect(error_of(with("car SAR", "least_stops SAR 1\ncar SAR")) == "test:33: no car SAR above this line",

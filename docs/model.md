@@ -192,7 +192,7 @@ page ends there.
 
 In other races, a rival stops some laps before or after its plan says, and earlier if the car behind stops. In these four it
 does neither, because that could break the rules. That also makes the forecasts better, by 0.008 to 0.018 places in each of
-them.
+them. Nor does a rival leave out a stop in the last laps there if the rules ask for it.
 
 ### Rivals
 
