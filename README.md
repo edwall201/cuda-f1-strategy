@@ -23,14 +23,14 @@ about 400 times as fast as plain C++ on the same threads.
 at that moment.*
 
 **The question in the picture.** Spain 2024: Verstappen comes in at the end of lap 17, and Norris is 0.8 s behind. Should
-Norris follow on the next lap? That wins 51.7% of the simulated races. Staying out until lap 28 wins 55.1%, because one set
-of hard tyres may then last to the end. The difference of 3.4 percentage points is known to ±0.1, because both plans meet
+Norris follow on the next lap? That wins 48.4% of the simulated races. Staying out until lap 28 wins 56.2%, because one set
+of hard tyres may then last to the end. The difference of 7.7 percentage points is known to ±0.1, because both plans meet
 the same safety cars and the same luck.
 
 How fast the tyres will wear is known much less well. So the page simulates 20 more cases of that, and warns: the advice
 holds in only 6 of them, and in 10 an earlier stop is clearly better. The race went like those 10: the hards wore nearly one
-and a half times as fast as expected, and every car stopped at least twice. For that wear, the program says lap 24, for
-mediums, and once more on lap 45. Norris stopped on laps 23, for mediums, and 47, and finished second, 2.2 s behind.
+and a half times as fast as expected, and every car stopped at least twice. For that wear, the program says lap 25, for
+mediums, and once more on lap 47. Norris stopped on laps 23, for mediums, and 47, and finished second, 2.2 s behind.
 
 [Run it](#run-it) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [What it leaves out](#what-it-leaves-out) ·
 [The model](docs/model.md) · [Optimization log](docs/optimization_log.md)
@@ -86,9 +86,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 502 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 445. Ten do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 41 led to better tests.
+**Mistakes on purpose.** 628 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 547. Ten do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 65 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -99,13 +99,17 @@ error in places, and less for a forecast that spreads its chances well:
 | 2.00 | 1.49 | **1.12** |
 
 Most of what is left is luck. With the paces, the stops and the tyre wear of the rest of the race known beforehand, the error
-would still be 0.94, and [0.57](docs/model.md#how-much-better-could-they-be) if it was also known who retires.
+would still be 0.94, and [0.58](docs/model.md#how-much-better-could-they-be) if it was also known who retires.
 
 **Where does the car come out?** The page also names the places in which the car would be one lap after its stop. In the same
 56 races, cars stopped 928 times in the ten laps after one of the forecasts. The middle place was off by 1.2 places, and the
 usual answer, as on television, by 2.6: the gaps of now and the usual loss. Where no safety car had come out in between, the
 real place was among those that the program names in 94% of the cases, and
-[otherwise](docs/model.md#where-does-the-car-come-out) in 49%.
+[otherwise](docs/model.md#where-does-the-car-come-out) in 45%.
+
+**For which tyres?** A car has seven sets of tyres for the race, and about half of them are used. The program follows each set
+through the weekend and only offers what is [left](docs/model.md#the-sets-that-are-left). At the 1,695 stops in these races,
+the teams took the tyres that it had for the best ones in 72.0% of the cases. Without that, it was 63.8%.
 
 **The decision itself** has no true answer to compare with, because nobody knows what would have happened. The closest
 thing are pairs of cars that ran close together and stopped some laps apart: what was the earlier stop worth? These are
@@ -125,15 +129,15 @@ often for the wear that the race showed in the end. For 672 pieces of advice in 
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 313 | 44% | 42 ± 4% |
-| 15 to 18 | 117 | 81% | 79 ± 5% |
-| 19 or 20 | 242 | 99% | 97 ± 2% |
+| fewer than 15 of the 20 cases | 291 | 45% | 46 ± 4% |
+| 15 to 18 | 121 | 82% | 80 ± 5% |
+| 19 or 20 | 260 | 99% | 96 ± 2% |
 
 ## What it leaves out
 
-Rain, red flags, lapped cars, damage, team orders, time penalties, special tyre rules, and which sets of tyres a car has
-left. Simulated races have about a fifth more passes than real ones, and the chances to win are a little too cautious.
-[The model](docs/model.md#the-honest-footnotes) has the details.
+Rain, red flags, lapped cars, damage, team orders, time penalties and special tyre rules. Simulated races have about a fifth
+more passes than real ones, and the chances to win are a little too cautious. [The model](docs/model.md#the-honest-footnotes)
+has the details.
 
 ## Run it
 
@@ -150,7 +154,8 @@ On the page you can drag the lap of the stop, change the driver, the tyres and t
 between all the engines: the answer stays the same, only the waiting changes. Below the advice, 20 dots show [whether it
 depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take a few seconds. The card on the
 right says where the car comes out after the stop, behind whom if that is clear enough, and what the same stop would give on
-other tyres. The server listens on this computer only.
+other tyres. A broken ring means that the tyres are not new, and a faded one that there are none left. The server listens on
+this computer only.
 
 Which tyres to change to, and how many more stops should follow, depends on the lap, on the traffic and on what counts: a win,
 the podium, the top 10 or the mean place. So the programs first try all of that in a short simulation, and keep

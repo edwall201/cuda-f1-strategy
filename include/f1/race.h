@@ -40,6 +40,14 @@ struct Car {
     bool out = false;  // retired
     int retire_span = 0;  // its chance to retire is 1 / retire_span per lap, see Race::sc_span
 
+    // Which tyres it gets at a stop. Not every car still has new ones of every compound: this is how much slower than new
+    // ones the best set is that it has left, per lap, and the next best one. That one comes on when the car changes to
+    // the same compound twice in a row.
+    int used_ms[kCompounds][2] = {};
+    // The best tyres from the end of each lap to the finish, and the second best: for stops that a safety car brings
+    // forward.
+    int8_t sc_compound[kMaxLaps + 1][2] = {};
+
     // What it may do. Plan k has k stops, and a race follows the first plan whose plan_end is above a random byte. The
     // byte is the same for all cars, because what makes one team stop once more, such as tyres that last less than
     // expected, does it to the others too. The stops are then shifted at random, each on its own. Unless told
@@ -56,7 +64,7 @@ struct Race {
     int laps = 0;  // race distance
     Car cars[kMaxCars];
 
-    // A lap on a compound costs offset + wear * (laps done by the tyres).
+    // A lap on a compound costs offset + wear * (laps done by the tyres); after a stop, also Car::used_ms.
     int tyre_offset_ms[kCompounds] = {};
     int tyre_wear_ms[kCompounds] = {};
     int tyre_life[kCompounds] = {};  // the longest stint that a plan may have; the rules do not use it
@@ -86,9 +94,6 @@ struct Race {
 
     // Behind the safety car the field closes up: by this much per lap, from the second lap of the period on.
     int sc_catch_ms = 0;
-    // The best tyres from the end of each lap to the finish, and the second best: for stops that a safety car brings
-    // forward.
-    int8_t sc_compound[kMaxLaps + 1][2] = {};
 
     int cover_gap_ms = 0;  // a stop by a car this close behind brings the next stop of the car ahead
     int cover_laps = 0;    //   forward by this many laps

@@ -31,7 +31,7 @@ struct Candidates {
     std::vector<Plan> plans;  // for the same laps as those of candidate_plans(), but with the best way on for each
 };
 
-// Simulates a few thousand races for each way on. The compound is that of the next stop.
+// Simulates a few thousand races for each way on. The compound is that of the next stop; the car needs a set of it.
 Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal);
 
 // Which of these plans to advise: the best one, or the first one if waiting for the best gains less than half a

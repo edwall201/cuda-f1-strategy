@@ -83,6 +83,18 @@ __device__ __forceinline__ int byte_of(uint32_t word, int index) {
     return static_cast<int>(word >> (8 * index) & 255u);
 }
 
+// The compound of a stop that a safety car brings forward: the best one from here to the finish, but not the same again.
+__device__ __forceinline__ int early_compound(const Race& race, int c, int lap, int old) {
+    const int8_t(&best)[2] = race.cars[c].sc_compound[lap];
+    return best[0] != old ? best[0] : best[1];
+}
+
+// What the tyres of a stop cost on each lap: the offset of the compound, and what the set lacks against a new one. It is the
+// best one that the car has left, unless the old tyres were that one: the same compound, and fitted since the start.
+__device__ __forceinline__ int fresh_offset(const Race& race, int c, int fresh, int old, int old_fitted) {
+    return race.tyre_offset_ms[fresh] + race.cars[c].used_ms[fresh][fresh == old && old_fitted > race.lap];
+}
+
 // The safety cars and VSCs of a race, one bit per lap.
 struct Phases {
     uint32_t sc[3];

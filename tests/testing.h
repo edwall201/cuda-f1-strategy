@@ -122,11 +122,6 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
     race.stop_window[f1::kSafetyCar] = 6;
     race.focus_window[f1::kVsc] = 4;
     race.focus_window[f1::kSafetyCar] = 12;
-    for (int k = 1; k < laps; ++k) {
-        const int left = laps - k;
-        race.sc_compound[k][0] = static_cast<int8_t>(left > 25 ? f1::kHard : left > 12 ? f1::kMedium : f1::kSoft);
-        race.sc_compound[k][1] = static_cast<int8_t>(left > 40 || left <= 12 ? f1::kMedium : f1::kSoft);
-    }
     race.cover_gap_ms = 4000;
     race.cover_laps = 8;
     race.sc_span = 200;
@@ -142,11 +137,21 @@ inline f1::Race busy_race(int cars, int lap, int laps) {
         car.compound = c % 3;
         car.age = std::min(lap, 5 + 7 * c % 11);
         car.retire_span = 1000 - 45 * c;
+        for (int k = 1; k < laps; ++k) {
+            const int left = laps - k + c % 5;
+            car.sc_compound[k][0] = static_cast<int8_t>(left > 27 ? f1::kHard : left > 14 ? f1::kMedium : f1::kSoft);
+            car.sc_compound[k][1] = static_cast<int8_t>(left > 42 || left <= 14 ? f1::kMedium : f1::kSoft);
+        }
+        for (int k = 0; k < f1::kCompounds; ++k) {
+            car.used_ms[k][0] = 45 * ((c + k) % 4);
+            car.used_ms[k][1] = car.used_ms[k][0] + 35 * ((2 * c + k) % 5);
+        }
         if (to_go > 24) {
             for (int k = 1; k <= f1::kMaxStops; ++k) {
                 for (int i = 0; i < k; ++i) {
+                    const int change = c % 4 == 1 ? 0 : i;  // these cars take the same compound at all their stops
                     car.plans[k].stops[i] = {lap + 1 + i * to_go / (k + 1) + (5 * c + 3 * k) % (to_go / (k + 1) - 1),
-                                             (c + k + i) % 3};
+                                             (c + k + change) % 3};
                 }
             }
             car.plan_end[0] = 10 * (c % 5);

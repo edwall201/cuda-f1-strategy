@@ -7,7 +7,9 @@
 //   pit_loss 22400 14000 30000      by phase: green, virtual safety car, safety car; also follow_gap and stop_window
 //   stop_cost, sc_catch, cover (gap, laps), spans (retirement, safety car, VSC), per_retirement (safety car, VSC)
 //   wake 4000 38                    how far dirty air reaches; and of 256, what every ms closer than that costs
-//   raced NOR 2 23 MEDIUM 47 SOFT   optional: what happened in the end, the place (or out) and the stops
+//   used_tyres 154                  of 256: what each lap before the race makes tyres slower, against a lap in the race
+//   raced NOR 2 23 MEDIUM 47 SOFT:3 optional: what happened in the end, the place (or out), and for each stop the lap and
+//                                   the tyres, with the laps that they had done before
 // and for every lap that a simulation can start from:
 //   lap 17
 //   phase green 0                   or vsc or sc, and the laps it has lasted
@@ -16,6 +18,8 @@
 //   car NOR 5104 SOFT 17 1 0 90 900 gap to the leader, tyres, their age, compounds used, pace, its uncertainty; and
 //                                   optional: this car's own span for a retirement
 //   car SAR out
+//   sets NOR 3 3 0 9 0 99           optional: how many laps the best two sets of softs, of mediums and of hards have done
+//                                   that this car still has; 99: there is none. Without this line, they are all new
 //   stops NOR 23 MEDIUM 47 SOFT     optional: instead of what the planner expects of this car
 #pragma once
 
@@ -35,6 +39,8 @@ struct Snapshot {
     std::vector<std::string> codes;  // by car: "NOR"
     std::vector<bool> two_compounds;  // by car: has already used two compounds
     std::vector<bool> given_plan;  // by car: its stops are in the file
+    std::vector<SetsLeft> sets;  // by car
+    int used_tyres = 256;  // of 256: what a lap before the race makes tyres slower, against a lap in the race
     int stop_cost_ms = 0;
     std::vector<std::array<int, kCompounds>> wear_cases;  // for race.tyre_wear_ms, to see what depends on it
     // Teams do not always go for the plan with the least time. They count something on top of each stop, more of it the
@@ -45,7 +51,11 @@ struct Snapshot {
     int stop_spread_ms = 0;
 
     int car(const std::string& code) const;  // -1 when there is no such car
-    Planner planner() const { return Planner(race, stop_cost_ms); }
+    Planner planner(int car) const;
+    bool has_set(int car, int compound) const;
+    // The laps that the tyres of each stop of a plan have done before it: the best set, or the next best one if the stop
+    // before was for the same compound.
+    std::array<int, kMaxStops> laps_done(int car, const Plan& plan) const;
     int stop_extra(int lap) const;
 };
 
@@ -54,6 +64,7 @@ struct Raced {
     std::string code;
     int place = 0;  // 0: it did not finish
     std::vector<Stop> stops;  // compound -1: unknown
+    std::vector<int> laps_done;  // by stop: by its tyres before it
 };
 
 struct RaceFile {
@@ -69,8 +80,8 @@ struct RaceFile {
 RaceFile load_race(const std::filesystem::path& path);
 RaceFile read_race(std::istream& in, const std::string& path);  // path: for the messages
 
-// Fills in what follows from the rest: what the cars may do, the best tyres behind a safety car, and how long the one
-// that is out may still last. load_race() has done this; it is needed again after a change of a parameter. Throws
+// Fills in what follows from the rest: what the cars may do and on which tyres, and how long the safety car that is out may
+// still last. load_race() has done this; it is needed again after a change of a parameter. Throws
 // std::invalid_argument when a value is out of range.
 void prepare(Snapshot& s);
 
@@ -79,9 +90,9 @@ void prepare(Snapshot& s);
 // on a single compound, which the regulations forbid, are left out. choose_plans() in choice.h knows the traffic too.
 std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound);
 
-// The tyres that the best plan for a car changes to at its next stop. To ask for many cars, make s.planner() only once.
+// The tyres that the best plan for a car changes to at its next stop. The planner is the one for this car.
 int next_compound(const Snapshot& s, const Planner& planner, int car);
-inline int next_compound(const Snapshot& s, int car) { return next_compound(s, s.planner(), car); }
+inline int next_compound(const Snapshot& s, int car) { return next_compound(s, s.planner(car), car); }
 
 // The race file with this name: races/laps/<name>.txt, which has every lap, or else races/<name>.txt. A path to a file
 // is returned as it is.

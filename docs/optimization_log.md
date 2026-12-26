@@ -36,7 +36,7 @@ listed too.
 | `gpu_v6` | 122.1 | 100 | the laps before a stop only once |
 
 `cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
-design of v6 and uses the whole CPU. Against that, v6 is 13.3 times as fast in these runs, and 11.4 times when each of them
+design of v6 and uses the whole CPU. Against that, v6 is 13.2 times as fast in these runs, and 11.4 times when each of them
 starts on a cool computer (10.7 and 122 M races/s): the CPU slows down when the laptop is warm.
 
 v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They move so much data that they reach the 85 W
@@ -273,6 +273,49 @@ instruction but no time. And if the lanes already meet again inside the rare bra
 
 **Correctness:** 46 deliberate mistakes in the GPU versions, the CPU versions and the reading of the race file. The tests
 noticed 43. Two of the others do not change any result, and the third led to a better test.
+
+## The sets of tyres: a rule for a stop
+
+**Why:** in the first model, every stop brought new tyres. But practice and qualifying use up most of them, and cars often go
+on with used ones. Now a stop brings the best set of its compound that the car has left, or the next best one if the old tyres
+were that set ([docs/model.md](model.md#the-sets-that-are-left)).
+
+**How:** nothing new has to be kept for a car. A stop knows the compound of the old tyres and the lap on which they came on.
+If it is the same compound, and they came on after the start of the simulation, the best set is gone. What the new set costs on
+each lap goes into the pace of the car, as the offset of the compound did before. So the rule is one more look-up per stop, by
+car, compound and whether the best set is gone. The tyres for a stop that a safety car brings forward are looked up by car as
+well now, because the best ones are no longer the same for all.
+
+**Result:** in turns with the engines before the rule, on the same races, in M races/s:
+
+| | v0 | v1 | v2 | v3 | warp | v4 | v5 | v6 | AVX2 | AVX-512 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Before | 1.67 | 6.02 | 12.2 | 20.5 | 4.75 | 68.4 | 83.4 | 122.7 | 5.30 | 9.54 |
+| With the rule | 1.77 | 6.54 | 11.6 | 19.9 | 4.69 | 67.2 | 84.6 | 120.7 | 5.22 | 9.29 |
+| | +6% | +9% | -5% | -3% | -1% | -2% | +1% | -1.6% | -2% | -3% |
+
+v1 got faster by accident. It needs 48 registers now and not 40, so an SM holds 1,280 threads instead of 1,536. With fewer of
+them, the L1 cache answers 62% of the loads and not 53%, and the DRAM moves 20% less. In v0 it moves 2% less, with as many
+registers as before. v2 waits longer for its tables, which are still in constant memory: 9.7 warps for each one that issues an
+instruction, before 8.6. And v5 takes 4% fewer instructions, only because the compiler found another way.
+
+One table in shared memory with offset and wear of every set, so that a stop in v6 takes one look-up and not three, was no
+faster (+0.5%, less than the runs differ). Stops are too rare for that.
+
+**CUDA 13** did not compile it at first. The whole race stands in constant memory, and nvcc does not
+[allow](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-support.html) types with initializers
+there. CUDA 12 lets them pass, and CUDA 13.5 only up to some size, which the race now exceeds. So the engines keep it there
+as plain bytes, and read it as before.
+
+**The planner** used to make one table of the best ways on for the whole field. Now it takes one for each car that has other
+tyres left, so usually one for each of the 20. This took 4.5 ms instead of 0.16 for each situation on the page, and a question
+there has 21 of them. Two changes brought it down to 1.2 ms. The best tyres to change to on a lap do not depend on when the
+old ones came on, so they are worked out once per lap. And the costs of the stints of each length go into a table. So that no
+plan takes a set twice, the best way on after the second stop also depends on the compound of the first one. That did not
+make it slower: where the best way on does without the set that is gone, it is the one that is known for the first stop.
+
+**Correctness:** 126 deliberate mistakes in the engines, the planner, the choice of the plans, the server, the page and the
+reading of the data. The tests noticed 102. The other 24 led to better tests.
 
 ## cpu_avx2, cpu_avx512 and cpu_neon: the same design on the CPU
 

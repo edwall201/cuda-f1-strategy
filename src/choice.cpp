@@ -114,9 +114,10 @@ Ways all_ways(const Snapshot& s, const Planner& planner, int car, int compound) 
         const std::size_t before = ways.trials.size();
         for (int tyres = 0; tyres < kCompounds; ++tyres) {
             const bool two = may_stay_out || tyres != s.race.cars[car].compound;
-            for (int later = 0; later < kMaxStops && (compound == kBestTyres || compound == tyres); ++later) {
-                const Planner::Choice rest = planner.with_stops(later, stop, tyres, 0, two);
-                if (rest.cost < Planner::kImpossible) {
+            const bool asked = compound == kBestTyres || compound == tyres;
+            for (int later = 0; later < kMaxStops && asked; ++later) {
+                const Planner::Choice rest = planner.after_stop(later, stop, tyres, two);
+                if (rest.cost < Planner::kNoSuchSet) {  // legal, and the car has the tyres for all of its stops
                     Trial trial;
                     trial.plan.stops[0] = {stop, tyres};
                     std::copy_n(rest.plan.stops, later, trial.plan.stops + 1);
@@ -129,7 +130,8 @@ Ways all_ways(const Snapshot& s, const Planner& planner, int car, int compound) 
             ways.laps.push_back(lap);
         }
     }
-    if (may_stay_out) {
+    // If it is asked for tyres that the car does not have, there is no answer, not even to stay out.
+    if (may_stay_out && (compound == kBestTyres || s.has_set(car, compound))) {
         ways.stay_out = static_cast<int>(ways.trials.size());
         ways.trials.emplace_back();
     }
@@ -281,7 +283,7 @@ double score(const Tally& tally, long long races, Goal goal) {
 }
 
 Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal) {
-    const Planner planner = s.planner();
+    const Planner planner = s.planner(car);
     auto [trials, laps, stay_out] = all_ways(s, planner, car, compound);
     if (trials.empty()) {
         return {goal, {}};
@@ -336,7 +338,7 @@ std::size_t advised(const std::vector<Tally>& plans, long long races, Goal goal)
 }
 
 Judgement judge(const Snapshot& s, int car, int compound, Goal goal, const Stop& stop) {
-    Ways ways = all_ways(s, s.planner(), car, compound);
+    Ways ways = all_ways(s, s.planner(car), car, compound);
     std::vector<Trial>& trials = ways.trials;
     const auto plan = [&](int k) -> const Plan& { return trials[static_cast<std::size_t>(k)].plan; };
     const auto any = [](int) { return true; };

@@ -28,9 +28,11 @@ f1::Snapshot quiet(int cars, int lap, int laps, int wear_ms) {
     return s;
 }
 
-// Spain 2024 after lap 17, with so many percent of the expected tyre wear.
+// Spain 2024 after lap 17, with so many percent of the expected tyre wear. All cars have new sets of all tyres: with these,
+// the situations below are hard to judge.
 f1::Snapshot spain(int wear, f1::Phase phase) {
     f1::Snapshot s = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    s.sets.assign(s.sets.size(), {});
     for (int& ms : s.race.tyre_wear_ms) {
         ms = ms * wear / 100;
     }
@@ -47,7 +49,7 @@ int stops(const f1::Plan& plan) {
 // By how many points of the chance (or tenths of a place) are the chosen plans worse than the best way on for the same lap?
 // This tries all tyres with up to two later stops, for every fourth lap.
 std::vector<double> losses(const f1::Snapshot& s, int car, f1::Goal goal, const std::vector<f1::Plan>& chosen) {
-    const f1::Planner planner = s.planner();
+    const f1::Planner planner = s.planner(car);
     f1::Query q;
     q.race = s.race;
     q.focus = car;
@@ -60,7 +62,7 @@ std::vector<double> losses(const f1::Snapshot& s, int car, f1::Goal goal, const 
         for (int tyres = 0; tyres < f1::kCompounds; ++tyres) {
             const bool two = s.two_compounds[static_cast<std::size_t>(car)] || tyres != s.race.cars[car].compound;
             for (int later = 0; later < f1::kMaxStops; ++later) {
-                const f1::Planner::Choice rest = planner.with_stops(later, lap, tyres, 0, two);
+                const f1::Planner::Choice rest = planner.after_stop(later, lap, tyres, two);
                 if (rest.cost < f1::Planner::kImpossible) {
                     q.plans.push_back({{{lap, tyres}}});
                     std::copy_n(rest.plan.stops, later, q.plans.back().stops + 1);
@@ -349,9 +351,9 @@ void test_judge() {
             }
             return out;
         };
-        const f1::Planner planner = s.planner();
+        const f1::Planner planner = s.planner(car);
         const auto add = [&](int lap, int tyres, int later) {
-            const auto rest = planner.with_stops(later, lap, tyres, 0, tyres != s.race.cars[car].compound);
+            const auto rest = planner.after_stop(later, lap, tyres, tyres != s.race.cars[car].compound);
             if (lap > s.race.lap && lap < s.race.laps && rest.cost < f1::Planner::kImpossible) {
                 f1::Plan plan;
                 plan.stops[0] = {lap, tyres};
@@ -518,6 +520,47 @@ void test_real_tyres() {
     expect(most < 1.0, "the leader, if only the top 10 count: within %.2f points", most);
 }
 
+// By itself, the choice takes hards for most laps and mediums for some.
+void test_sets() {
+    std::printf("Spain 2024, with the tyres that are left\n");
+    f1::Snapshot s = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    expect(f1::choose_plans(s, s.car("HAM"), f1::kMedium, f1::kTopTen).plans.empty() &&
+               !f1::choose_plans(s, s.car("HAM"), f1::kHard, f1::kTopTen).plans.empty(),
+           "no answer for mediums if none are left, although the car may go to the end");
+    const int leclerc = s.car("LEC");  // not the first car of the file, whose sets are others
+    const auto car = static_cast<std::size_t>(leclerc);
+    const auto stops_for = [&](int next, int asked = f1::kBestTyres) {
+        const std::vector<f1::Plan> plans = f1::choose_plans(s, leclerc, asked, f1::kPodium).plans;
+        return static_cast<int>(
+            std::count_if(plans.begin(), plans.end(), [&](const f1::Plan& plan) { return plan.stops[0].compound == next; }));
+    };
+    const int mediums = stops_for(f1::kMedium);
+    s.sets[car][f1::kMedium] = {20, 20};
+    f1::prepare(s);
+    expect(mediums > 5 && stops_for(f1::kMedium) == 0 && stops_for(f1::kMedium, f1::kMedium) > 40,
+           "%d stops for new mediums, none for those that have done 20 laps, unless they are asked for", mediums);
+    const int hards = stops_for(f1::kHard);
+    s.sets[car][f1::kHard] = {f1::kNoSet, f1::kNoSet};
+    f1::prepare(s);
+    expect(hards > 20 && stops_for(f1::kHard) == 0 && f1::choose_plans(s, leclerc, f1::kHard, f1::kPodium).plans.empty(),
+           "%d for hards, and none at all if there are none left", hards);
+
+    // The later stops, too: if the tyres wear a third faster, how many plans have two sets of hards?
+    for (int& ms : s.race.tyre_wear_ms) {
+        ms = ms * 4 / 3;
+    }
+    const auto two_sets = [&](int second, int others) {
+        s.sets[car] = {{{others, others}, {others, others}, {0, second}}};
+        f1::prepare(s);
+        const std::vector<f1::Plan> plans = f1::choose_plans(s, leclerc, f1::kHard, f1::kPodium).plans;
+        const auto twice = std::count_if(plans.begin(), plans.end(), [](const f1::Plan& plan) { return stops(plan) > 1; });
+        return std::make_pair(plans.size(), static_cast<int>(twice));
+    };
+    const auto have = two_sets(0, 20), one = two_sets(f1::kNoSet, f1::kNoSet);
+    expect(have.second > 5 && one.first == have.first && one.second == 0,
+           "%d plans with a second set of hards, and none if there is only one set and nothing else", have.second);
+}
+
 // One more stop is better before some lap, and none after it. On the laps around that one, both are about as good. In these
 // situations, a trial with fewer races takes the wrong one, or a trial with some other mistake.
 void test_close_calls() {
@@ -551,7 +594,7 @@ void test_close_calls() {
             const int lap = chosen[k].stops[0].lap;
             const int other = stops(chosen[k < change[0] ? change[0] : change[0] - 1]) - 1;
             q.plans.insert(q.plans.end(), {chosen[k], {{{lap, now.compound}}}});
-            std::copy_n(s.planner().with_stops(other, lap, now.compound, 0, true).plan.stops, other, q.plans.back().stops + 1);
+            std::copy_n(s.planner(car).after_stop(other, lap, now.compound, true).plan.stops, other, q.plans.back().stops + 1);
         }
         const std::vector<f1::Tally> tallies = f1::engines().back().run(q).plans;
         double least = 100.0;
@@ -571,5 +614,5 @@ void test_close_calls() {
 
 int main() {
     return testing::run_all(test_score, test_traffic, test_tyres, test_wrong_planner, test_advice, test_other_wear, test_judge,
-                            test_rules, test_real_race, test_real_tyres, test_close_calls);
+                            test_rules, test_real_race, test_real_tyres, test_sets, test_close_calls);
 }

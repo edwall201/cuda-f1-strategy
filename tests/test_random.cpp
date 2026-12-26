@@ -123,10 +123,15 @@ const Change kChanges[] = {
     },
     [](f1::Race& r, Dice& d) { r.sc_catch_ms = d.limit(0, 65535); },
     [](f1::Race& r, Dice& d) {
-        for (auto& best : r.sc_compound) {
+        for (auto& best : some_car(r, d).sc_compound) {
             best[0] = static_cast<int8_t>(d.in(0, f1::kCompounds - 1));
             best[1] = static_cast<int8_t>(d.in(0, f1::kCompounds - 1));
         }
+    },
+    [](f1::Race& r, Dice& d) {
+        auto& sets = some_car(r, d).used_ms[d.in(0, 2)];
+        sets[0] = d.limit(0, 4095);
+        sets[1] = d.limit(sets[0], 4095);
     },
     [](f1::Race& r, Dice& d) { r.cover_gap_ms = d.limit(0, d.one_in(2) ? 60000 : INT_MAX); },
     [](f1::Race& r, Dice& d) { r.cover_laps = d.limit(0, 31); },
@@ -233,7 +238,7 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("%llu races made up, with %lld simulated\n", static_cast<unsigned long long>(count), simulated);
-    expect(count != 100 || first != 1 || simulated == 411308, "these are the races that every computer makes up");
+    expect(count != 100 || first != 1 || simulated == 486407, "these are the races that every computer makes up");
     for (const Tested& t : tested) {
         const std::string examples = t.wrong.empty() ? "" : ", wrong: number " + t.wrong.front();
         expect(t.wrong.empty() && (count < 50 || 10 * static_cast<uint64_t>(t.refused) < count), "%s: %zu wrong, %d refused%s",

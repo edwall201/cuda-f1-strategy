@@ -16,6 +16,13 @@ GREEN, VSC, SC, RED = 0, 1, 2, 3
 
 LONG_RUN, STEADY = 6, 0.015  # laps, and how far they may be from the median of the run
 
+# How many sets of softs, mediums and hards each car has for a weekend, for one with a sprint, and where fewer were tried.
+SETS, SPRINT_SETS, OTHER_SETS = (8, 3, 2), (6, 4, 2), {"2023_hungary": (4, 4, 3), "2023_italy": (4, 4, 3)}
+RETURNED = {13: (2, 2, 2), 12: (1,), 11: (1, 1, 2)}  # how many go back after each practice, by how many there are
+KEPT = 7  # sets for the race: all others go back before it
+SOFTS_FIRST = 4  # teams rather return a used set of softs than one of the others that has done up to this many laps more
+NO_SET = 99
+
 
 @dataclasses.dataclass
 class Race:
@@ -38,6 +45,7 @@ class Race:
     age: np.ndarray          # laps those tyres had done before it
     lane: np.ndarray         # the car went into the pit lane at the end of the lap
     pits: np.ndarray         # and came out on other tyres
+    left: np.ndarray         # [car][lap][compound][2] laps on the best two sets that it then has left; 0: new, or NO_SET
     phase: np.ndarray        # GREEN, VSC, SC or RED when the car reached the end of the lap
     # [lap]
     leader_phase: np.ndarray  # the phase when the leader reached the end of the lap
@@ -170,6 +178,51 @@ def tyres(stints, lane, entries, done):
     return compound, age, pits
 
 
+def sets_before(stints, sets, returned):
+    """By compound, the laps that each set has done that a car keeps for the race, from its stints in the earlier sessions,
+    in order. A set that comes on again starts with the laps that it had done. `returned`: after which sessions the car has
+    to return sets, and how many. The rules leave open which ones, but for the last set of mediums and that of hards, which it
+    has to keep. So these are the used ones with the most laps, and softs before the others."""
+    laps = [[0] * n for n in sets]
+
+    def give_back(n):
+        for _ in range(n):
+            used = [(done + SOFTS_FIRST * (k == SOFT), k, done) for k in range(3) for done in laps[k]
+                    if done > 0 and (k == SOFT or len(laps[k]) > 1)]
+            if used:
+                _, k, done = max(used)
+                laps[k].remove(done)
+
+    for session, own in itertools.groupby(stints, key=lambda s: s["session_key"]):
+        for s in own:
+            k, age = COMPOUNDS.get(s["compound"], UNKNOWN), s["tyre_age_at_start"]
+            if k > HARD or None in (age, s["lap_start"], s["lap_end"]):
+                continue
+            for before in (age, 0):  # 0: laps are missing in the data, so it is taken for another set
+                if before in laps[k]:
+                    laps[k].remove(before)
+                    break
+            laps[k].append(age + max(0, s["lap_end"] - s["lap_start"] + 1))
+        give_back(returned.get(session, 0))
+    give_back(sum(map(len, laps)) - KEPT)
+    return laps
+
+
+def sets_left(laps, compound, age, pits):
+    """[lap][compound][2] what a car has left after each lap of the race, see Race.left. `laps` are those of
+    sets_before()."""
+    laps, left = [list(done) for done in laps], np.full((len(compound), 3, 2), NO_SET)
+    for lap in range(len(compound)):
+        if lap + 1 < len(compound) and (lap == 0 or pits[lap]) and compound[lap + 1] <= HARD:
+            mine, a = laps[compound[lap + 1]], age[lap + 1]
+            if a in mine:
+                mine.remove(a)
+            elif a > 0 and mine:  # the table is off by a lap or two
+                mine.remove(min(mine, key=lambda done: abs(done - a)))
+        left[lap] = [sorted(done + [NO_SET, NO_SET])[:2] for done in laps]
+    return left
+
+
 def has_practice(name):
     return all((CACHE / name / f"practice_{table}.json").exists() for table in ("laps", "stints"))
 
@@ -279,6 +332,15 @@ def load(name):
         tyres([s for s in stints if s["driver_number"] == k], lane[c], [lap for number, lap in entries if number == k],
               results[c]["number_of_laps"]) for c, k in enumerate(numbers))))
     practice = long_runs(_load(folder, "practice_laps"), _load(folder, "practice_stints")) if has_practice(name) else []
+    if "sprint" not in meta:
+        raise RuntimeError(f"{name} comes from an older fetch.py: run it again to get what is missing")
+    sets = OTHER_SETS.get(name, SPRINT_SETS if meta["sprint"] else SETS)
+    earlier = [s for table in ("practice", "qualifying") if (folder / f"{table}_stints.json").exists()
+               for s in _load(folder, f"{table}_stints")]
+    earlier.sort(key=lambda s: (meta["before"].index(s["session_key"]), s["stint_number"]))
+    returned = dict(zip(meta["practice"], RETURNED[sum(sets)]))
+    left = np.array([sets_left(sets_before([s for s in earlier if s["driver_number"] == k], sets, returned),
+                               compound[c], age[c], pits[c]) for c, k in enumerate(numbers)])
 
     return Race(
         name=name, title=meta["title"], date=meta["date"], circuit=meta["circuit"], year=meta["year"], laps=total,
@@ -290,7 +352,7 @@ def load(name):
         retired=np.array([bool(r["dnf"] or r["dsq"] and r["number_of_laps"] < 0.9 * total) for r in results]),
         official_ms=np.array([round(1000 * r["duration"]) if isinstance(r["duration"], (int, float)) else 0
                               for r in results]),
-        time=time, compound=compound, age=age, lane=lane, pits=pits,
+        time=time, compound=compound, age=age, lane=lane, pits=pits, left=left,
         phase=np.array([[phase_at(t) if not np.isnan(t) else GREEN for t in car] for car in time]),
         leader_phase=np.array([phase_at(t) for t in leader_time]),
         neutral=neutral, practice=practice)

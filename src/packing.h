@@ -20,7 +20,7 @@ inline void check_packed(const Race& race) {
         for (int k = 0; k < kCompounds; ++k) {
             const int fastest = car.pace_ms + (*spread.first * car.pace_sd_ms >> 10) - race.tyre_wear_ms[k] * race.laps;
             const int slowest = car.pace_ms + (*spread.second * car.pace_sd_ms >> 10) + race.tyre_offset_ms[k] +
-                                race.tyre_wear_ms[k] * car.age;
+                                std::max(race.tyre_wear_ms[k] * car.age, car.used_ms[k][1]);
             if (!car.out && (fastest < -kPaceBias || slowest >= (1 << 17) - kPaceBias)) {
                 throw std::invalid_argument("the pace of a car is out of the range of this engine");
             }

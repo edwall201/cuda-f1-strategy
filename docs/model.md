@@ -36,12 +36,14 @@ The car in focus follows the plan that is being tested instead.
 ## A lap
 
 1. **Alone.** Each car's time without traffic: the previous time + a random deviation + its pace + the tyres
-   (offset of the compound + wear × laps done). Under the VSC and behind the safety car, pace and tyres do not count.
+   (offset of the compound + what the set lacks against a new one + wear × laps done). Under the VSC and behind the safety
+   car, pace and tyres do not count.
 2. **Stops.** A car comes in when its plan says so. Under the VSC it takes a stop that is planned within 3 laps, behind
    the safety car within 6. When a safety car comes out, a car also stops if its tyres are older than a random limit.
    That is what teams did. The car in focus does what pays instead: it takes stops that are planned within 10 laps under
    the VSC, and within 22 behind the safety car. Tyres that have done less than 5 laps stay on. A stop costs the loss of
-   this pit lane, which is smaller under the VSC and behind the safety car, plus a random delay.
+   this pit lane, which is smaller under the VSC and behind the safety car, plus a random delay. It brings the best set of
+   its compound that the car has [left](#the-sets-that-are-left), or the next best one if the stop before took that.
 3. **Safety car.** From its second lap on, every car closes up by 17 s per lap until it is in the queue.
 4. **Traffic.** From first to last, each car either keeps its own time or stays 0.7 s behind the car ahead. It passes when
    its own pace would take it across the line first, *and* its lap is faster than that of the other car by more than a
@@ -56,9 +58,9 @@ After the last lap, the order of the times is the result.
 ## Where the numbers come from
 
 [`calibrate/fetch.py`](../calibrate/fetch.py) downloads timing data from [OpenF1](https://openf1.org) and results from
-[Jolpica](https://github.com/jolpica/jolpica-f1): 93 races from 2023 to 2026, and the practice sessions before them. The
-summed lap times agree with the official race times to the millisecond, except for time penalties of 5 to 30 s and 77 ms in
-one race. 73 of the races stayed dry without a red flag; only those are used.
+[Jolpica](https://github.com/jolpica/jolpica-f1): 93 races from 2023 to 2026, the practice sessions before them, and the
+tyres of qualifying and of the sprints. The summed lap times agree with the official race times to the millisecond, except
+for time penalties of 5 to 30 s and 77 ms in one race. 73 of the races stayed dry without a red flag; only those are used.
 
 [`calibrate/fit.py`](../calibrate/fit.py) writes the state after each lap and the parameters from what was known then:
 the races before, and this race up to that lap. (Erasing everything later from the data changes none of 438 states.)
@@ -66,6 +68,7 @@ the races before, and this race up to that lap. (Erasing everything later from t
 | Parameter | How it is found | Typical value |
 |---|---|---|
 | Pace, tyre offset and wear | Bayesian robust regression of the lap times on car, compound, tyre age and lap. In traffic, a lap says only that the car is not slower than that. The prior comes from the races before, the starting grid and recent form, and for the wear also from practice, see below | wear 0.05 (hard) to 0.08 s per lap (soft) |
+| Sets of tyres that a car has left | followed through all sessions of the weekend, see below | after the first lap, a new set of hards for 84% of the cars, of mediums for 52% and of softs for 53% |
 | Deviation of a lap | quantiles of the residuals in clear air, right tail included | median 0.28 s |
 | Pit loss and delays | lap times around each stop, last two races here and today | 18–31 s |
 | *T*, how hard passing is | maximum likelihood over every lap that a car spent within 2 s of another, for this circuit, starting from the last 20 races | 1.6 s (Las Vegas) to 26 s (Monaco); usually 2.6 s |
@@ -134,19 +137,53 @@ Two simpler ideas did not work. With one factor for all compounds, the advice cl
 in 75%. And the lap that is best on average over the 20 cases is no better than the one for the expected wear: against the
 wear of the whole race it costs 0.07 ± 0.08 points more.
 
+### The sets that are left
+
+A car gets 13 sets of tyres for a weekend: 8 of softs, 3 of mediums and 2 of hards. With a sprint it is 12 (6, 4 and 2), and
+in Hungary and Monza in 2023, where another rule was tried, 11 (4, 4 and 3). The data has the compound of every stint, its
+laps, and how old its tyres were at the start, so each set can be followed from one stint to the next.
+
+Only seven of them are left for the race. The
+[regulations](https://www.fia.com/sites/default/files/fia_2024_formula_1_sporting_regulations_-_issue_4_-_2024-02-13.pdf)
+(article 30.5) want the others back: two sets after each practice, or with a sprint one after practice and four until the
+race. They leave open which ones, but a set of mediums and one of hards has to stay. Nor does the data say which ones went
+back. So the program takes the used sets with the most laps, and a set of softs before one of the others that has done up to
+four laps more. That had returned 20 of the 841 used sets that came on in the races after all. At 2,994 stops, the tyres
+that came on were new or used as all this says in 93% of the cases. "Always new" would be right in 81%.
+
+The best set of a compound is the one that has done the fewest laps. Each of these makes it slower by 0.6 of what a lap in
+the race does. That is what the lap times say if cars on used tyres are compared with those on new ones in the same race:
+0.63 ± 0.12. (For the tyres that are on the car already, all laps count in full. With 0.6 for those before the race, the
+error of the final places was 1.124 instead of 1.122.)
+
+A plan only has tyres that the car still has, and it takes no set twice. After about a third of all laps, a car had no hards
+left, and as often no mediums.
+
+This is what it changes, for the races from 2024 on:
+
+| | Always new tyres | The sets that are left |
+|---|---:|---:|
+| the tyres that the teams took at 1,695 stops were the best ones in the simulation | 63.8% | **72.0%** |
+| the planner has the right tyres for the next stop of a car, if it is told how many stops there will be | 65.7% | **73.1%** |
+| the chance that it gives to the number of stops that a car then made (geometric mean) | 63.2% | **64.2%** |
+| error of the final places | 1.119 | 1.122 |
+
+So the advice gets better, but the forecasts of the final places do not. See the [footnotes](#the-honest-footnotes).
+
 ### Rivals
 
-For each number of stops from 0 to 3, a planner finds the fastest plan for a car alone on the track. How likely a team is
-to choose *k* stops falls with the extra time of that plan. Teams stop less often than the planner would, as if a stop
-cost 9 s more at half distance (−10 s at the start, +28 s at the end), and 11 s of extra time make a plan *e* times less
-likely.
+For each number of stops from 0 to 3, a planner finds the fastest plan for a car alone on the track, on the tyres that it
+has left. In a plan, a lap costs a second more on tyres that have done more laps than 95% of the sets in real races. That
+includes the laps before the race. How likely a team is to choose *k* stops falls with the extra time of that plan. Teams
+stop less often than the planner would, as if a stop cost 9 s more at half distance (−10 s at the start, +28 s at the end),
+and 11 s of extra time make a plan *e* times less likely.
 
 ### The plans that are compared
 
 They differ in the lap of the next stop. What comes with it is up to the simulator: the tyres, and no, one or two more stops
-after it. For each of these nine ways on, the planner finds the later stops that are the fastest alone on the track. Which
-way is best for a lap depends on the traffic, and on the goal: the chance to win, to be on the podium or in the top 10, or
-the mean place. So they are tried:
+after it. For each of these nine ways on, the planner finds the later stops that are the fastest alone on the track. (There
+are fewer if the car has no set of some compound left.) Which way is best for a lap depends on the traffic, and on the goal:
+the chance to win, to be on the podium or in the top 10, or the mean place. So they are tried:
 
 1. Every way in 1,024 races, for every third lap. If it is more than two percentage points behind the best one both before and
    after some lap, it is dropped for that lap. If the goal was left open, these races settle it as well: the first of a win,
@@ -164,16 +201,16 @@ in percentage points, or in tenths of a place where the place is the goal:
 
 | The tyres | The number of later stops | Lost on average | More than one point | At most |
 |---|---|---:|---:|---:|
-| of the planner, for any lap | of the planner | 0.57 | 9.1% | 48 |
-| of the planner, for any lap | tried | 0.40 | 6.8% | 41 |
-| tried | tried | **0.02** | **0.01%** | **1.5** |
+| of the planner, for any lap | of the planner | 0.70 | 10.3% | 50 |
+| of the planner, for any lap | tried | 0.54 | 8.2% | 44 |
+| tried | tried | **0.01** | **0.01%** | **1.5** |
 
 The planner can be so far off because it names one compound for the next stop, whenever that is, and because a car that is
 alone on the track loses no place by a stop.
 
 ### Constants
 
-These come from the 2023 season (17 races), except for those of the tyre wear in the last four rows, which also use 2024.
+These come from the 2023 season (17 races), except for those of the tyres in the last five rows, which also use 2024.
 Their *values* do not use any later race. The *form* of some rules, such as the one about tyre age, was chosen after
 looking at all seasons.
 
@@ -193,6 +230,7 @@ looking at all seasons.
 | Practice against the race | +0.050 s per lap ± 0.055 | 38, 31 and 27%; without practice 44, 36 and 25% |
 | Common part of the lap times | steps of 0.15 s, and 0.05 s for one lap | error per compound at 25 and at 50%: 23 and 21 ms per lap; with each lap on its own 27 and 23 |
 | Wear in the laps to come | ±0.015 s from that so far | error at 50 and at 75%: 27 and 40%, where 30 and 26% are claimed; if the wear so far goes on, 32 and 43%, where 25 and 13% are claimed |
+| A lap that a set has done before the race | 0.6 of one in the race | lap times: 0.58 ± 0.15; from 2024 to 2026, 0.59 ± 0.15 |
 
 Passing went through three forms. A threshold on how far ahead the car would have been at the line predicted the 562
 passes of 2023 poorly (−log L 1310 with one factor per race): cars of equal pace in a train almost never pass each other,
@@ -237,10 +275,10 @@ error of a forecast that names one position, and less for one that spreads its c
 
 | From | Positions stay | As usual in 2023 | **Simulation** | Better than "as usual" in |
 |---|---:|---:|---:|---|
-| 25% of the distance | 2.690 | 1.946 | **1.443** | 50 of 56 races |
-| 50% | 2.028 | 1.509 | **1.122** | 49 of 56 |
-| 75% | 1.226 | 0.983 | **0.772** | 47 of 56 |
-| all | 1.995 | 1.488 | **1.119** | 49 of 56, by 0.369 ± 0.034 |
+| 25% of the distance | 2.690 | 1.946 | **1.449** | 49 of 56 races |
+| 50% | 2.028 | 1.509 | **1.125** | 47 of 56 |
+| 75% | 1.226 | 0.983 | **0.774** | 47 of 56 |
+| all | 1.995 | 1.488 | **1.122** | 49 of 56, by 0.365 ± 0.034 |
 
 "As usual in 2023" is the distribution of what happened to cars in the same position at the same stage.
 
@@ -248,15 +286,15 @@ The chances mean what they say. For a place in the top 10:
 
 | Chance given | Forecasts | Mean chance | Happened |
 |---|---:|---:|---:|
-| 0–2% | 715 | 0.4% | 0.7% ± 0.3% |
-| 5–10% | 152 | 7.4% | 7.2% ± 2.1% |
-| 20–35% | 181 | 26.5% | 26.5% ± 3.3% |
-| 50–65% | 129 | 57.5% | 60.5% ± 4.3% |
-| 80–90% | 126 | 85.2% | 93.7% ± 2.2% |
-| 95–100% | 1069 | 97.5% | 95.6% ± 0.6% |
+| 0–2% | 708 | 0.4% | 0.7% ± 0.3% |
+| 5–10% | 155 | 7.3% | 7.1% ± 2.1% |
+| 20–35% | 177 | 26.5% | 29.4% ± 3.4% |
+| 50–65% | 127 | 57.9% | 59.8% ± 4.3% |
+| 80–90% | 126 | 85.4% | 92.9% ± 2.3% |
+| 95–100% | 1070 | 97.5% | 95.5% ± 0.6% |
 
-For wins it is a little too cautious: cars that were given 5 to 20% (10% on average) won 4% ± 2% of the time, and all 43 that
-were given 90% or more won.
+For wins it is a little too cautious: cars that were given 5 to 20% (10.5% on average) won 4% ± 2% of the time, and all 43
+that were given 90% or more won.
 
 ### How much better could they be?
 
@@ -264,13 +302,13 @@ were given 90% or more won.
 
 | Known beforehand | Error | Less by |
 |---|---:|---:|
-| nothing | 1.119 | |
-| who retires | 0.789 | 0.330 ± 0.067 |
-| how fast each car is in the rest of the race | 1.017 | 0.102 ± 0.011 |
-| on which laps it stops, and for which tyres | 1.082 | 0.036 ± 0.012 |
-| how fast the tyres are and how much they wear | 1.092 | 0.026 ± 0.007 |
-| the last three | 0.936 | 0.183 ± 0.024 |
-| all four | 0.574 | 0.545 ± 0.062 |
+| nothing | 1.122 | |
+| who retires | 0.793 | 0.329 ± 0.067 |
+| how fast each car is in the rest of the race | 1.020 | 0.102 ± 0.011 |
+| on which laps it stops, and for which tyres | 1.088 | 0.034 ± 0.012 |
+| how fast the tyres are and how much they wear | 1.093 | 0.029 ± 0.007 |
+| the last three | 0.939 | 0.183 ± 0.024 |
+| all four | 0.577 | 0.545 ± 0.062 |
 
 So half of the error would still be there: the luck of single laps, passes that fail, slow stops, when a safety car comes
 out, and whatever the model has wrong. Nearly a third is about who retires. Better estimates of the paces, the stops and the
@@ -290,17 +328,17 @@ usual answer, as on television, adds the usual loss to the gaps of now:
 
 | Stops | Number | Error in places, by the gaps | Simulation | Among the places that it names |
 |---|---:|---:|---:|---:|
-| 1 to 3 laps after the forecast | 279 | 1.23 | **0.74** | 94% |
-| 4 to 6 laps | 300 | 2.82 | **1.39** | 80% |
-| 7 to 10 laps | 349 | 3.61 | **1.45** | 83% |
-| all | 928 | 2.64 | **1.22** | 85% |
-| *a safety car or VSC has come out since* | 181 | 5.03 | **2.59** | 49% |
+| 1 to 3 laps after the forecast | 279 | 1.23 | **0.71** | 94% |
+| 4 to 6 laps | 300 | 2.82 | **1.45** | 79% |
+| 7 to 10 laps | 349 | 3.61 | **1.45** | 81% |
+| all | 928 | 2.64 | **1.23** | 84% |
+| *a safety car or VSC has come out since* | 181 | 5.03 | **2.67** | 45% |
 | *the others* | 747 | 2.06 | **0.88** | 94% |
 
 It claims 91%, because whole places hold a little more than the middle 80% of the races. What nobody knows beforehand is when
-a safety car comes out. A fifth of these stops were made because one just had, and those cars came out 2.3 places further
+a safety car comes out. A fifth of these stops were made because one just had, and those cars came out 2.4 places further
 ahead than expected. For the others the claim is right. So is the one about the car ahead: it was the one that the simulation
-had there most often in 43% of the cases, and 40% were claimed.
+had there most often in 44% of the cases, and 42% were claimed.
 
 ### And the decision itself?
 
@@ -333,10 +371,10 @@ cases said:
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 313 | 44% | 42 ± 4% |
-| 15 to 18 | 117 | 81% | 79 ± 5% |
-| 19 or 20 | 242 | 99% | 97 ± 2% |
-| all | 672 | 70% | 68 ± 3% |
+| fewer than 15 of the 20 cases | 291 | 45% | 46 ± 4% |
+| 15 to 18 | 121 | 82% | 80 ± 5% |
+| 19 or 20 | 260 | 99% | 96 ± 2% |
+| all | 672 | 73% | 71 ± 3% |
 
 This is only about the wear. Whether the rest of the model is right, the tables above have to say.
 
@@ -345,22 +383,30 @@ safety car or VSC came out on the lap of the stop, the program knows that, as th
 
 | Stops | Number | As the planner's | As the simulation's | Where these two differ: planner | Simulation |
 |---|---:|---:|---:|---:|---:|
-| a safety car or VSC has just come out | 233 | 57.9% | **64.4%** | 7 | **22** |
-| one is out already | 27 | 74.1% | 74.1% | 0 | 0 |
-| on a green track | 1435 | 63.2% | 63.6% | 38 | 43 |
-| all | 1695 | 62.7% | **63.8%** | 45 | **65** |
+| a safety car or VSC has just come out | 233 | 67.8% | 70.4% | 8 | 14 |
+| one is out already | 27 | 77.8% | 81.5% | 0 | 1 |
+| on a green track | 1435 | 73.0% | 72.1% | 54 | 41 |
+| all | 1695 | 72.4% | 72.0% | 62 | 56 |
 
-On a green track the two are about as good a guess. When a safety car has just come out, many cars come in at once and the
-traffic decides, and there the teams side with the simulation. Neither can come close to 100%: a team also knows which sets it
-has left, and what its drivers say about them.
+The two are about as good a guess. When a safety car has just come out, many cars come in at once and the traffic decides.
+There the teams side rather with the simulation, but 14 against 8 can still be chance. Neither can come close to 100%: a team
+also knows what its drivers say about the tyres.
 
 ### The honest footnotes
 
-- The later seasons were scored four times: 1.138 before a review of the code, 1.136 after it, 1.134 with the new estimate
-  of the wear, and 1.119 with dirty air and with retirements by position. In between, bugs were fixed, the rule for passing
-  was changed on the evidence of 2023, and the constants of the wear were chosen by how well they predict the wear in 2023
-  and 2024. No constant was chosen by the scores above, but some *forms* were chosen after looking at all seasons: that of
-  the dirty air, that of the wear and that of the 20 cases. So the test is a little less strict for those.
+- The later seasons were scored five times: 1.138 before a review of the code, 1.136 after it, 1.134 with the new estimate
+  of the wear, 1.119 with dirty air and with retirements by position, and 1.122 with the sets of tyres. In between, bugs were
+  fixed, the rule for passing was changed on the evidence of 2023, and the constants of the wear were chosen by how well they
+  predict the wear in 2023 and 2024. No constant was chosen by the scores above, but some *forms* were chosen after looking
+  at all seasons: that of the dirty air, that of the wear, that of the 20 cases and that of the used tyres. So the test is a
+  little less strict for those.
+- The sets of tyres do not make the forecasts of the final places any better, and one reason is not understood. Cars that start
+  the race on used tyres finish 0.4 ± 0.1 places better than forecast, against those on new ones, and as much if each driver is
+  only compared with their own races of the same season. As if used tyres were better, and not worse. The lap times say
+  otherwise.
+- In the simulated races, only the stop before counts for which sets are left. The plans are made for that: a compound comes
+  twice in a row, or both of its sets are alike. But a stop that a safety car brings forward can bring a set for the second
+  time, if there was another compound in between.
 - The better estimate of the wear hardly changes the forecasts of the final places, and it can still be far off. In China
   2025, the hards were expected to lose 0.08 s per lap, with and without practice. They lost 0.04 s, and one stop was
   enough for each of the first ten.

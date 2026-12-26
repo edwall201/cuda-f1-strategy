@@ -39,6 +39,7 @@ FOCUS_WINDOW = (0, 10, 22)  # the same for the car whose plans are compared
 SC_AGE = {0.0: 4, 0.03: 4, 0.15: 6, 0.45: 8, 0.60: 12, 0.70: 18, 0.90: 25, 0.901: 100, 1.0: 100}  # laps, by chance
 COVER = (4000, 5)  # ms, laps
 WAKE = (4000, 0.15)  # ms behind another car, and the time that every ms closer costs
+USED_TYRES = 0.6  # what a lap that tyres did before the race costs, against one in it
 CASES = 20  # of the tyre wear, for each lap
 
 
@@ -65,12 +66,15 @@ def _pass_line(certain):
 
 def raced(r):
     """What the cars did in the end. It is there to be compared with, and nothing in the simulator depends on it."""
-    lines = ["# What happened, for comparison: place, or out, and the stops."]
+    lines = ["# What happened, for comparison: place, or out, and the stops, with the laps that the tyres had done before."]
     for c, code in enumerate(r.codes):
-        stops = [lap for lap in np.flatnonzero(r.pits[c]) if lap < r.completed[c]]
-        tyres = [NAMES[r.compound[c, lap + 1]] if r.compound[c, lap + 1] < len(NAMES) else "UNKNOWN" for lap in stops]
-        lines.append(" ".join([f"raced {code} {'out' if r.retired[c] else r.finish[c]}"] +
-                              [f"{lap} {tyre}" for lap, tyre in zip(stops, tyres)]))
+        stops = []
+        for lap in np.flatnonzero(r.pits[c]):
+            if lap < r.completed[c]:
+                compound, laps_done = r.compound[c, lap + 1], r.age[c, lap + 1]
+                tyres = NAMES[compound] if compound < len(NAMES) else "UNKNOWN"
+                stops.append(f"{lap} {tyres}" + (f":{laps_done}" if laps_done > 0 else ""))
+        lines.append(" ".join([f"raced {code} {'out' if r.retired[c] else r.finish[c]}", *stops]))
     return lines
 
 
@@ -94,7 +98,8 @@ def header(r, past):
         "sc_age " + " ".join(f"{chance:g}:{age}" for chance, age in SC_AGE.items()),
         f"stop_choice {' '.join(str(_ms(v)) for v in STOP_CHOICE)}  # at half distance, rise over the race, spread",
         f"sc_catch {_ms(SC_CATCH)}",
-        f"cover {COVER[0]} {COVER[1]}"]
+        f"cover {COVER[0]} {COVER[1]}",
+        f"used_tyres {round(256 * USED_TYRES)}  # of 256: what a lap before the race makes tyres slower, against one in it"]
     return lines
 
 
@@ -140,6 +145,7 @@ def after_lap(r, past, lap, prior=None):
     leader = np.nanmin(r.time[:, lap])
     retire_span = dict(zip(r.order(lap), past.retire_spans(len(r.codes))))
     lines.append("# car, gap, tyres and their laps, compounds used, pace, its uncertainty, retires once in this many laps")
+    lines.append(f"# sets: the laps on the best two sets that it has left, of softs, mediums and hards; {rd.NO_SET}: none")
     for c in np.argsort([g or 99 for g in r.grid], kind="stable"):  # in order of the starting grid
         if np.isnan(r.time[c, lap]):
             lines.append(f"car {r.codes[c]} out")
@@ -152,6 +158,7 @@ def after_lap(r, past, lap, prior=None):
         sd = np.hypot(fit.pace_se[c], DRIFT * fit.sigma)
         lines.append(f"car {r.codes[c]} {_ms(gap)} {NAMES[compound]} {age} {len(used)} {_ms(ahead.pace[c])} {_ms(sd)} "
                      f"{round(retire_span[c])}")
+        lines.append(f"sets {r.codes[c]} {' '.join(map(str, r.left[c, lap].ravel()))}")
     return lines
 
 

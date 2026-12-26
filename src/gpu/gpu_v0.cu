@@ -5,10 +5,11 @@
 namespace f1 {
 namespace {
 
+using gpu::Constant;
 using gpu::DeviceTally;
 
-__constant__ Race g_race;
-__constant__ Plan g_plan;
+__constant__ Constant<Race> g_race;
+__constant__ Constant<Plan> g_plan;
 
 constexpr int kNobody = -(1 << 24);
 constexpr int kNever = 127;
@@ -36,64 +37,64 @@ __device__ int lap_drawn_from(uint32_t word, int span, int first) {
 }
 
 __device__ void neutralize(int* phase, int kind, int first, int count) {
-    for (int lap = first; lap < first + count && lap <= g_race.laps; ++lap) {
+    for (int lap = first; lap < first + count && lap <= g_race->laps; ++lap) {
         phase[lap] = max(phase[lap], kind);
     }
 }
 
 __device__ void set_up(uint64_t seed, uint64_t race_index, int focus, CarState* cars, int* phase) {
-    for (int lap = 0; lap <= g_race.laps; ++lap) {
+    for (int lap = 0; lap <= g_race->laps; ++lap) {
         phase[lap] = kGreen;
     }
-    phase[g_race.lap] = g_race.neutral_laps > 0 ? g_race.neutral_phase : kGreen;
+    phase[g_race->lap] = g_race->neutral_laps > 0 ? g_race->neutral_phase : kGreen;
 
     const Philox common = setup_draw(seed, race_index, kSetupRaceSlot / kSetupCarsPerDraw);
-    for (int c = 0; c < g_race.num_cars; ++c) {
+    for (int c = 0; c < g_race->num_cars; ++c) {
         const Philox bits = setup_draw(seed, race_index, c / kSetupCarsPerDraw);
         const uint32_t word0 = bits.v[2 * (c % kSetupCarsPerDraw)];
         const uint32_t word1 = bits.v[2 * (c % kSetupCarsPerDraw) + 1];
-        const Car& car = g_race.cars[c];
+        const Car& car = g_race->cars[c];
         CarState& s = cars[c];
 
         s.time = kTimeOrigin + car.gap_ms;
-        s.pace = car.pace_ms + (g_race.normal[byte_of(word1, 0)] * car.pace_sd_ms >> 10);
+        s.pace = car.pace_ms + (g_race->normal[byte_of(word1, 0)] * car.pace_sd_ms >> 10);
         s.compound = car.compound;
-        s.wear = g_race.tyre_wear_ms[car.compound];
-        s.tyre = g_race.tyre_offset_ms[car.compound] + s.wear * car.age;
+        s.wear = g_race->tyre_wear_ms[car.compound];
+        s.tyre = g_race->tyre_offset_ms[car.compound] + s.wear * car.age;
         s.age = car.age;
-        s.out_lap = car.out ? g_race.lap : lap_drawn_from(word0, car.retire_span, g_race.lap + 1);
+        s.out_lap = car.out ? g_race->lap : lap_drawn_from(word0, car.retire_span, g_race->lap + 1);
 
-        if (!car.out && s.out_lap <= g_race.laps) {
+        if (!car.out && s.out_lap <= g_race->laps) {
             const int cause = byte_of(word0, 2);
-            if (cause < g_race.sc_per_retirement) {
-                neutralize(phase, kSafetyCar, s.out_lap, g_race.sc_laps[byte_of(word0, 3)]);
-            } else if (cause < g_race.sc_per_retirement + g_race.vsc_per_retirement) {
-                neutralize(phase, kVsc, s.out_lap, g_race.vsc_laps[byte_of(word0, 3)]);
+            if (cause < g_race->sc_per_retirement) {
+                neutralize(phase, kSafetyCar, s.out_lap, g_race->sc_laps[byte_of(word0, 3)]);
+            } else if (cause < g_race->sc_per_retirement + g_race->vsc_per_retirement) {
+                neutralize(phase, kVsc, s.out_lap, g_race->vsc_laps[byte_of(word0, 3)]);
             }
         }
 
         if (c == focus) {
-            s.plan = g_plan;
+            s.plan = *g_plan;
             s.cover_laps = 0;
             s.sc_age = kNever;
-            s.window = g_race.focus_window;
+            s.window = g_race->focus_window;
         } else {
             int stops = 0;
             while (byte_of(common.v[1], 3) >= car.plan_end[stops]) {
                 ++stops;
             }
             s.plan = car.plans[stops];
-            s.cover_laps = g_race.cover_laps;
-            s.sc_age = g_race.sc_age[byte_of(word1, 3)];
-            s.window = g_race.stop_window;
+            s.cover_laps = g_race->cover_laps;
+            s.sc_age = g_race->sc_age[byte_of(word1, 3)];
+            s.window = g_race->stop_window;
             for (int k = 0; k < kMaxStops && s.plan.stops[k].lap != kNoStop; ++k) {
                 int& lap = s.plan.stops[k].lap;
-                lap += g_race.plan_shift[byte_of(word1, 1 + k)];
+                lap += g_race->plan_shift[byte_of(word1, 1 + k)];
                 if (k == 0) {
-                    lap = max(min(lap, g_race.laps - 1), g_race.lap + 1);
+                    lap = max(min(lap, g_race->laps - 1), g_race->lap + 1);
                 } else {
                     lap = max(lap, s.plan.stops[k - 1].lap + kMinStint);
-                    if (lap > g_race.laps - kMinStint) {
+                    if (lap > g_race->laps - kMinStint) {
                         for (int later = k; later < kMaxStops; ++later) {
                             s.plan.stops[later].lap = kNoStop;
                         }
@@ -104,12 +105,12 @@ __device__ void set_up(uint64_t seed, uint64_t race_index, int focus, CarState* 
         }
     }
 
-    neutralize(phase, kSafetyCar, lap_drawn_from(common.v[0], g_race.sc_span, g_race.lap + 1),
-               g_race.sc_laps[byte_of(common.v[0], 2)]);
-    neutralize(phase, kVsc, lap_drawn_from(common.v[1], g_race.vsc_span, g_race.lap + 1),
-               g_race.vsc_laps[byte_of(common.v[1], 2)]);
-    if (g_race.neutral_phase != kGreen) {
-        neutralize(phase, g_race.neutral_phase, g_race.lap + 1, g_race.neutral_left[byte_of(common.v[0], 3)]);
+    neutralize(phase, kSafetyCar, lap_drawn_from(common.v[0], g_race->sc_span, g_race->lap + 1),
+               g_race->sc_laps[byte_of(common.v[0], 2)]);
+    neutralize(phase, kVsc, lap_drawn_from(common.v[1], g_race->vsc_span, g_race->lap + 1),
+               g_race->vsc_laps[byte_of(common.v[1], 2)]);
+    if (g_race->neutral_phase != kGreen) {
+        neutralize(phase, g_race->neutral_phase, g_race->lap + 1, g_race->neutral_left[byte_of(common.v[0], 3)]);
     }
 }
 
@@ -134,7 +135,7 @@ struct Outcome {
 };
 
 __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
-    const int n = g_race.num_cars;
+    const int n = g_race->num_cars;
     CarState cars[kMaxCars];
     int phases[kMaxLaps + 1];
     set_up(seed, race_index, focus, cars, phases);
@@ -142,19 +143,19 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
     int order[kMaxCars];
     for (int c = 0; c < n; ++c) {
         order[c] = c;
-        if (g_race.cars[c].out) {
-            cars[c].time = kOutTime + g_race.laps - g_race.lap;
+        if (g_race->cars[c].out) {
+            cars[c].time = kOutTime + g_race->laps - g_race->lap;
         }
     }
     sort_by_time(order, cars, n);
 
-    bool still_out = g_race.neutral_phase != kGreen;
-    for (int lap = g_race.lap + 1; lap <= g_race.laps; ++lap) {
+    bool still_out = g_race->neutral_phase != kGreen;
+    for (int lap = g_race->lap + 1; lap <= g_race->laps; ++lap) {
         const int phase = phases[lap];
-        still_out = still_out && phase == g_race.neutral_phase;
+        still_out = still_out && phase == g_race->neutral_phase;
         const bool comes_out = phase == kSafetyCar && phases[lap - 1] != kSafetyCar;
         const bool closing_up = phase == kSafetyCar && !comes_out;
-        const bool cheap_stop = comes_out && lap <= g_race.laps - kMinStint;
+        const bool cheap_stop = comes_out && lap <= g_race->laps - kMinStint;
         Philox draws[kDrawsPerLap];
         for (int d = 0; d < kDrawsPerLap; ++d) {
             draws[d] = lap_draw(seed, race_index, lap, d);
@@ -170,23 +171,23 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
             const CarState& s = cars[c];
             stops[c] = false;
             if (lap >= s.out_lap) {
-                alone[c] = kOutTime + g_race.laps - max(s.out_lap, g_race.lap);
+                alone[c] = kOutTime + g_race->laps - max(s.out_lap, g_race->lap);
                 continue;
             }
             const int window = s.age < kMinStint || (c == focus && still_out) ? 0 : s.window[phase];
             stops[c] = s.plan.stops[0].lap <= lap + window || (cheap_stop && s.age >= s.sc_age);
-            alone[c] = s.time + g_race.lap_noise_ms[random_byte(c, 0)];
+            alone[c] = s.time + g_race->lap_noise_ms[random_byte(c, 0)];
             if (phase == kGreen) {
                 alone[c] += s.pace + s.tyre;
             }
             if (stops[c]) {
-                alone[c] += g_race.pit_loss_ms[phase] + g_race.pit_delay_ms[random_byte(c, 1)];
+                alone[c] += g_race->pit_loss_ms[phase] + g_race->pit_delay_ms[random_byte(c, 1)];
             } else if (closing_up) {
-                alone[c] -= g_race.sc_catch_ms;
+                alone[c] -= g_race->sc_catch_ms;
             }
         }
 
-        const int gap = g_race.follow_gap_ms[phase];
+        const int gap = g_race->follow_gap_ms[phase];
         const int front = cars[order[0]].time;
         int last = phase == kSafetyCar ? front - gap : kNobody;
         int second = last;
@@ -199,13 +200,13 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
                 continue;
             }
             if (phase == kGreen && alone[c] < last &&
-                (alone[last_car] - cars[last_car].time) - (alone[c] - cars[c].time) > g_race.pass_ms[random_byte(c, 1)]) {
+                (alone[last_car] - cars[last_car].time) - (alone[c] - cars[c].time) > g_race->pass_ms[random_byte(c, 1)]) {
                 second = arrival[c] = max(alone[c], second + gap);
                 last = arrival[last_car] = max(last, second + gap);
             } else {
-                const int closer = phase != kGreen ? 0 : min(max(last + g_race.wake_ms - alone[c], 0), g_race.wake_ms);
+                const int closer = phase != kGreen ? 0 : min(max(last + g_race->wake_ms - alone[c], 0), g_race->wake_ms);
                 second = last;
-                last = arrival[c] = max(alone[c] + closer * g_race.wake_cost / 256, last + gap);
+                last = arrival[c] = max(alone[c] + closer * g_race->wake_cost / 256, last + gap);
                 last_car = c;
             }
         }
@@ -213,15 +214,17 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
         for (int c = 0; c < n; ++c) {
             CarState& s = cars[c];
             if (stops[c]) {
+                const int old = s.compound;
                 if (phase == kSafetyCar && lap < s.plan.stops[0].lap) {
-                    const int8_t(&best)[2] = g_race.sc_compound[lap];
-                    s.compound = best[0] != s.compound ? best[0] : best[1];
+                    const int8_t(&best)[2] = g_race->cars[c].sc_compound[lap];
+                    s.compound = best[0] != old ? best[0] : best[1];
                 } else {
                     s.compound = s.plan.stops[0].compound;
                 }
+                const bool best_is_gone = s.compound == old && lap - 1 - s.age > g_race->lap;
                 s.age = 0;
-                s.wear = g_race.tyre_wear_ms[s.compound];
-                s.tyre = g_race.tyre_offset_ms[s.compound];
+                s.wear = g_race->tyre_wear_ms[s.compound];
+                s.tyre = g_race->tyre_offset_ms[s.compound] + g_race->cars[c].used_ms[s.compound][best_is_gone];
                 for (int k = 0; k + 1 < kMaxStops; ++k) {
                     s.plan.stops[k] = s.plan.stops[k + 1];
                 }
@@ -235,7 +238,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
             CarState& s = cars[order[p]];
             const int behind = order[p + 1];
             if (stops[behind] && !stops[order[p]] && s.age >= kMinStint && s.plan.stops[0].lap != kNoStop &&
-                cars[behind].time - s.time <= g_race.cover_gap_ms) {
+                cars[behind].time - s.time <= g_race->cover_gap_ms) {
                 s.plan.stops[0].lap = max(lap + 1, s.plan.stops[0].lap - s.cover_laps);
             }
         }

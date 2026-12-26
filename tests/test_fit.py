@@ -6,9 +6,14 @@ The simulator plays a race with parameters made up here, this script turns it in
 and calibrate/ has to find the parameters again.
 """
 
+import contextlib
 import copy
 import dataclasses
+import datetime
+import io
+import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +27,7 @@ import fit  # noqa: E402  first: it limits the threads of numpy
 import numpy as np  # noqa: E402
 from scipy.stats import norm  # noqa: E402
 
+import fetch  # noqa: E402
 import history  # noqa: E402
 import model  # noqa: E402
 import race_data as rd  # noqa: E402
@@ -79,11 +85,16 @@ def make_race(simulator, folder, number, spacing, certain=model.PASS_CERTAIN):
         time[c, lap] = clock[lap] + int(ms)
         compound[c, lap], pits[c, lap] = fit.NAMES.index(name), stopped == "1"
         age[c, lap] = 0 if pits[c, lap - 1] else age[c, lap - 1] + 1
+    left = []
+    for c in range(CARS):  # in practice each car has used a set of softs and one of mediums
+        before = [dict(session_key=1, compound=name, tyre_age_at_start=0, lap_start=1, lap_end=n)
+                  for name, n in (("SOFT", 3), ("MEDIUM", 10 + c))]
+        left.append(rd.sets_left(rd.sets_before(before, (4, 2, 1), {}), compound[c], age[c], pits[c]))
     return rd.Race(
         name=f"made_up_{number}", title="Made up", date=f"2024-01-{number + 1:02}", circuit="Nowhere", year=2024, laps=LAPS,
         codes=[f"C{c:02}" for c in range(CARS)], teams=[f"T{c // 2}" for c in range(CARS)], grid=np.arange(1, CARS + 1),
         finish=np.argsort(np.argsort(time[:, LAPS])) + 1, completed=np.full(CARS, LAPS), retired=np.zeros(CARS, bool),
-        official_ms=time[:, LAPS], time=time, compound=compound, age=age, lane=pits.copy(), pits=pits,
+        official_ms=time[:, LAPS], time=time, compound=compound, age=age, lane=pits.copy(), pits=pits, left=np.array(left),
         phase=np.zeros(shape, int), leader_phase=np.zeros(LAPS + 1, int), neutral=[], practice=[]), pace
 
 
@@ -95,6 +106,7 @@ def without_future(r, lap):
     q.compound[:, lap + 2:], q.age[:, lap + 2:] = rd.UNKNOWN, -1
     q.compound[~in_lane, lap + 1], q.age[~in_lane, lap + 1] = rd.UNKNOWN, -1
     q.lane[:, lap + 1:] = q.pits[:, lap + 1:] = False
+    q.left[:, lap + 1:] = rd.NO_SET
     q.phase[:, lap + 1:] = q.leader_phase[lap + 1:] = rd.GREEN
     q.retired, q.completed = r.retired & (r.completed < lap), np.minimum(r.completed, lap)
     q.finish, q.official_ms, q.neutral = np.zeros_like(r.finish), np.zeros_like(r.official_ms), []
@@ -127,6 +139,174 @@ def test_tyres():
     expect(pits == [17] and age[19] == 1, "a stint that the table has split in two")
     _, pits, compound, age = run([30], [(1, "SOFT", 3), (31, "SOFT", 0)])
     expect(pits == [30] and age[30] == 32 and age[31] == 0, "new tyres of the same compound")
+
+
+def test_sets(races):
+    print("Which sets of tyres are left")
+
+    def stints(session, *rows):
+        return [dict(session_key=session, compound=c, tyre_age_at_start=age, lap_start=5, lap_end=4 + n) for c, age, n in rows]
+
+    rows = ("SOFT", 0, 4), ("MEDIUM", 0, 15), ("SOFT", 0, 3), ("SOFT", 4, 2), ("HARD", 0, 9)
+    before = rd.sets_before(stints(1, *rows), (3, 2, 2), {})
+    expect(before == [[0, 3, 6], [0, 15], [0, 9]], f"used before the race, one of them twice: {before}")
+    rows = ("SOFT", 5, 2), ("SOFT", 0, 1), ("SOFT", 0, 1), ("INTERMEDIATE", 0, 9), ("HARD", None, 7)
+    before = rd.sets_before(stints(1, *rows), (2, 1, 1), {})
+    expect(before == [[7, 1, 1], [0], [0]],
+           f"a set with a lap that is missing, more sets than there are, tyres for the wet: {before}")
+
+    first = stints(1, ("SOFT", 0, 5), ("MEDIUM", 0, 8), ("HARD", 0, 12))
+    before = rd.sets_before(first, (3, 3, 2), {1: 2})
+    expect(before == [[0, 0], [0, 0, 8], [0]], f"after practice the sets with the most laps go back, rather softs: {before}")
+    second = stints(2, ("HARD", 0, 20), ("MEDIUM", 8, 3), ("SOFT", 0, 2))
+    before = rd.sets_before(first + second, (3, 3, 2), {1: 2, 2: 2})
+    expect(before == [[0], [0, 0], [20]], f"but not the last set of hards: {before}")
+    before = rd.sets_before(first + second, (5, 3, 2), {1: 2})
+    expect(before == [[0, 0, 0, 2], [0, 0], [20]], f"and before the race all but seven: {before}")
+    before = rd.sets_before(first, (1, 5, 3), {1: 5})
+    expect(before == [[], [0] * 4, [0, 0]], f"the last softs as well, but no new sets: {before}")
+
+    def left(before, *rows):  # the stints of the race: compound, laps before it, laps in it
+        compound, age, pits = [rd.UNKNOWN], [-1], [False]
+        for k, done, n in rows:
+            pits[-1] = len(pits) > 1
+            compound, age, pits = compound + [k] * n, age + list(range(done, done + n)), pits + [False] * n
+        return rd.sets_left(before, np.array(compound), np.array(age), np.array(pits)).tolist()
+
+    none = rd.NO_SET
+    after = left([[0, 3, 3, 6], [0, 15], [0]], (rd.SOFT, 3, 10), (rd.HARD, 0, 10), (rd.SOFT, 0, 10))
+    expect(after[0] == after[9] == [[0, 3], [0, 15], [0, none]], f"after the start, without the tyres on the car: {after[0]}")
+    expect(after[10] == after[19] == [[0, 3], [0, 15], [none, none]], f"after a stop, from the lap on which it is: {after[10]}")
+    expect(after[20] == after[30] == [[3, 6], [0, 15], [none, none]], f"and after the next one: {after[20]}")
+    after = left([[0, 4, 9], [0], [2]], (rd.SOFT, 5, 10), (rd.HARD, 0, 10), (rd.WET, 0, 10))
+    expect(after[0][0] == [0, 9] and after[30] == [[0, 9], [0, none], [2, none]],
+           f"laps that are off by one: that set; new tyres that there are not, or for the wet: none of these {after[30]}")
+
+    r, past = races[0][0], history.History([], "2024-01-01")
+    for lap, when in (1, "after the first lap"), (LAPS - 1, "when all have used a new set of each"):
+        lines = [line for line in fit.after_lap(r, past, lap) if line.startswith("sets ")]
+        taken = [set(r.compound[c, 1:lap + 1]) for c in range(CARS)]
+        mediums = [f"{10 + c} {none}" if rd.MEDIUM in taken[c] else f"0 {10 + c}" for c in range(CARS)]
+        hards = [f"{none} {none}" if rd.HARD in taken[c] else f"0 {none}" for c in range(CARS)]
+        expect(lines == [f"sets C{c:02} 0 0 {mediums[c]} {hards[c]}" for c in range(CARS)],
+               f"in the race file, {when}: {lines[-1]}")
+    expect(any(line.startswith("used_tyres ") for line in fit.header(r, past)), "and what laps before the race cost")
+
+
+def test_plans(simulator, race):
+    print("The plans that f1_forecast prints")
+    past = history.History([], race.date)
+    text = "\n".join(fit.header(race, past) + fit.after_lap(race, past, 20)) + "\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "race.txt"
+        plans = []
+        for sets in ("0 0 0 0 0 0", "0 99 99 99 99 99"):
+            path.write_text(re.sub(r"(sets C00) .*", rf"\1 {sets}", text), encoding="utf-8")
+            out = subprocess.run([simulator, "--plans", str(path)], capture_output=True, text=True, check=True).stdout
+            plans.append([line.split(",")[2:] for line in out.splitlines() if ",C00," in line])
+    most = [max(int(stops) for _, stops, *_ in some) for some in plans]
+    expect(most == [3, 1] and all(int(cost) < 1e8 for some in plans for _, _, cost, *_ in some),
+           f"up to {most[0]} stops with new sets of all tyres, and {most[1]} with one set of softs")
+
+
+def test_download():
+    print("What is downloaded, and what is kept")
+
+    class Host:
+        def __init__(self, nothing):
+            self.nothing, self.asked = nothing, []
+
+        def get(self, url):
+            self.asked.append(url)
+            if self.nothing in url:
+                return []
+            row = {"session_key": 1, "number_of_laps": 1, "lap_duration": 90.0}
+            return {"MRData": {"RaceTable": {"Races": [1]}}} if "jolpi" in url else [row]
+
+    def ask(before, nothing="nowhere"):
+        host, race = Host(nothing), {"session_key": 9, "before": before, "practice": [1], "year": 2024, "round": 3}
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            cache = pathlib.Path(folder)
+            with mock.patch.multiple(fetch, CACHE=cache, HOSTS={fetch.OPENF1: host, fetch.JOLPICA: host}):
+                try:
+                    with contextlib.redirect_stdout(said):
+                        fetch.download("made_up", race)
+                except RuntimeError:
+                    pass
+            kept = {p.stem for p in (cache / "made_up").iterdir()}
+        return [url.split("/")[-1] for url in host.asked], kept, said.getvalue()
+
+    asked, kept, said = ask([1, 5, 7])
+    expect("stints?session_key=1" in asked and "stints?session_key=5&session_key=7" in asked and "race" in kept and not said,
+           "the stints of practice, and of qualifying and the sprint")
+    asked, kept, _ = ask([1])
+    expect("stints?" not in asked and "race" in kept and "qualifying_stints" not in kept, "a weekend without qualifying")
+    asked, kept, _ = ask([1, 5, 7], "stints?session_key=9")
+    expect("laps" in kept and not {"stints", "race"} & kept, "an empty answer for the race is not kept, so it is asked for again")
+    asked, kept, said = ask([1, 5, 7], "stints?session_key=5")
+    expect({"qualifying_stints", "race"} <= kept and not said, "but one for qualifying is")
+    asked, kept, said = ask([1, 5, 7], "stints?session_key=1")
+    expect({"practice_stints", "race"} <= kept and "does not have the tyres" in said, "and one for practice, with a word about it")
+
+
+def test_load():
+    print("A race from the files that are downloaded")
+    numbers, ends = (1, 44), np.array([96 + 90.0 * np.arange(8), 97.5 + 90.5 * np.arange(8)])  # s: the end of each lap
+    ends[1, 4:] += 20.0
+
+    def when(seconds):
+        return (datetime.datetime(2024, 1, 1, 14, tzinfo=datetime.timezone.utc) + datetime.timedelta(seconds=seconds)).isoformat()
+
+    def stint(session, number, first, last, compound, age):
+        return dict(session_key=session, driver_number=number, stint_number=first, compound=compound, tyre_age_at_start=age,
+                    lap_start=first, lap_end=last)
+
+    def jolpica(race):
+        return {"MRData": {"RaceTable": {"Races": [race]}}}
+
+    laps = [dict(driver_number=number, lap_number=lap, is_pit_out_lap=(number, lap) == (44, 5), date_start=when(began),
+                 lap_duration=None if (number, lap) == (1, 3) else end - began)
+            for number, own in zip(numbers, ends)
+            for lap, (began, end) in enumerate(zip([0.9, *own.tolist()], own.tolist()), 1)]
+    tables = dict(
+        laps=laps, pit=[dict(driver_number=44, lap_number=4)],
+        stints=[stint(9, 1, 1, 8, "HARD", 0), stint(9, 44, 1, 4, "MEDIUM", 3), stint(9, 44, 5, 8, "SOFT", 0)],
+        drivers=[dict(driver_number=k, name_acronym=code, team_name="T") for k, code in zip(numbers, ("AAA", "BBB"))],
+        session_result=[dict(driver_number=k, position=c + 1, number_of_laps=8, dns=False, dnf=False, dsq=False,
+                             duration=float(ends[c, 7])) for c, k in enumerate(numbers)],
+        race_control=[dict(date=when(t), category="SafetyCar", message=f"VSC {what}", flag=None)
+                      for t, what in ((200, "DEPLOYED"), (270, "ENDING"))],
+        jolpica_results=jolpica({"Results": [dict(number=str(k), grid=str(2 - c), Driver={"driverId": k})
+                                             for c, k in enumerate(numbers)]}),
+        jolpica_lap1=jolpica({"Laps": [{"Timings": [dict(driverId=1, time="1:36.000"), dict(driverId=44, time="1:37.500")]}]}),
+        practice_laps=[],
+        practice_stints=[stint(7, 44, 1, 10, "SOFT", 0), stint(7, 44, 11, 20, "SOFT", 0), stint(6, 44, 24, 24, "HARD", 12),
+                         stint(6, 44, 1, 3, "HARD", 9), stint(6, 44, 4, 13, "SOFT", 0), stint(6, 44, 14, 23, "SOFT", 0),
+                         stint(5, 1, 1, 9, "MEDIUM", 0), stint(5, 44, 1, 10, "SOFT", 0), stint(5, 44, 11, 20, "SOFT", 0),
+                         stint(5, 44, 21, 29, "HARD", 0)],
+        qualifying_stints=[stint(8, 44, 1, 3, "MEDIUM", 0), stint(8, 44, 4, 5, "SOFT", 0)])
+
+    def load(name, sprint=False):
+        meta = dict(title="Made up", date="2024-01-01", circuit="Nowhere", year=2024, sprint=sprint, before=[5, 6, 7, 8],
+                    practice=[5] if sprint else [5, 6, 7])
+        with tempfile.TemporaryDirectory() as cache, mock.patch.object(rd, "CACHE", pathlib.Path(cache)), \
+                mock.patch.object(rd, "sets_before", wraps=rd.sets_before) as before:
+            (pathlib.Path(cache) / name).mkdir()
+            for table, data in (tables | {"race": meta}).items():
+                (pathlib.Path(cache) / name / f"{table}.json").write_text(json.dumps(data), encoding="utf-8")
+            return rd.load(name), before.call_args.args[1:]
+
+    r, normal = load("made_up")
+    expect(np.allclose(r.time[:, 1:], 1000 * ends, atol=1) and r.grid.tolist() == [2, 1],
+           "the official time of lap 1, and a lap without a time")
+    expect(np.argwhere(r.pits).tolist() == [[1, 4]] and r.compound[1, 1:].tolist() == [rd.MEDIUM] * 4 + [rd.SOFT] * 4
+           and r.age[1, 1:].tolist() == [3, 4, 5, 6, 0, 1, 2, 3], "a stop")
+    expect(r.leader_phase.tolist() == [0, 0, 0, rd.VSC, 0, 0, 0, 0, 0], f"a virtual safety car: {r.leader_phase}")
+    expect(r.left[1, [1, 5]].tolist() == [[[0, 2], [0, 0], [0, 13]], [[2, rd.NO_SET], [0, 0], [0, 13]]],
+           f"the sets that are left before the stop and after it: {r.left[1, [1, 5]].tolist()}")
+    expect(normal == ((8, 3, 2), {5: 2, 6: 2, 7: 2}) and load("made_up", True)[1] == ((6, 4, 2), {5: 1})
+           and load("2023_italy")[1] == ((4, 4, 3), {5: 1, 6: 1, 7: 2}), "how many there are, and go back after each practice")
 
 
 def test_long_runs():
@@ -365,6 +545,10 @@ def main():
         close = {certain: [make_race(simulator, folder, number, 0.7, certain) for number in range(8, 18)]
                  for certain in (1.2, 2.5, 8.0)}
     test_tyres()
+    test_sets(spread)
+    test_plans(simulator, spread[0][0])
+    test_download()
+    test_load()
     test_long_runs()
     test_tyre_prior(spread)
     test_wear_ahead(spread)

@@ -15,7 +15,7 @@ namespace {
 
 using namespace gpu;
 
-__constant__ Race g_race;
+__constant__ Constant<Race> g_race;
 __constant__ uint32_t g_start[kMaxCars];  // the running order, with keys above all others after the last car
 
 struct Tables {
@@ -71,7 +71,7 @@ struct Entries {
 __device__ void set_up_races(uint64_t seed, int focus, const Entries& all) {
     if (all.lane * all.cars < all.count) {
         Phases phases = {};
-        draw_phases(g_race, setup_draw(seed, all.first_race + all.lane, kSetupRaceSlot / kSetupCarsPerDraw), phases);
+        draw_phases(*g_race, setup_draw(seed, all.first_race + all.lane, kSetupRaceSlot / kSetupCarsPerDraw), phases);
         all.slots[all.lane].phases = phases;
     }
     __syncwarp();
@@ -84,13 +84,13 @@ __device__ void set_up_races(uint64_t seed, int focus, const Entries& all) {
         const bool odd = c % kSetupCarsPerDraw != 0;
         Phases phases = {};
         int out = 0;
-        const PackedCar car = draw_car(g_race, c, odd ? draw.v[2] : draw.v[0], odd ? draw.v[3] : draw.v[1],
+        const PackedCar car = draw_car(*g_race, c, odd ? draw.v[2] : draw.v[0], odd ? draw.v[3] : draw.v[1],
                                        byte_of(common.v[1], 3), nullptr, phases, out);
         slot.pace[c] = own_pace(car.tyres);
         slot.plan[c] = c == focus ? static_cast<uint32_t>(kNever) : car.plan;
         slot.state[c] = car.state;
         slot.out_lap[c] = static_cast<unsigned char>(out);
-        if (out <= g_race.laps && !g_race.cars[c].out) {
+        if (out <= g_race->laps && !g_race->cars[c].out) {
             for (int i = 0; i < 3; ++i) {
                 atomicOr(&slot.phases.sc[i], phases.sc[i]);
                 atomicOr(&slot.phases.vsc[i], phases.vsc[i]);
@@ -111,7 +111,7 @@ __device__ void draw_lap(uint64_t seed, int lap, const Tables& tables, const Ent
         const uint32_t bytes = word >> (16 * (c & 1));
         slot.luck[c] = static_cast<uint32_t>(tables.lap_noise_ms[bytes & 255u]) << 16 |
                        static_cast<uint32_t>(tables.pass_ms[bytes >> 8 & 255u]);
-        slot.pit_ms[c] = g_race.pit_loss_ms[slot.phases.at(lap)] + tables.pit_delay_ms[bytes >> 8 & 255u];
+        slot.pit_ms[c] = g_race->pit_loss_ms[slot.phases.at(lap)] + tables.pit_delay_ms[bytes >> 8 & 255u];
     }
     __syncwarp();
 }
@@ -122,8 +122,8 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
     const int focus = lane.focus;
     const auto state = [&](int c) -> uint32_t& { return lane.states[c * 32]; };
     const auto record = [&](int c) -> uint16_t& { return lane.records[c * 32]; };
-    const int laps = g_race.laps;
-    const int n = g_race.num_cars;
+    const int laps = g_race->laps;
+    const int n = g_race->num_cars;
 
     uint32_t key[kMaxCars];  // in running order
 #pragma unroll
@@ -134,24 +134,24 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
     int next_out = kNever;
     for (int c = 0; c < n; ++c) {
         state(c) = c == focus ? with_next_stop(slot.state[c], lane.first_stop) : slot.state[c];
-        record(c) = make_record(g_race.lap - g_race.cars[c].age, g_race.cars[c].compound, 0);
-        if (!g_race.cars[c].out) {
+        record(c) = make_record(g_race->lap - g_race->cars[c].age, g_race->cars[c].compound, 0);
+        if (!g_race->cars[c].out) {
             ++running;
             next_out = min(next_out, static_cast<int>(slot.out_lap[c]));
         }
     }
 
     int green = 0;  // laps so far
-    int before = slot.phases.at(g_race.lap);
-    bool still_out = g_race.neutral_phase != kGreen;
-    for (int lap = g_race.lap + 1; lap <= laps; ++lap) {
+    int before = slot.phases.at(g_race->lap);
+    bool still_out = g_race->neutral_phase != kGreen;
+    for (int lap = g_race->lap + 1; lap <= laps; ++lap) {
         draw_lap(seed, lap, tables, all);
         const int phase = slot.phases.at(lap);
-        const int gap = g_race.follow_gap_ms[phase];
-        const int wake_cost = phase == kGreen ? g_race.wake_cost : 0;
-        still_out = still_out && phase == g_race.neutral_phase;
+        const int gap = g_race->follow_gap_ms[phase];
+        const int wake_cost = phase == kGreen ? g_race->wake_cost : 0;
+        still_out = still_out && phase == g_race->neutral_phase;
         const bool comes_out = phase == kSafetyCar && before != kSafetyCar;
-        const int catch_up = phase == kSafetyCar && !comes_out ? g_race.sc_catch_ms : 0;
+        const int catch_up = phase == kSafetyCar && !comes_out ? g_race->sc_catch_ms : 0;
         before = phase;
 
         // Cars that do something this lap that was not in their plan. It becomes their plan.
@@ -162,7 +162,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
             for (int c = 0; c < n; ++c) {
                 const int next = next_stop(state(c));
                 const int age = lap - 1 - record_fitted(record(c));
-                const int window = c != focus ? g_race.stop_window[phase] : still_out ? 0 : g_race.focus_window[phase];
+                const int window = c != focus ? g_race->stop_window[phase] : still_out ? 0 : g_race->focus_window[phase];
                 if (next > lap &&
                     ((age >= kMinStint && next <= lap + window) || (cheap_stop && age >= sc_age(slot.plan[c])))) {
                     early |= 1u << c;
@@ -174,7 +174,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
             next_out = kNever;
             for (int c = 0; c < n; ++c) {
                 const int out = slot.out_lap[c];
-                if (out == lap && !g_race.cars[c].out) {
+                if (out == lap && !g_race->cars[c].out) {
                     retires |= 1u << c;
                     state(c) = with_next_stop(state(c), lap);
                 } else if (out > lap) {
@@ -209,7 +209,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                         alone = kOutTime + laps - lap;
                     } else {
                         alone += slot.pit_ms[c];
-                        if (p > 0 && time_of(k) - time_of(key[p > 0 ? p - 1 : 0]) <= g_race.cover_gap_ms) {
+                        if (p > 0 && time_of(k) - time_of(key[p > 0 ? p - 1 : 0]) <= g_race->cover_gap_ms) {
                             covers |= 1u << car_of(key[p > 0 ? p - 1 : 0]);
                         }
                     }
@@ -226,7 +226,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                         last = max(last, second + gap);
                         open = make_key(last, car_of(open));
                     } else {
-                        const int closer = max(last + g_race.wake_ms - alone, 0);  // than wake_ms
+                        const int closer = max(last + g_race->wake_ms - alone, 0);  // than wake_ms
                         second = last;
                         last = max(alone + (closer * wake_cost >> 8), last + gap);
                         last_own = own;
@@ -257,7 +257,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                 const int c = __ffs(cars) - 1;
                 const uint32_t s = state(c);
                 if (c != focus && next_stop(s) != kNoStop && lap - record_fitted(record(c)) >= kMinStint) {
-                    state(c) = with_next_stop(s, max(lap + 1, next_stop(s) - g_race.cover_laps));
+                    state(c) = with_next_stop(s, max(lap + 1, next_stop(s) - g_race->cover_laps));
                 }
             }
             running -= __popc(retires);
@@ -268,11 +268,12 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
                 const int old = record(c) >> 2 & 3;
                 int fresh = plan >> (30 - 2 * done) & 3u;
                 if (phase == kSafetyCar && (early >> c & 1u)) {
-                    fresh = g_race.sc_compound[lap][0] != old ? g_race.sc_compound[lap][0] : g_race.sc_compound[lap][1];
+                    fresh = early_compound(*g_race, c, lap, old);
                 }
                 const int next = done == 0 ? plan >> 14 & 127u : done == 1 ? plan >> 7 & 127u : static_cast<uint32_t>(kNoStop);
-                const int wear = g_race.tyre_wear_ms[fresh];
-                state(c) = make_state(next, wear, slot.pace[c] + g_race.tyre_offset_ms[fresh] - wear * green);
+                const int wear = g_race->tyre_wear_ms[fresh];
+                const int offset = fresh_offset(*g_race, c, fresh, old, record_fitted(record(c)));
+                state(c) = make_state(next, wear, slot.pace[c] + offset - wear * green);
                 record(c) = make_record(lap, fresh, min(done + 1, 3));
             }
         }
@@ -318,9 +319,9 @@ __global__ void race_kernel(uint64_t seed, uint64_t first_race, int races, int f
     const int t = threadIdx.x;
     const int lane = t % 32;
     for (int k = t; k < 256; k += blockDim.x) {
-        tables.lap_noise_ms[k] = g_race.lap_noise_ms[k];
-        tables.pass_ms[k] = g_race.pass_ms[k];
-        tables.pit_delay_ms[k] = g_race.pit_delay_ms[k];
+        tables.lap_noise_ms[k] = g_race->lap_noise_ms[k];
+        tables.pass_ms[k] = g_race->pass_ms[k];
+        tables.pit_delay_ms[k] = g_race->pit_delay_ms[k];
     }
     __syncthreads();
 

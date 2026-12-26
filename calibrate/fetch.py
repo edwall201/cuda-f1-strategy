@@ -3,10 +3,11 @@
     python calibrate/fetch.py                      every race
     python calibrate/fetch.py 2024_spain 2025_*    only the races that match
 
-OpenF1 has the laps, stints, pit stops, race control messages and results, and the laps and stints of the practice
-sessions before the race. Jolpica has the starting grid and the official time of lap 1, which includes the getaway, and
-it fills the gaps when OpenF1 misses many laps of a race. Each response is stored as it came, in a file of its own, and
-a file that exists is not downloaded again, so an interrupted run can simply be started again.
+OpenF1 has the laps, stints, pit stops, race control messages and results. It also has the laps and stints of the
+practice sessions before the race, and the stints of qualifying and of a sprint, which use up tyres. Jolpica has the
+starting grid and the official time of lap 1, which includes the getaway, and it fills the gaps when OpenF1 misses many
+laps of a race. Each response is stored as it came, in a file of its own, and a file that exists is not downloaded again,
+so an interrupted run can simply be started again.
 """
 
 import argparse
@@ -95,7 +96,7 @@ def slug(text):
 
 
 def calendar():
-    """The races held so far: {name: {session_key, practice, year, round, title}}, in order of date."""
+    """The races held so far: {name: {session_key, before, practice, year, round, title}}, in order of date."""
     today = datetime.datetime.now(datetime.timezone.utc)
     races = {}
     for year in YEARS:
@@ -119,12 +120,18 @@ def calendar():
                 continue
             # A country with several races in the year needs the circuit's name to tell them apart.
             place = s["country_name"] if countries.count(s["country_name"]) == 1 else s["circuit_short_name"]
-            practice = [p["session_key"] for p in sessions if p["meeting_key"] == s["meeting_key"]
-                        and p["session_name"] in PRACTICE and not p.get("is_cancelled")]
+            before = sorted((p for p in sessions if p["meeting_key"] == s["meeting_key"] and not p.get("is_cancelled")
+                             and p["date_start"] < s["date_start"]), key=lambda p: p["date_start"])
+            practice = [p["session_key"] for p in before if p["session_name"] in PRACTICE]
             races[f"{year}_{slug(place)}"] = {
-                "session_key": s["session_key"], "practice": practice, "year": year, "round": int(match[0]["round"]),
+                "session_key": s["session_key"], "before": [p["session_key"] for p in before], "practice": practice,
+                "sprint": any(p["session_name"] == "Sprint" for p in before), "year": year, "round": int(match[0]["round"]),
                 "title": match[0]["raceName"], "circuit": s["circuit_short_name"], "date": s["date_start"][:10]}
     return races
+
+
+def of_sessions(keys):
+    return "&".join(f"session_key={key}" for key in keys)
 
 
 def download(name, race):
@@ -132,9 +139,15 @@ def download(name, race):
     # The pit table is empty for the first races of 2023.
     openf1 = {table: fetch(OPENF1, f"{table}?session_key={race['session_key']}", folder / f"{table}.json", table == "pit")
               for table in OPENF1_TABLES}
-    for table in ("laps", "stints") if race["practice"] else ():
-        query = "&".join(f"session_key={key}" for key in race["practice"])
-        fetch(OPENF1, f"{table}?{query}", folder / f"practice_{table}.json", True)  # empty if nobody drove
+    # OpenF1 has the race's own stints by now, so an empty answer for the sessions before it is final.
+    if race["practice"]:
+        laps, stints = (fetch(OPENF1, f"{table}?{of_sessions(race['practice'])}", folder / f"practice_{table}.json", True)
+                        for table in ("laps", "stints"))
+        if {lap["session_key"] for lap in laps} - {stint["session_key"] for stint in stints}:
+            print(f"{name}: OpenF1 does not have the tyres of all of its practice sessions, so more sets count as new")
+    others = [key for key in race["before"] if key not in race["practice"]]
+    if others:
+        fetch(OPENF1, f"stints?{of_sessions(others)}", folder / "qualifying_stints.json", True)  # and of the sprint
     base = f"{race['year']}/{race['round']}"
     fetch(JOLPICA, f"{base}/results.json?limit=100", folder / "jolpica_results.json")
     fetch(JOLPICA, f"{base}/laps/1.json?limit=100", folder / "jolpica_lap1.json")

@@ -42,6 +42,16 @@ inline bool has_pool() {
     return has;
 }
 
+// A value in constant memory, used like a pointer. nvcc allows no types with initializers there. CUDA 12 lets them pass, but
+// CUDA 13 only the smaller ones.
+template <typename T>
+struct Constant {
+    alignas(T) unsigned char bytes[sizeof(T)];  // from cudaMemcpyToSymbol
+
+    __device__ const T& operator*() const { return *reinterpret_cast<const T*>(bytes); }
+    __device__ const T* operator->() const { return reinterpret_cast<const T*>(bytes); }
+};
+
 // Zeroed device memory, for work on the default stream.
 template <typename T>
 class DeviceArray {

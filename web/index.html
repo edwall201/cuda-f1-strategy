@@ -203,7 +203,9 @@ th:last-child, td:last-child { padding-right: 0; }
 #tables td:first-child { white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stops { white-space: nowrap; }
+.stops, .sets { white-space: nowrap; }
+.sets .tyre + .tyre { margin-left: 4px; }
+#order :is(th, td):not(:last-child) { padding-right: 12px; }
 tr.is-chosen td { background: color-mix(in srgb, var(--chosen) 12%, transparent); }
 tr.out { color: var(--ink-2); }
 .pick { height: auto; padding: 1px 9px; border-radius: 12px; background: none; margin-left: -9px; }
@@ -385,9 +387,9 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
 
     <section class="card" id="order">
       <h2 id="order-title"></h2>
-      <p class="note">What the simulator expects the others to do, and what happened in the race.</p>
+      <p class="note">What the simulator expects the others to do, and what happened in the race. Tyres with a broken ring are not new, and of faded ones none are left.</p>
       <div class="scroll"><table>
-        <thead><tr><th class="n">Place</th><th>Driver</th><th class="n">Gap, s</th><th>Tyres, laps</th><th class="n minor">Pace, s per lap</th>
+        <thead><tr><th class="n">Place</th><th>Driver</th><th class="n">Gap, s</th><th>Tyres, laps</th><th>Sets left</th><th class="n minor" title="per lap">Pace, s</th>
           <th>Most likely stops</th><th>In the race</th></tr></thead>
         <tbody id="order-rows"></tbody>
       </table></div>
@@ -397,6 +399,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
   <footer class="note">
     <p>Each race runs lap by lap to the finish: tyre wear, slow stops, passes that fail, safety cars, retirements and rivals who react.
       For which tyres to stop and how many stops follow is tried out first, for each lap: whichever is best for what counts.
+      It gets the best set of tyres that is left after practice, qualifying and the race so far, and that need not be a new one.
       All stop laps face the same luck, so a small difference between them shows after few races. “±” is two standard errors
       of the simulation; the model itself is less certain than that. It knows no rain, red flags, lapped cars or damage.
       Where a car comes out is its place one lap after the stop, without the best and the worst tenth of the races.</p>
@@ -471,15 +474,18 @@ const digitsFor = error => error >= 0.095 ? 1 : 2;
 const count = n => n < 1e6 ? n.toLocaleString('en') : `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)} million`;
 const ordinal = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
 
-function tyre(name) {
+const lapsOld = laps => laps === null ? 'none left' : laps ? `${laps} lap${laps === 1 ? '' : 's'} old` : 'new';
+// Tyres that are not new when they come on have a broken ring. laps: how many they have done, or null if none are left, and
+// then they are faded.
+function tyre(name, laps = 0, words = `${name.toLowerCase()}${laps === 0 ? '' : `, ${lapsOld(laps)}`}`) {
   const [letter, color] = tyres[name];
-  return svg('svg', {class: 'tyre', width: 18, height: 18, viewBox: '0 0 20 20', role: 'img', 'aria-label': name.toLowerCase()},
-    svg('title', {}, name.toLowerCase()),
+  return svg('svg', {class: 'tyre', width: 18, height: 18, viewBox: '0 0 20 20', role: 'img', 'aria-label': words, opacity: laps === null ? .3 : null},
+    svg('title', {}, words),
     svg('circle', {cx: 10, cy: 10, r: 10, fill: '#1d1d1d'}),
-    svg('circle', {cx: 10, cy: 10, r: 8.2, fill: 'none', stroke: color, 'stroke-width': 1.8}),
+    svg('circle', {cx: 10, cy: 10, r: 8.2, fill: 'none', stroke: color, 'stroke-width': 1.8, 'stroke-dasharray': laps ? '4.3 2.14' : null}),
     svg('text', {x: 10, y: 13.4, 'text-anchor': 'middle'}, letter));
 }
-const stopList = stops => stops.length === 0 ? ['none'] : stops.flatMap(([lap, name], i) => [`${i ? ' \u00a0' : ''}${lap} `, tyre(name)]);
+const stopList = stops => stops.length === 0 ? ['none'] : stops.flatMap(([lap, name, laps], i) => [`${i ? ' \u00a0' : ''}${lap} `, tyre(name, laps)]);
 
 async function get(path, parameters = {}) {
   const response = await fetch(`${path}?${new URLSearchParams(parameters)}`);
@@ -526,6 +532,7 @@ async function step() {
   }
   const car = focus();
   if (!car || car.out) return refuse(stateKey, `${want.car} is no longer in the race after lap ${state.lap}. Choose another driver.`);
+  if (want.tyre && noneLeft(car, want.tyre)) return refuse(stateKey, `${want.car} has no ${want.tyre.toLowerCase()}s left. Choose other tyres.`);
   const question = {...asked, car: want.car, compound: want.tyre ?? 'auto', goal: want.goal ?? 'auto', engine: want.engine};
   const key = JSON.stringify(question);
   if (key === refused) return false;
@@ -575,17 +582,18 @@ async function askMore(sum, question, times = 1) {
 
 // The same question for each of the tyres. Does the next piece of that work; false: there is none.
 const tyresKey = (question, goal) => JSON.stringify({...question, compound: null, goal, engine: null});
-const compounds = Object.keys(tyres).slice(0, 3);
+const compounds = Object.keys(tyres).slice(0, 3), noAnswer = {plans: [], races: Infinity};
+const noneLeft = (car, name) => car.sets?.[compounds.indexOf(name)]?.length === 0;
 async function askTyres(question, times = 1) {
   const key = tyresKey(question, total.goal);
   if (byTyre.key !== key) byTyre = {key, sums: {}};
   const {sums} = byTyre, compound = compounds.find(name => !enough(sums[name], times));
   if (!compound) return false;
   try {
-    sums[compound] = await askMore(sums[compound], {...question, compound}, times);
+    sums[compound] = noneLeft(focus(), compound) ? noAnswer : await askMore(sums[compound], {...question, compound}, times);
   } catch (error) {
     if (!error.refused) throw error;
-    sums[compound] = {plans: [], races: Infinity};  // the rules do not allow these tyres
+    sums[compound] = noAnswer;  // the rules do not allow these tyres
   }
   if (compounds.every(name => enough(sums[name], times))) redraw();
   return true;
@@ -708,7 +716,7 @@ const withStop = (v, k) => lapOf(v.plans[k]) === Infinity ? 'without a stop' : i
 const stopName = (v, k) => lapOf(v.plans[k]) === Infinity ? 'No more stops' : isNow(v, k) ? `Stop now, at the end of lap ${lapOf(v.plans[k])}` : `Stop on lap ${lapOf(v.plans[k])}`;
 const lapName = (v, lap) => lap === Infinity ? 'no stop' : lap === v.state.lap + 1 ? 'stop now' : `lap ${lap}`;
 const shortName = (v, k) => lapName(v, lapOf(v.plans[k]));
-const planName = (v, plan) => [lapName(v, lapOf(plan)), ...(plan.stops.length ? [' ', tyre(plan.stops[0][1])] : [])];
+const planName = (v, plan) => [lapName(v, lapOf(plan)), ...plan.stops.slice(0, 1).flatMap(([, name, laps]) => [' ', tyre(name, laps)])];
 const against = v => isNow(v, 0) ? 'against stopping now' : `against ${shortName(v, 0)}`;
 
 function conclusion(v) {
@@ -720,15 +728,15 @@ function conclusion(v) {
   if (spread < least) return ['The lap hardly matters.', `${says(0)}, and much the same on any other lap.`];
 
   const margin = goal === 'place' ? '0.05 places' : 'half a percentage point', [first, last] = named.map(k => lapOf(plans[k]));
-  const tyres = plans[v.advice].stops[0]?.[1].toLowerCase();
+  const [, name, laps] = plans[v.advice].stops[0] ?? [], tyres = name && `${laps ? 'used ' : ''}${name.toLowerCase()}s`;
   if (from === 0) {
-    const verdict = `${isNow(v, 0) ? 'Pit now' : `Stop on lap ${lapOf(plans[0])}`}, for ${tyres}s.`;
+    const verdict = `${isNow(v, 0) ? 'Pit now' : `Stop on lap ${lapOf(plans[0])}`}, for ${tyres}.`;
     if (to === 0) return [verdict, `${says(0)}, and ${text(goal, all[1].value)} ${lapOf(plans[1]) < Infinity ? 'one lap later' : 'without a stop'}.`];
     return [verdict, `${says(0)}, and no later lap is clearly better.${named[0] === 0 && named[1] > 0 ? ` Up to lap ${last}, all are within ${margin} of the best.` : ''}`];
   }
   const range = first === last ? '' : last === Infinity ? ` A stop from lap ${first} on costs less than ${margin}.`
     : ` Laps ${first} to ${last} are within ${margin} of the best.`;
-  return [tyres ? `Stay out until lap ${lapOf(plans[best])}, then ${tyres}s.` : 'Stay out to the end.',
+  return [tyres ? `Stay out until lap ${lapOf(plans[best])}, then ${tyres}.` : 'Stay out to the end.',
           `${says(best)}, and ${text(goal, all[0].value)} ${withStop(v, 0)}.${range}`];
 }
 
@@ -746,19 +754,20 @@ function surety(v) {
   }).sort((a, b) => a.wear - b.wear);
 }
 
-// What the same stop would give for other tyres, the best ones first: [[tyres, value], ...]. null: that is not known yet.
+// What the same stop would give for other tyres, the best ones first: [[tyres, their laps, value], ...]. null: not known yet.
 function otherTyres({goal, plans, all}, k) {
   const [stop] = plans[k].stops, {key, sums} = byTyre;
   if (!stop) return [];
   if (key !== tyresKey(shown.question, goal) || !compounds.every(name => enough(sums[name]))) return null;
-  const value = name => sums[name].plans.filter(plan => lapOf(plan) === stop[0]).map(plan => worth(goal, plan, sums[name].races));
+  const same = name => sums[name].plans.filter(plan => lapOf(plan) === stop[0]);
+  const value = name => same(name).map(plan => worth(goal, plan, sums[name].races));
   // They had fewer races than the answer, but all of them the same ones: the differences are surer than the numbers.
   const [own] = value(stop[1]), [least, most] = goal === 'place' ? [1, Infinity] : [0, 100];
   const corrected = other => Math.min(Math.max(all[k].value + other - own, least), most);
-  return compounds.filter(name => name !== stop[1]).flatMap(name => value(name).map(other => [name, corrected(other)]))
-    .sort(([, a], [, b]) => goal === 'place' ? a - b : b - a);
+  return compounds.filter(name => name !== stop[1]).flatMap(name => value(name).map((other, i) => [name, same(name)[i].stops[0][2], corrected(other)]))
+    .sort(([, , a], [, , b]) => goal === 'place' ? a - b : b - a);
 }
-const tyreList = (goal, list) => list.flatMap(([name, value], i) => [i ? ', ' : '', tyre(name), ` ${text(goal, value)}`]);
+const tyreList = (goal, list) => list.flatMap(([name, laps, value], i) => [i ? ', ' : '', tyre(name, laps), ` ${text(goal, value)}`]);
 
 // Where the car comes out after a stop on this lap: the places without the best and the worst tenth of the races, and the car
 // that is most often ahead, or none if it mostly leads. null: that is not known yet.
@@ -960,13 +969,13 @@ function drawCurve(v) {
   }
 
   for (const run of runs) {  // the tyres and what follows the stop, above the laps that it is true for
-    const from = x(laps[run[0]]) - 5, to = x(laps[run[run.length - 1]]) + 5, [[, tyres], ...later] = plans[run[0]].stops, more = later.length;
+    const from = x(laps[run[0]]) - 5, to = x(laps[run[run.length - 1]]) + 5, [[, tyres, old], ...later] = plans[run[0]].stops, more = later.length;
     picture.append(svg('path', {d: `M${from} 24 v-5 H${to} v5`, fill: 'none', stroke: 'var(--axis)'}));
     const start = run === runs[0] ? 0 : from, long = words => 16 + (words && 4 + 6.4 * words.length);  // to the left of the first run there is room
     const words = [...(more ? [`then ${more} more stop${more > 1 ? 's' : ''}`, `then ${more} stop${more > 1 ? 's' : ''}`] : ['then to the end', 'to the end']), ''].find(w => long(w) < to - start);
     if (words === undefined) continue;
     const x0 = long(words) < to - from ? (from + to - long(words)) / 2 : to - long(words);
-    picture.append(fill(tyre(tyres), {x: x0, width: 16, height: 16}, []));
+    picture.append(fill(tyre(tyres, old), {x: x0, width: 16, height: 16}, []));
     if (words) picture.append(svg('text', {x: x0 + 20, y: 12}, words));
   }
   // One line for all laps, although the way on after the stop may change between two of them: the brackets show where.
@@ -1024,7 +1033,7 @@ function drawCurve(v) {
      `${goals[goal].title.toLowerCase()}, ± two standard errors of the difference ${isNow(v, 0) ? 'to stopping now' : `to ${shortName(v, 0)}`}`],
     [key(line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'})), `${shortName(v, 0)}: ${text(goal, all[0].value)}`],
     ...(next ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
-  const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
+  const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[2] ? 'used ' : ''}${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
   say($('curve-note'), `Drag the slider or the chart. ${happened}`);
   hover();
 }
@@ -1033,7 +1042,8 @@ function drawChoice(v) {
   const {goal, plans, all, k} = v;
   say($('choice-title'), stopName(v, k));
   const [first, ...later] = plans[k].stops;
-  $('choice-then').replaceChildren(...(first ? ['on ', tyre(first[1]), ...(later.length ? [', then ', ...stopList(later)] : ', then to the end')] : ['on the tyres it has now']));
+  $('choice-then').replaceChildren(...(first ? ['on ', tyre(first[1], first[2]), first[2] ? ` ${lapsOld(first[2])}` : '',
+                                                ...(later.length ? [', then ', ...stopList(later)] : [', then to the end'])] : ['on the tyres it has now']));
   const out = first && rejoin(first[0]);
   $('choice-rejoin').classList.toggle('stale', out === null);  // on its way
   if (out !== null) say($('choice-rejoin'), out ? rejoinWords(out) : '\u00a0');
@@ -1141,7 +1151,7 @@ function hover() {
   cross.setAttribute('visibility', 'visible');
   const [first, ...later] = v.plans[i].stops;
   const [, cy] = at(i), high = cy - top < (bottom - top) / 2;  // the tooltip goes where the curve is not
-  tip($('curve'), x(laps[i]), high ? Math.max(cy + 14, bottom - 135) : top, [stopName(v, i), ...(first ? [' on ', tyre(first[1])] : []), ...(later.length ? [', then ', ...stopList(later)] : [])], [
+  tip($('curve'), x(laps[i]), high ? Math.max(cy + 14, bottom - 135) : top, [stopName(v, i), ...(first ? [' on ', tyre(first[1], first[2])] : []), ...(later.length ? [', then ', ...stopList(later)] : [])], [
     ...Object.keys(goals).map(goal => [null, text(goal, measure(goal, i).value), goals[goal].button === 'Place' ? 'mean place' : goals[goal].button]),
     ...(i ? [[null, gainText(v.goal, m), against(v)]] : [])]);
 }
@@ -1431,8 +1441,19 @@ function showCars() {
   if (!running.some(car => car.code === code)) options.unshift(html('option', {value: code}, `${code} (out)`));
   $('car').replaceChildren(...options);
   $('car').value = code;
+  const best = bestSets(focus());
+  for (const input of $('tyre').querySelectorAll('input:not([value=auto])')) {
+    const picture = best[compounds.indexOf(input.value)];
+    input.parentElement.querySelector('.tyre').replaceWith(picture);
+    input.parentElement.title = picture.getAttribute('aria-label');
+  }
   drawBelow('order');
 }
+// The best set of each compound that a car has left, and in words also the next best one.
+const bestSets = car => compounds.map((name, k) => {
+  const sets = car?.sets?.[k], [best = null] = sets ?? [0];
+  return tyre(name, best, sets && `${name.toLowerCase()}s left: ${sets.map(lapsOld).join(', ') || 'none'}`);
+});
 
 function drawOrder() {
   $('order-title').textContent = `${raceOf(state.race).title} ${raceOf(state.race).date.slice(0, 4)}, after lap ${state.lap} of ${state.laps}`;
@@ -1440,12 +1461,13 @@ function drawOrder() {
   $('order-rows').replaceChildren(...state.cars.map((car, i) => {
     const real = car.raced, rest = real ? real.stops.filter(([lap]) => lap > state.lap) : [];
     const result = real ? html('td', {class: 'stops'}, real.place ? ordinal(real.place) : 'out', ...(rest.length ? [': ', ...stopList(rest)] : [])) : html('td');
-    if (car.out) return html('tr', {class: 'out'}, html('td', {class: 'n'}, '–'), html('td', {}, car.code), html('td', {colspan: 4}, 'out of the race'), result);
+    if (car.out) return html('tr', {class: 'out'}, html('td', {class: 'n'}, '–'), html('td', {}, car.code), html('td', {colspan: 5}, 'out of the race'), result);
     return html('tr', {class: car.code === want.car ? 'is-chosen' : null},
       html('td', {class: 'n'}, i + 1),
       html('td', {}, html('button', {type: 'button', class: 'pick', title: `Ask for ${car.code}`, onclick: () => chooseCar(car.code)}, car.code)),
       html('td', {class: 'n'}, i ? `+${fixed((car.gap_ms - lead) / 1000, 1)}` : ''),
       html('td', {class: 'stops'}, tyre(car.compound), ` ${car.age}`),
+      html('td', {class: 'sets'}, ...bestSets(car)),
       html('td', {class: 'n minor'}, car.pace_ms ? `+${fixed(car.pace_ms / 1000, 2)}` : 'fastest'),
       html('td', {class: 'stops'}, ...stopList(car.stops), html('span', {class: 'soft'}, ` \u00a0${fixed(100 * car.chance, 0)}%`)),
       result);

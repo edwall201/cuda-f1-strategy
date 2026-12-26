@@ -4,6 +4,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -46,7 +47,7 @@ public:
         } catch (const std::exception&) {
             used = 0;
         }
-        if (used != text.size() || !std::isfinite(v)) {
+        if (used == 0 || used != text.size() || !std::isfinite(v)) {
             fail("not a number: " + text);
         }
         return v;
@@ -196,6 +197,23 @@ void make_plans(const Snapshot& s, const Planner& planner, Car& car, bool two_co
     }
 }
 
+// A set that has done more laps than this, or that there is not, costs as much as if it had done these. In 2,994 stops, teams
+// took a compound of which the best set had done more than nine laps 19 times.
+constexpr int kWorstSet = 20;
+
+// What the sets that a car has left are slower than new ones, so far as the engines allow it. So this goes with the wear.
+void use_sets(Snapshot& s) {
+    s.sets.resize(static_cast<std::size_t>(s.race.num_cars));
+    for (std::size_t c = 0; c < s.sets.size(); ++c) {
+        for (std::size_t k = 0; k < kCompounds; ++k) {
+            for (std::size_t i = 0; i < 2; ++i) {
+                const int laps = std::min(s.sets[c][k][i], kWorstSet);
+                s.race.cars[c].used_ms[k][i] = std::min((laps * s.race.tyre_wear_ms[k] * s.used_tyres + 128) / 256, 4095);
+            }
+        }
+    }
+}
+
 void finish(Snapshot& s, const std::string& where) {
     s.race.num_cars = static_cast<int>(s.codes.size());
     try {
@@ -236,19 +254,54 @@ int Snapshot::car(const std::string& code) const {
     return it == codes.end() ? -1 : static_cast<int>(it - codes.begin());
 }
 
+Planner Snapshot::planner(int car) const {
+    return Planner(race, stop_cost_ms, car, sets[static_cast<std::size_t>(car)]);
+}
+
+bool Snapshot::has_set(int car, int compound) const {
+    return sets[static_cast<std::size_t>(car)][static_cast<std::size_t>(compound)][0] != kNoSet;
+}
+
+std::array<int, kMaxStops> Snapshot::laps_done(int car, const Plan& plan) const {
+    std::array<int, kMaxStops> laps = {};
+    int before = -1;
+    for (std::size_t k = 0; k < kMaxStops && plan.stops[k].lap != kNoStop; ++k) {
+        const int compound = plan.stops[k].compound;
+        laps[k] = sets[static_cast<std::size_t>(car)][static_cast<std::size_t>(compound)][compound == before];
+        before = compound;
+    }
+    return laps;
+}
+
 void prepare(Snapshot& s) {
     Race& race = s.race;
     set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);
-    const Planner planner = s.planner();
+    use_sets(s);
+    std::map<SetsLeft, Planner> planners;  // one for all cars that have the same tyres left
     for (int c = 0; c < race.num_cars; ++c) {
-        if (!race.cars[c].out && !s.given_plan[static_cast<std::size_t>(c)]) {
-            make_plans(s, planner, race.cars[c], s.two_compounds[static_cast<std::size_t>(c)]);
+        Car& car = race.cars[c];
+        if (car.out) {
+            continue;
         }
-    }
-    for (int lap = 1; lap < race.laps; ++lap) {
-        const auto order = planner.to_finish(lap);
-        race.sc_compound[lap][0] = static_cast<int8_t>(order[0]);
-        race.sc_compound[lap][1] = static_cast<int8_t>(order[1]);
+        const auto& sets = s.sets[static_cast<std::size_t>(c)];
+        if (planners.count(sets) == 0) {
+            planners.emplace(sets, s.planner(c));
+        }
+        const Planner& planner = planners.at(sets);
+        if (!s.given_plan[static_cast<std::size_t>(c)]) {
+            make_plans(s, planner, car, s.two_compounds[static_cast<std::size_t>(c)]);
+        }
+        for (int lap = race.lap; lap < race.laps; ++lap) {
+            const auto order = planner.to_finish(lap);
+            const int best = order[0];
+            const int second = order[1];
+            // A stop behind a safety car is for other tyres than those on the car. But if there is no set of any other
+            // compound, and the rules do not ask for one, it is for the same again.
+            const bool two = s.two_compounds[static_cast<std::size_t>(c)] || car.compound != best;
+            const bool same_again = two && s.has_set(c, best) && !s.has_set(c, second);
+            car.sc_compound[lap][0] = static_cast<int8_t>(best);
+            car.sc_compound[lap][1] = static_cast<int8_t>(same_again ? best : second);
+        }
     }
     normalize_pace(race);
     check(race);
@@ -290,6 +343,14 @@ RaceFile read_race(std::istream& in, const std::string& path) {
                 v = line.integer();
             }
         };
+        const auto known_car = [&] {
+            const std::string code = line.word();
+            const int c = current->car(code);
+            if (c < 0) {
+                line.fail("no car " + code + " above this line");
+            }
+            return c;
+        };
         if (key == "race") {
             file.name = line.word();
         } else if (key == "title") {
@@ -306,7 +367,14 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             car.code = line.word();
             const std::string place = line.word();
             car.place = place == "out" ? 0 : static_cast<int>(std::lround(line.number(place)));
-            car.stops = line.stops();
+            while (line.more()) {
+                const int lap = line.integer();
+                const std::string tyres = line.word();
+                const std::string::size_type colon = tyres.find(':');
+                car.stops.push_back({lap, parse_compound(tyres.substr(0, colon))});
+                car.laps_done.push_back(
+                    colon == std::string::npos ? 0 : static_cast<int>(line.number(tyres.substr(colon + 1))));
+            }
             file.raced.push_back(std::move(car));
         } else if (key == "stop_cost") {
             (current != nullptr ? current : &common)->stop_cost_ms = line.integer();
@@ -315,6 +383,12 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             s.stop_extra_ms = line.integer();
             s.stop_extra_rise_ms = line.integer();
             s.stop_spread_ms = line.integer();
+        } else if (key == "used_tyres") {
+            int& used = (current != nullptr ? current : &common)->used_tyres;
+            used = line.integer();
+            if (used < 0 || used > 256) {
+                line.fail("expected a number from 0 to 256");
+            }
         } else if (key == "sc_age") {
             read_quantiles(line, race.sc_age);
         } else if (key == "lap_noise") {
@@ -418,12 +492,19 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             }
             current->two_compounds.push_back(two);
             current->given_plan.push_back(false);
-        } else if (key == "stops") {
-            const std::string code = line.word();
-            const int c = current->car(code);
-            if (c < 0) {
-                line.fail("no car " + code + " above this line");
+            current->sets.push_back({});
+        } else if (key == "sets") {
+            const int c = known_car();
+            for (auto& compound : current->sets[static_cast<std::size_t>(c)]) {
+                for (int& laps : compound) {
+                    laps = line.integer();
+                }
+                if (compound[0] < 0 || compound[1] < compound[0]) {
+                    line.fail("expected the laps of the two best sets of each compound, the best one first");
+                }
             }
+        } else if (key == "stops") {
+            const int c = known_car();
             current->given_plan[static_cast<std::size_t>(c)] = true;
             const std::vector<Stop> stops = line.stops();
             const bool known = std::all_of(stops.begin(), stops.end(), [](const Stop& stop) { return stop.compound >= 0; });
@@ -445,7 +526,7 @@ RaceFile read_race(std::istream& in, const std::string& path) {
 }
 
 std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound) {
-    const Planner planner = s.planner();
+    const Planner planner = s.planner(car);
     const Car& now = s.race.cars[car];
     const bool two = s.two_compounds[static_cast<std::size_t>(car)];
     std::vector<Plan> plans;

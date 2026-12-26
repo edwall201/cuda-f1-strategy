@@ -246,17 +246,20 @@ void drive(const Query& q, uint64_t race_index, int lap, Field& field, std::vect
     for (int c = 0; c < n; ++c) {
         CarState& s = cars[c];
         if (stops[c]) {
+            const int old = s.compound;
             if (phase == kSafetyCar && lap < s.plan.stops[0].lap) {
                 // Earlier than planned: the best tyres to the finish, but not the same again, so that the rule
                 // about two compounds is kept.
-                const int8_t(&best)[2] = race.sc_compound[lap];
-                s.compound = best[0] != s.compound ? best[0] : best[1];
+                const int8_t(&best)[2] = race.cars[c].sc_compound[lap];
+                s.compound = best[0] != old ? best[0] : best[1];
             } else {
                 s.compound = s.plan.stops[0].compound;
             }
+            // The best set that is left, unless the old tyres were that one: they came on in one of the laps since the start.
+            const bool best_is_gone = s.compound == old && lap - 1 - s.age > race.lap;
             s.age = 0;
             s.wear = race.tyre_wear_ms[s.compound];
-            s.tyre = race.tyre_offset_ms[s.compound];
+            s.tyre = race.tyre_offset_ms[s.compound] + race.cars[c].used_ms[s.compound][best_is_gone];
             for (int k = 0; k + 1 < kMaxStops; ++k) {
                 s.plan.stops[k] = s.plan.stops[k + 1];
             }

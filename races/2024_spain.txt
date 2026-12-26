@@ -4,23 +4,23 @@ title Spanish Grand Prix
 date 2024-06-23
 laps 66
 
-# What happened, for comparison: place, or out, and the stops.
+# What happened, for comparison: place, or out, and the stops, with the laps that the tyres had done before.
 raced VER 1 17 MEDIUM 44 SOFT
-raced NOR 2 23 MEDIUM 47 SOFT
-raced HAM 3 16 MEDIUM 43 SOFT
+raced NOR 2 23 MEDIUM 47 SOFT:3
+raced HAM 3 16 MEDIUM 43 SOFT:3
 raced RUS 4 15 MEDIUM 36 HARD
-raced LEC 5 24 MEDIUM 47 SOFT
+raced LEC 5 24 MEDIUM 47 SOFT:3
 raced SAI 6 15 MEDIUM 36 HARD
-raced PIA 7 21 MEDIUM 46 SOFT
-raced PER 8 13 SOFT 31 MEDIUM 49 SOFT
+raced PIA 7 21 MEDIUM 46 SOFT:3
+raced PER 8 13 SOFT:3 31 MEDIUM 49 SOFT:3
 raced GAS 9 14 MEDIUM 38 HARD
 raced OCO 10 13 MEDIUM 37 HARD
 raced HUL 11 12 MEDIUM 38 HARD
-raced ALO 12 19 MEDIUM 45 HARD
+raced ALO 12 19 MEDIUM:1 45 HARD:1
 raced ZHO 13 9 MEDIUM 41 HARD
-raced STR 14 17 MEDIUM 37 HARD
+raced STR 14 17 MEDIUM:1 37 HARD:1
 raced RIC 15 16 MEDIUM 42 HARD
-raced BOT 16 11 SOFT 28 HARD
+raced BOT 16 11 SOFT:3 28 HARD
 raced MAG 17 10 MEDIUM 29 HARD
 raced ALB 18 18 SOFT 43 SOFT
 raced TSU 19 9 MEDIUM 27 HARD 44 SOFT
@@ -41,6 +41,7 @@ sc_age 0:4 0.03:4 0.15:6 0.45:8 0.6:12 0.7:18 0.9:25 0.901:100 1:100
 stop_choice 9000 38000 11000  # at half distance, rise over the race, spread
 sc_catch 17000
 cover 4000 5
+used_tyres 154  # of 256: what a lap before the race makes tyres slower, against one in it
 
 lap 17
 phase green 0
@@ -56,23 +57,44 @@ wear_cases SOFT 60 84 100 95 109 134 88 102 121 108 120 110 90 112 105 120 133 1
 wear_cases MEDIUM 47 61 71 58 62 61 82 84 96 76 80 56 106 101 84 92 98 84 89 138
 wear_cases HARD 36 36 27 55 47 33 60 51 27 64 55 92 67 58 87 73 64 92 84 81
 # car, gap, tyres and their laps, compounds used, pace, its uncertainty, retires once in this many laps
+# sets: the laps on the best two sets that it has left, of softs, mediums and hards; 99: none
 car NOR 837 SOFT 17 1 -1008 285 1276
+sets NOR 3 3 0 99 0 99
 car VER 19536 MEDIUM 0 2 -754 163 1396
+sets VER 0 3 99 99 0 99
 car HAM 24354 MEDIUM 1 2 -553 233 816
+sets HAM 3 3 99 99 0 99
 car RUS 22535 MEDIUM 2 2 -487 192 976
+sets RUS 3 3 99 99 0 99
 car LEC 4419 SOFT 17 1 -780 253 1167
+sets LEC 3 3 0 99 0 99
 car SAI 23993 MEDIUM 2 2 -656 358 892
+sets SAI 3 3 99 99 0 99
 car GAS 30849 MEDIUM 3 2 -230 170 624
+sets GAS 3 3 99 99 0 99
 car OCO 31712 MEDIUM 4 2 -49 168 570
+sets OCO 3 3 99 99 0 99
 car PIA 11069 SOFT 20 1 -455 237 1067
+sets PIA 2 3 0 99 0 99
 car ALO 26340 SOFT 17 1 -178 284 746
+sets ALO 3 3 1 99 1 99
 car PER 34059 SOFT 7 1 -415 287 522
+sets PER 3 3 0 99 0 99
 car BOT 39415 SOFT 9 1 164 238 399
+sets BOT 3 3 0 99 0 99
 car HUL 37019 MEDIUM 5 2 321 187 436
+sets HUL 0 3 0 99 0 99
 car STR 47363 MEDIUM 1 2 397 181 682
+sets STR 3 3 99 99 1 99
 car ZHO 41088 MEDIUM 8 2 -3 261 365
+sets ZHO 3 3 99 99 0 99
 car MAG 44945 MEDIUM 7 2 653 201 333
+sets MAG 0 0 99 99 0 99
 car TSU 48311 MEDIUM 8 2 702 223 305
+sets TSU 0 3 99 99 0 99
 car RIC 52493 MEDIUM 1 2 408 198 279
+sets RIC 0 3 99 99 0 99
 car SAR 54964 MEDIUM 3 2 595 254 255
+sets SAR 3 3 0 99 0 99
 car ALB 36770 MEDIUM 17 1 768 258 477
+sets ALB 0 0 0 99 0 99

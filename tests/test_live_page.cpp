@@ -149,9 +149,11 @@ void tells_the_state() {
                numbers(worn, "wear_cases_ms", at) == cases;
     }
     expect(same, "the wear of each compound: as asked for, as expected, and in %zu other cases", now.wear_cases.size());
-    expect(state.find("\"code\":\"NOR\",\"out\":false,\"raced\":{\"place\":2,\"stops\":[[23,\"MEDIUM\"],[47,\"SOFT\"]]}") !=
-               std::string::npos,
-           "what it did in the end");
+    expect(state.find("\"code\":\"NOR\",\"out\":false,"
+                      "\"raced\":{\"place\":2,\"stops\":[[23,\"MEDIUM\",0],[47,\"SOFT\",3]]}") != std::string::npos,
+           "what it did in the end, the second time on tyres that had done 3 laps");
+    expect(state.find("\"sets\":[[3,3],[0],[0]]", state.find("\"code\":\"NOR\"")) < state.find("\"code\":\"VER\""),
+           "the best two sets of softs, mediums and hards that it has left");
 }
 
 void runs_the_engines() {
@@ -269,11 +271,11 @@ void judges_a_stop() {
                                        "&goal=" + f1::to_string(goal) + words).body;
         const f1::Judgement j = f1::judge(now, now.car(code), compound, goal, stop);
         std::string plan;
-        for (const f1::Stop& x : j.best_plan.stops) {
-            if (x.lap != f1::kNoStop) {
-                plan += (plan.empty() ? "[" : ",[") + std::to_string(x.lap) + ",\"" +
-                        f1::to_string(static_cast<f1::Compound>(x.compound)) + "\"]";
-            }
+        const auto laps_done = now.laps_done(now.car(code), j.best_plan);
+        for (std::size_t k = 0; k < f1::kMaxStops && j.best_plan.stops[k].lap != f1::kNoStop; ++k) {
+            plan += (plan.empty() ? "[" : ",[") + std::to_string(j.best_plan.stops[k].lap) + ",\"" +
+                    f1::to_string(static_cast<f1::Compound>(j.best_plan.stops[k].compound)) + "\"," +
+                    std::to_string(laps_done[k]) + "]";
         }
         char expected[200];
         std::snprintf(expected, sizeof expected, "{\"plan\":[%s],\"best\":%.6g,\"same_lap\":%.6g,\"stop\":%.6g}", plan.c_str(),
@@ -284,6 +286,8 @@ void judges_a_stop() {
            "a stop of Norris on lap 40 for mediums, if the tyres wear as in the third case");
     expect(as_told("NOR", f1::kPlace, f1::kHard, {19, f1::kHard}, "&stop=19&tyres=HARD"), "or one for hards, against hards only");
     expect(as_told("VER", f1::kWin, f1::kBestTyres, {}, "&stop=0"), "or no stop at all");
+    expect(as_told("ALO", f1::kTopTen, f1::kHard, {40, f1::kHard}, "&stop=40&tyres=HARD"),
+           "or for hards, of which Alonso has only a used set");
 }
 
 void refuses_the_rest() {

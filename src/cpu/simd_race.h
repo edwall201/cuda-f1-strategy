@@ -59,7 +59,8 @@ struct Job {
     int32_t pass[256];  // pass_ms * kKeyUnit
     int32_t pit_delay[256];  // pit_delay_ms * kKeyUnit
     alignas(64) int32_t tyre_wear[kTable];  // by compound
-    alignas(64) int32_t tyre_offset[kTable];
+    int32_t fresh_offset[8 * kMaxCars];  // car * 8 | compound * 2 | whether the best set is gone: tyre_offset_ms + used_ms
+    alignas(64) int32_t early_compound[kMaxLaps + 1][2][kTable];  // by car: sc_compound
     alignas(64) int32_t hash_factor[kTable];  // by car
 };
 
@@ -421,18 +422,21 @@ F1_SIMD_INLINE void special_place(const Job& job, const Draws& d, const Lap& lap
         // New tyres.
         const I plan = V::select(is_focus, f.plan, V::lookup(d.plan, car));
         const I done = V::and_(record, V::set1(3));
+        const I old = V::and_(V::template srl<2>(record), V::set1(3));
         I fresh = V::and_(V::srlv(plan, V::sub(V::set1(30), V::add(done, done))), V::set1(3));
         if (lap.phase == kSafetyCar) {
-            const I old = V::and_(V::template srl<2>(record), V::set1(3));
-            const I best = V::set1(race.sc_compound[lap.number][0]);
-            const I second_best = V::set1(race.sc_compound[lap.number][1]);
+            const I best = V::lookup(job.early_compound[lap.number][0], car);
+            const I second_best = V::lookup(job.early_compound[lap.number][1], car);
             fresh = V::select(planned, fresh, V::select(V::eq(best, old), second_best, best));
         }
+        // The best set that is left, unless the old tyres were that one: the same compound, and fitted since the start.
+        const M is_gone = V::and_m(V::eq(fresh, old), V::lt(V::set1(race.lap + kFitBias), fitted_of<V>(record)));
+        const I set = V::add(V::add(V::template sll<3>(car), V::add(fresh, fresh)), V::select(is_gone, V::set1(1), V::set1(0)));
         I following = V::srlv(plan, V::select(V::eq(done, V::set1(0)), V::set1(14), V::set1(7)));
         following = V::select(V::lt(done, V::set1(2)), V::and_(following, V::set1(127)), V::set1(kNoStop));
         const I wear = V::lookup(job.tyre_wear, fresh);
         const I worn_off = V::mul16(wear, V::set1(f.green + (lap.phase == kGreen)));
-        const I pace = V::sub(V::add(V::lookup(d.pace, car), V::lookup(job.tyre_offset, fresh)), worn_off);
+        const I pace = V::sub(V::add(V::lookup(d.pace, car), V::gather(job.fresh_offset, set)), worn_off);
         placed_state = V::select(
             stops, V::or_(V::or_(V::template sll<25>(following), V::template sll<8>(pace)), wear), placed_state);
         const I fitted = V::set1((lap.number + kFitBias) << 4);

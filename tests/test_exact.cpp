@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -259,6 +260,34 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+        }
+
+        // Most engines keep the pace of a car in 17 bits, together with what its tyres cost. They must refuse a car that is
+        // too slow for that, also when only its second best set makes it so, and be right about the slowest that they take.
+        std::printf("The slowest car that an engine takes\n");
+        q = {};
+        q.race = busy_race(20, 30, 50);
+        q.plans = {{{{33, f1::kHard}, {38, f1::kHard}}}};
+        q.races = 1000;
+        q.race.tyre_wear_ms[f1::kHard] = 0;
+        f1::Car& slow = q.race.cars[q.focus];
+        slow.pace_sd_ms = 0;
+        slow.used_ms[f1::kHard][0] = 100;
+        slow.used_ms[f1::kHard][1] = 4000;
+        for (const f1::Engine* e : tested) {
+            slow.pace_ms = 0;
+            for (int step = 1 << 16; step > 0; step /= 2) {
+                f1::Query slower = q;
+                slower.race.cars[q.focus].pace_ms += step;
+                slower.races = 1;
+                try {
+                    e->run(slower);
+                    slow.pace_ms += step;
+                } catch (const std::invalid_argument&) {
+                }
+            }
+            const std::string difference = first_difference(f1::run_cpu_omp(q), e->run(q));
+            expect(difference.empty(), "%s, %d ms per lap slower %s", e->name.c_str(), slow.pace_ms, difference.c_str());
         }
     } catch (const std::exception& e) {
         expect(false, "%s", e.what());

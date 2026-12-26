@@ -63,9 +63,6 @@ void check(const Race& race) {
     // too large, but never one that would take it beyond the following distance.
     require(race.wake_ms * race.wake_cost <= 256 * race.follow_gap_ms[kGreen],
             "the wake must not cost more than the following distance");
-    for (const auto& best : race.sc_compound) {
-        require(best[0] >= 0 && best[0] < kCompounds && best[1] >= 0 && best[1] < kCompounds, "unknown sc_compound");
-    }
     require(race.sc_catch_ms >= 0 && race.sc_catch_ms < 1 << 16, "sc_catch_ms must be in [0, 65536)");
     require(race.neutral_phase >= 0 && race.neutral_phase < kPhases && race.neutral_laps >= 0, "phase out of range");
     require(*std::min_element(std::begin(race.neutral_left), std::end(race.neutral_left)) >= 0,
@@ -101,13 +98,23 @@ void check(const Race& race) {
             continue;
         }
         require(car.gap_ms >= 0, "gaps must not be negative");
+        for (const auto& best : car.sc_compound) {
+            require(best[0] >= 0 && best[0] < kCompounds && best[1] >= 0 && best[1] < kCompounds, "unknown sc_compound");
+        }
+        int worst_used = 0;
+        for (const auto& sets : car.used_ms) {
+            require(sets[0] >= 0 && sets[1] >= sets[0] && sets[1] < 4096,
+                    "used tyres must cost from 0 to 4095 ms per lap, the best set the least");
+            worst_used = std::max(worst_used, sets[1]);
+        }
         // An age of 127 laps stands for never in sc_age.
         require(car.compound >= 0 && car.compound < kCompounds && car.age >= 0 && car.age + to_go < 127,
                 "tyres out of range");
         require(car.pace_sd_ms >= 0 && car.pace_sd_ms < 4096, "pace_sd_ms must be in [0, 4096)");
         const long long fastest = kTimeOrigin + static_cast<long long>(to_go) * (fastest_noise + fastest_pace(race, car));
         const long long slowest = kTimeOrigin + car.gap_ms + worst_queue + most_stops * static_cast<long long>(worst_stop) +
-                                  static_cast<long long>(to_go) * (slowest_noise + slowest_pace(race, car) + worst_offset) +
+                                  static_cast<long long>(to_go) *
+                                      (slowest_noise + slowest_pace(race, car) + worst_offset + worst_used) +
                                   static_cast<long long>(worst_wear) * to_go * (2 * car.age + to_go) / 2;
         require(fastest >= 0, "a car could gain too much time: call normalize_pace()");
         require(slowest < kOutTime, "a car could lose too much time");

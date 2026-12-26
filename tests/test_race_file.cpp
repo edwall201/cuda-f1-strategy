@@ -33,6 +33,7 @@ cover 4000 8
 spans 500 200 300
 per_retirement 40 20
 stop_cost 25000
+used_tyres 127
 
 lap 10
 phase green 0
@@ -43,6 +44,7 @@ wear_cases SOFT 90 100 130
 wear_cases HARD 30 50 40
 car NOR 1500 SOFT 10 1 -200 90 1300
 car VER 0 MEDIUM 4 2 -100 80
+sets NOR 1 3 0 5 21 99
 car SAR out
 
 lap 11
@@ -55,7 +57,7 @@ tyre HARD 400 40 40
 car NOR 1600 S 11 1 -200 90
 car VER 0 M 5 2 -100 80
 stops VER 20 HARD 30 SOFT
-raced NOR 2 23 MEDIUM 37 S
+raced NOR 2 23 MEDIUM 37 S:4
 raced VER out
 raced SAR 3 5 UNKNOWN
 )";
@@ -94,6 +96,11 @@ void test_values() {
                race.cars[0].pace_sd_ms == 90 && race.cars[1].pace_ms - race.cars[0].pace_ms == 100 && race.cars[2].out,
            "gap, tyres and pace of the cars");
     expect(!s.two_compounds[0] && s.two_compounds[1], "who has used two compounds");
+    const int used[f1::kCompounds][2] = {{50, 149}, {0, 149}, {397, 397}};
+    expect(std::equal(&used[0][0], &used[0][0] + 6, &race.cars[0].used_ms[0][0]),
+           "the sets that a car has left: 127 / 256 of the wear for each lap, up to 20 of them");
+    expect(std::all_of(&race.cars[1].used_ms[0][0], &race.cars[1].used_ms[0][0] + 6, [](int ms) { return ms == 0; }),
+           "without such a line, they are all new");
     expect(race.cars[0].retire_span == 1300 && race.cars[1].retire_span == 500,
            "the chance to retire: its own if the line has one, otherwise that of the spans");
     expect(race.tyre_offset_ms[f1::kHard] == 400 && race.tyre_wear_ms[f1::kMedium] == 60 && race.tyre_life[f1::kSoft] == 20,
@@ -139,12 +146,72 @@ void test_later_lap() {
     expect(first.race.cars[0].plan_end[0] == 0, "the planner makes up for the others");
 }
 
+void test_sets() {
+    std::printf("Plans for the tyres that are left\n");
+    f1::Snapshot s = read(kFile).after_lap.at(10);
+    const auto next = [&](const char* laps) {
+        std::string text = with("sets NOR 1 3 0 5 21 99", std::string("sets NOR ") + laps);
+        return f1::next_compound(read(text).after_lap.at(10), 0);
+    };
+    const int best = next("0 0 0 0 0 0");
+    const int other = next(best == f1::kMedium ? "0 0 12 12 0 0" : "0 0 0 0 12 12");
+    expect(best != other, "%s if all are new, and %s if those have done 12 laps",
+           f1::to_string(static_cast<f1::Compound>(best)), f1::to_string(static_cast<f1::Compound>(other)));
+
+    const std::array<int, f1::kMaxStops> other_tyres = {1, 0, 1}, same_tyres = {1, 3, 21};
+    expect(s.laps_done(0, {{{15, f1::kSoft}, {25, f1::kMedium}, {30, f1::kSoft}}}) == other_tyres &&
+               s.laps_done(0, {{{15, f1::kSoft}, {20, f1::kSoft}, {30, f1::kHard}}}) == same_tyres,
+           "a stop brings the best set, but the next best one if the last stop was for the same compound");
+
+    // Hards that have done 20 laps cost as much as if there were none.
+    const auto plans_hards = [&](const char* laps) {
+        const f1::Race race = read(with("sets NOR 1 3 0 5 21 99", std::string("sets NOR ") + laps)).after_lap.at(10).race;
+        int stops = 0;
+        for (const f1::Plan& plan : race.cars[0].plans) {
+            for (const f1::Stop& stop : plan.stops) {
+                stops += stop.lap != f1::kNoStop && stop.compound == f1::kHard;
+            }
+        }
+        return stops + (race.cars[0].sc_compound[12][0] == f1::kHard);
+    };
+    expect(plans_hards("20 20 20 20 20 20") > 1 && plans_hards("20 20 20 20 99 99") == 0,
+           "a car without hards does not plan for them, nor take them behind a safety car");
+
+    const f1::Car& car = s.race.cars[0];
+    const f1::Car& all_new = s.race.cars[1];
+    expect(car.sc_compound[15][0] == f1::kMedium && all_new.sc_compound[15][0] == f1::kHard, "also behind a safety car");
+    for (int& wear : s.race.tyre_wear_ms) {
+        wear /= 2;
+    }
+    f1::prepare(s);
+    expect(car.used_ms[f1::kSoft][1] == 74 && car.used_ms[f1::kHard][0] == 198, "what they cost goes with the wear");
+    s.used_tyres = 256;
+    std::fill(std::begin(s.race.tyre_wear_ms), std::end(s.race.tyre_wear_ms), 255);
+    f1::prepare(s);
+    expect(car.used_ms[f1::kSoft][1] == 765 && car.used_ms[f1::kHard][0] == 4095, "but not beyond what the engines take");
+
+    // The tyres for a stop that a safety car brings forward, after lap 15, by those on the car and the compounds used so far.
+    const auto early = [](const char* tyres, const char* laps) {
+        std::string text = with("car NOR 1500 SOFT 10 1", std::string("car NOR 1500 ") + tyres);
+        text.replace(text.find("sets NOR 1 3 0 5 21 99"), 22, std::string("sets NOR ") + laps);
+        const f1::Car now = read(text).after_lap.at(10).race.cars[0];
+        return std::string() + "SMH"[now.sc_compound[15][0]] + "SMH"[now.sc_compound[15][1]];
+    };
+    const std::string now[] = {early("MEDIUM 10 2", "99 99 0 0 5 5"), early("MEDIUM 10 2", "99 99 0 0 99 99"),
+                               early("SOFT 10 1", "99 99 0 0 99 99"), early("MEDIUM 10 1", "99 99 0 0 99 99"),
+                               early("MEDIUM 10 2", "99 99 99 99 99 99")};
+    expect(now[0] == "MH" && now[1] == "MM" && now[2] == "MM" && now[3][0] == 'M' && now[3][1] != 'M' && now[4][0] != now[4][1],
+           "with sets of one compound only, a safety car brings the same tyres again, unless the car must still change: %s %s %s "
+           "%s %s", now[0].c_str(), now[1].c_str(), now[2].c_str(), now[3].c_str(), now[4].c_str());
+}
+
 void test_what_happened() {
     std::printf("What happened in the race\n");
     const auto raced = read(kFile).raced;
     expect(raced.size() == 3 && raced[0].code == "NOR" && raced[0].place == 2 && raced[0].stops.size() == 2 &&
-               raced[0].stops[1].lap == 37 && raced[0].stops[1].compound == f1::kSoft,
-           "the place and the stops");
+               raced[0].stops[1].lap == 37 && raced[0].stops[1].compound == f1::kSoft &&
+               raced[0].laps_done == std::vector<int>{0, 4},
+           "the place, the stops, and what the tyres had done before");
     expect(raced.size() == 3 && raced[1].place == 0 && raced[1].stops.empty() && raced[2].stops.size() == 1 &&
                raced[2].stops[0].compound == -1,
            "a car that did not finish, and tyres that nobody knows");
@@ -159,22 +226,29 @@ void test_what_happened() {
 
 void test_mistakes() {
     std::printf("Mistakes\n");
-    expect(error_of(with("30 SOFT", "30")) == "test:42: the line ends too early", "a stop without tyres");
-    expect(error_of(with("30 SOFT", "30 WET")) == "test:42: expected up to three times a lap and a compound",
+    expect(error_of(with("30 SOFT", "30")) == "test:44: the line ends too early", "a stop without tyres");
+    expect(error_of(with("30 SOFT", "30 WET")) == "test:44: expected up to three times a lap and a compound",
            "a stop for tyres that the simulator does not have");
-    expect(error_of(with("tyre SOFT 0", "tyre SOFTER 0")) == "test:24: unknown compound SOFTER", "an unknown compound");
-    expect(error_of(with("car NOR 1500", "car NOR fast")) == "test:29: not a number: fast", "a word for a number");
+    expect(error_of(with("37 S:4", "37 S:")) == "test:45: not a number: ", "or for used ones without their laps");
+    expect(error_of(with("tyre SOFT 0", "tyre SOFTER 0")) == "test:25: unknown compound SOFTER", "an unknown compound");
+    expect(error_of(with("car NOR 1500", "car NOR fast")) == "test:30: not a number: fast", "a word for a number");
     for (const char* wear : {"30 50", "30 50 40 60", "30 50 -1", "30 50 256"}) {
-        expect(error_of(with("30 50 40", wear)) == "test:28: expected as many numbers for each compound, from 0 to 255",
+        expect(error_of(with("30 50 40", wear)) == "test:29: expected as many numbers for each compound, from 0 to 255",
                "wear cases %s", wear);
     }
+    expect(error_of(with("0 5 21 99", "0 5 21")) == "test:32: the line ends too early", "a set that is missing");
+    expect(error_of(with("0 5 21 99", "5 0 21 99")) ==
+               "test:32: expected the laps of the two best sets of each compound, the best one first",
+           "sets in the wrong order");
+    expect(error_of(with("sets NOR", "sets SAR")) == "test:32: no car SAR above this line", "sets of a car that comes later");
+    expect(error_of(with("used_tyres 127", "used_tyres 257")) == "test:21: expected a number from 0 to 256", "worse than wear");
     expect(error_of(with("spans 500 200 300", "spans 500 200")) == "test:18: the line ends too early", "a missing number");
     expect(error_of(with("sc_catch", "sc_cach")) == "test:16: unknown item, or one that belongs after a lap: sc_cach",
            "an unknown item");
     expect(error_of(with("1:1000", "1:40000")) == "test:6: value out of range in a table", "a value that is too large");
     expect(!error_of(with("car VER 0", "car VER -5")).empty(), "a race that breaks the limits of the rules");
     expect(error_of(with("laps 40", "laps 800")) == "test:5: a race has 1 to 80 laps", "a race that is too long");
-    expect(error_of(with("lap 11", "lap 40")) == "test:33: the race has 40 laps", "a lap after which nothing is left");
+    expect(error_of(with("lap 11", "lap 40")) == "test:35: the race has 40 laps", "a lap after which nothing is left");
 }
 
 void test_last_laps() {
@@ -219,5 +293,6 @@ void test_candidates() {
 }  // namespace
 
 int main() {
-    return testing::run_all(test_values, test_tables, test_later_lap, test_what_happened, test_mistakes, test_last_laps, test_candidates);
+    return testing::run_all(test_values, test_tables, test_later_lap, test_sets, test_what_happened, test_mistakes,
+                            test_last_laps, test_candidates);
 }

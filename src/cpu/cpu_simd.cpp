@@ -80,6 +80,14 @@ Result run(const Query& q, const Vectors& vectors) {
         job.start[1 + c] = (car.out ? kOutTime + race.laps - race.lap : kTimeOrigin + car.gap_ms) * kKeyUnit + c;
         job.record[c] = (race.lap - car.age + kFitBias) << 4 | car.compound << 2;
         job.hash_factor[c] = static_cast<int32_t>(0x9E3779B1u * static_cast<uint32_t>(2 * c + 1));
+        for (int set = 0; set < 2 * kCompounds; ++set) {
+            job.fresh_offset[8 * c + set] = race.tyre_offset_ms[set / 2] + car.used_ms[set / 2][set % 2];
+        }
+        for (int lap = race.lap; lap <= race.laps; ++lap) {
+            for (int k = 0; k < 2; ++k) {
+                job.early_compound[lap][k][c] = car.sc_compound[lap][k];
+            }
+        }
     }
     std::sort(job.start, job.start + 1 + race.num_cars);
     for (int i = 0; i < 256; ++i) {
@@ -89,7 +97,6 @@ Result run(const Query& q, const Vectors& vectors) {
     }
     for (int k = 0; k < kCompounds; ++k) {
         job.tyre_wear[k] = race.tyre_wear_ms[k];
-        job.tyre_offset[k] = race.tyre_offset_ms[k];
     }
 
     Result result;

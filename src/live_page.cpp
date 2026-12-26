@@ -75,6 +75,7 @@ public:
         return *this;
     }
     Json& value(const char* s) { return value(std::string(s)); }
+    Json& null() { return raw("null"); }
     Json& value(bool b) { return raw(b ? "true" : "false"); }
     Json& value(int v) { return raw(std::to_string(v)); }
     Json& value(long long v) { return raw(std::to_string(v)); }
@@ -308,7 +309,7 @@ struct LivePage::Impl {
             for (const Raced& raced : file.raced) {
                 if (raced.code == code) {
                     json.key("raced").open('{').field("place", raced.place).key("stops");
-                    stops(json, raced.stops);
+                    stops(json, raced.stops, raced.laps_done);
                     json.close('}');
                 }
             }
@@ -323,22 +324,32 @@ struct LivePage::Impl {
                 }
                 json.field("gap_ms", car.gap_ms).field("compound", to_string(static_cast<Compound>(car.compound)));
                 json.field("age", car.age).field("pace_ms", car.pace_ms - fastest);
-                json.field("chance", chance / 256.0).key("stops");
-                stops(json, car.plans[likely].stops);
+                json.key("sets").open('[');  // the laps that the best two sets of each compound have done
+                for (const auto& compound : s.now.sets[static_cast<std::size_t>(c)]) {
+                    json.open('[');
+                    for (const int laps : compound) {
+                        if (laps != kNoSet) {
+                            json.value(laps);
+                        }
+                    }
+                    json.close(']');
+                }
+                json.close(']').field("chance", chance / 256.0).key("stops");
+                stops(json, car.plans[likely].stops, s.now.laps_done(c, car.plans[likely]));
             }
             json.close('}');
         }
         return json.close(']').close('}').text();
     }
 
-    template <typename Stops>
-    static void stops(Json& json, const Stops& list) {
+    // For each stop the lap, the tyres and how many laps they have done before; null: as far as is known, there are none left.
+    template <typename Stops, typename Laps>
+    static void stops(Json& json, const Stops& list, const Laps& laps_done) {
         json.open('[');
-        for (const Stop& stop : list) {
-            if (stop.lap != kNoStop) {
-                json.open('[').value(stop.lap);
-                json.value(stop.compound < 0 ? "UNKNOWN" : to_string(static_cast<Compound>(stop.compound))).close(']');
-            }
+        for (std::size_t k = 0; k < std::size(list) && list[k].lap != kNoStop; ++k) {
+            json.open('[').value(list[k].lap);
+            json.value(list[k].compound < 0 ? "UNKNOWN" : to_string(static_cast<Compound>(list[k].compound)));
+            (laps_done[k] == kNoSet ? json.null() : json.value(laps_done[k])).close(']');
         }
         json.close(']');
     }
@@ -380,7 +391,9 @@ struct LivePage::Impl {
             known = s.plans.emplace(asked, choose_plans(s.now, car, compound, goal)).first;
         }
         if (known->second.plans.empty()) {
-            throw BadRequest(compound == kBestTyres ? "no legal plan is left" : "no legal plan is left with these tyres");
+            throw BadRequest(compound == kBestTyres         ? "no legal plan is left"
+                             : s.now.has_set(car, compound) ? "no legal plan is left with these tyres"
+                                                            : "no such tyres are left");
         }
         return known->second;
     }
@@ -422,7 +435,7 @@ struct LivePage::Impl {
         const Judgement j = f1::judge(s.now, car, compound_of(request), goal, stop);
         Json json;
         json.open('{').key("plan");
-        stops(json, j.best_plan.stops);
+        stops(json, j.best_plan.stops, s.now.laps_done(car, j.best_plan));
         return json.field("best", j.best).field("same_lap", j.same_lap).field("stop", j.stop).close('}').text();
     }
 
@@ -448,7 +461,7 @@ struct LivePage::Impl {
         for (std::size_t k = 0; k < q.plans.size(); ++k) {
             const Tally& t = result.plans[k];
             json.open('{').key("stops");
-            stops(json, q.plans[k].stops);
+            stops(json, q.plans[k].stops, s.now.laps_done(q.focus, q.plans[k]));
             json.key("finish").open('[');
             for (int p = 0; p < q.race.num_cars; ++p) {
                 json.value(t.finish[p]);
