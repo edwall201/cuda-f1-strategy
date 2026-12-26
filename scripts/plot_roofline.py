@@ -26,7 +26,7 @@ LABELS = {
 }
 SURFACE = {"light": "#ffffff", "dark": "#0d1117"}
 WIDTH, HEIGHT, LEFT, RIGHT, TOP, BOTTOM = 760, 420, 34, 572, 72, 372
-X_FROM, X_TO, Y_FROM, Y_TO = 0.3, 1000, 0.1, 10
+X_FROM, X_TO, Y_FROM, Y_TO = 0.3, 3000, 0.1, 10
 NO_DRAM = {"gpu_v4": 630, "gpu_v5": 718}  # these use next to none, and stand to the right of the axis
 GAP = 14  # between the axis and the place for these
 

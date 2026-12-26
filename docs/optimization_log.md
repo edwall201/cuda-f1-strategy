@@ -22,18 +22,18 @@ listed too.
 
 | Version | M races/s | ms to 0.1 pp | What it changes |
 |---|---:|---:|---|
-| `cpu_ref` | 0.070 | 173,837 | the rules as written, one thread |
-| `cpu_omp` | 0.30 | 41,292 | the reference on 8 threads |
-| `cpu_avx2` | 5.2 | 2,357 | the design of v6 on 8 threads, vectors of 8 plans |
-| `cpu_avx512` | 9.2 | 1,324 | the same with 16 plans |
-| `gpu_v0` | 1.6 | 7,521 | the reference line by line, one thread per race |
-| `gpu_v1` | 5.8 | 2,088 | a car in 16 bytes, one pass per lap |
-| `gpu_v2` | 11.8 | 1,031 | the running order in registers |
-| `gpu_v3` | 20.0 | 609 | tables in shared memory |
-| `gpu_warp` | 4.6 | 2,643 | comparison: a warp runs one race, its lanes the cars |
-| `gpu_v4` | 67.2 | 182 | a warp runs one race, its lanes the plans |
-| `gpu_v5` | 82.3 | 148 | less arithmetic, less shared memory |
-| `gpu_v6` | 122.1 | 100 | the laps before a stop only once |
+| `cpu_ref` | 0.072 | 165,770 | the rules as written, one thread |
+| `cpu_omp` | 0.29 | 40,887 | the reference on 8 threads |
+| `cpu_avx2` | 5.2 | 2,319 | the design of v6 on 8 threads, vectors of 8 plans |
+| `cpu_avx512` | 9.2 | 1,300 | the same with 16 plans |
+| `gpu_v0` | 1.8 | 6,743 | the reference line by line, one thread per race |
+| `gpu_v1` | 6.5 | 1,841 | a car in 16 bytes, one pass per lap |
+| `gpu_v2` | 11.5 | 1,047 | the running order in registers |
+| `gpu_v3` | 20.2 | 595 | tables in shared memory |
+| `gpu_warp` | 4.6 | 2,610 | comparison: a warp runs one race, its lanes the cars |
+| `gpu_v4` | 66.5 | 181 | a warp runs one race, its lanes the plans |
+| `gpu_v5` | 84.3 | 142 | less arithmetic, less shared memory |
+| `gpu_v6` | 121.9 | 99 | the laps before a stop only once |
 
 `cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
 design of v6 and uses the whole CPU. Against that, v6 is 13.2 times as fast in these runs, and 11.4 times when each of them
@@ -90,7 +90,7 @@ another entry.
 
 **Result:** 7.8 M races/s, a tenth of v5 in the same run. 26.6 lanes are active and the issue rate is 70%, so the usual
 numbers look good. But it takes 404 warp instructions per race and lap where v5 takes 36.8: talking between lanes costs
-more than the work that they share out. With the rules of today it is 664 against 38.0. The time that a car loses in dirty air
+more than the work that they share out. With the rules of today it is 674 against 36.7. The time that a car loses in dirty air
 depends on where the queue ahead of it ends, so the maximum has to be repeated until nothing changes.
 
 ## v4: a warp runs one race, its lanes are plans
@@ -206,25 +206,25 @@ versions use:
 
 | Version | Instructions per race | Instructions | Loads and stores | L2 | DRAM |
 |---|---:|---:|---:|---:|---:|
-| `gpu_v0` | 150,067 | 4% | 18% | 25% | **68%** |
-| `gpu_v1` | 104,709 | 10% | 22% | 26% | **62%** |
-| `gpu_v2` | 67,650 | 13% | 9% | 7% | 7% |
-| `gpu_v3` | 67,606 | 22% | 22% | 12% | 12% |
-| `gpu_v4` | 56,974 | **63%** | 24% | 1% | 0% |
-| `gpu_v5` | 46,515 | **63%** | 28% | 4% | 0% |
-| `gpu_v6` | 27,090 | **54%** | 36% | 7% | 5% |
-| `gpu_warp` | 897,301 | **68%** | 60% | 2% | 2% |
-| The limit | | 6.08e12/s | every cycle | 1,319 GB/s | 384 GB/s |
+| `gpu_v0` | 149,075 | 4% | 20% | 27% | **73%** |
+| `gpu_v1` | 103,334 | 11% | 22% | 24% | **55%** |
+| `gpu_v2` | 68,172 | 13% | 9% | 7% | 8% |
+| `gpu_v3` | 65,324 | 21% | 22% | 12% | 12% |
+| `gpu_v4` | 57,134 | **61%** | 24% | 1% | 0% |
+| `gpu_v5` | 44,020 | **60%** | 29% | 4% | 1% |
+| `gpu_v6` | 27,187 | **53%** | 36% | 7% | 5% |
+| `gpu_warp` | 905,901 | **67%** | 60% | 1% | 2% |
+| The limit | | 6.21e12/s | every cycle | 1,346 GB/s | 383 GB/s |
 
 - **v0 and v1** wait for the DRAM.
-- **v2** is far from every limit. For each warp that issues an instruction, 8.6 wait for a table in constant memory, and then
+- **v2** is far from every limit. For each warp that issues an instruction, 9.7 wait for a table in constant memory, and then
   only 15 of 32 lanes take part. v3 takes care of the first, v4 of the second.
-- **v5** stands no higher than v4. It is faster because a race takes 18% fewer instructions, and that is what a roofline does
+- **v5** stands no higher than v4. It is faster because a race takes 23% fewer instructions, and that is what a roofline does
   not show. `gpu_warp` is the extreme case: the highest dot of all, and slower than v1.
-- **v6** even stands lower, because fewer lanes take part in an instruction: 22.8 of 32, 25.0 in v5. But a race takes another
-  42% fewer of them. The 5% of the DRAM are mostly local memory that the L2 cache writes back. Only 18 of the 270 MB for
+- **v6** even stands lower, because fewer lanes take part in an instruction: 22.8 of 32, 24.5 in v5. But a race takes another
+  38% fewer of them. The 5% of the DRAM are mostly local memory that the L2 cache writes back. Only 18 of the 270 MB for
   32,768 races are saved races.
-- **Above v5** 37% are left, but they are not simply there to be had. v5 issues an instruction in 65% of the cycles, for 25
+- **Above v5** 40% are left, but they are not simply there to be had. v5 issues an instruction in 64% of the cycles, for 24.5
   of 32 lanes. That is half of the slots, but at a higher clock than the loop has: to stay within 85 W, the GPU runs the adds
   and multiply-adds at about 1,200 MHz, and v5 at 1,470-1,515 MHz.
 

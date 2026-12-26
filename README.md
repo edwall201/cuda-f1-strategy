@@ -39,7 +39,7 @@ mediums, and once more on lap 47. Norris stopped on laps 23, for mediums, and 47
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/speed_dark.svg">
-  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.30, cpu_avx2 5.2, cpu_avx512 9.2, gpu_v0 1.6, gpu_v1 5.8, gpu_v2 11.8, gpu_v3 20.0, gpu_v4 67.2, gpu_v5 82.3, gpu_v6 122.1.">
+  <img src="docs/speed_light.svg" width="760" alt="Million races per second: cpu_omp 0.29, cpu_avx2 5.2, cpu_avx512 9.2, gpu_v0 1.8, gpu_v1 6.5, gpu_v2 11.5, gpu_v3 20.2, gpu_v4 66.5, gpu_v5 84.3, gpu_v6 121.9.">
 </picture>
 
 A race is one simulation of 20 cars over 49 laps under one plan. All engines simulate exactly the same races. They took
@@ -52,7 +52,7 @@ turns in 3 processes with 15 rounds each ([`results/speed.csv`](results/speed.cs
   different plans. They meet the same safety cars and retirements at the same time, so they rarely need different branches,
   and they share the random numbers.
 - **The obvious mapping loses.** `gpu_warp`, with one lane per car, keeps more lanes busy and issues more instructions per
-  cycle than v5. It is still 18 times slower, because it needs 17 times as many instructions.
+  cycle than v5. It is still 18 times slower, because it needs 18 times as many instructions.
 - **From v5 on, the power limit of the laptop decides.** Filling idle cycles brings nothing there, only less work does.
 - **v6 leaves work out.** Until the car stops, a race goes the same way under every plan that stops later. So v6 simulates
   those laps only once: it saves the race where the plans part, and goes on from there. Every race still ends as in the
@@ -68,12 +68,13 @@ turns in 3 processes with 15 rounds each ([`results/speed.csv`](results/speed.cs
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/roofline_dark.svg">
-  <img src="docs/roofline_light.svg" width="760" alt="Roofline: instructions per second over instructions per byte of DRAM traffic. gpu_v0 and gpu_v1 stand under the slope of the DRAM, at 68% and 62% of it. The others stand under the flat part: gpu_v2 at 13%, gpu_v3 at 22%, gpu_v6 at 54%, gpu_v4 and gpu_v5 at 63%, gpu_warp at 68%.">
+  <img src="docs/roofline_light.svg" width="760" alt="Roofline: instructions per second over instructions per byte of DRAM traffic. gpu_v0 and gpu_v1 stand under the slope of the DRAM, at 73% and 55% of it. The others stand under the flat part: gpu_v2 at 13%, gpu_v3 at 21%, gpu_v6 at 53%, gpu_v5 at 60%, gpu_v4 at 61%, gpu_warp at 67%.">
 </picture>
 
-v0 and v1 use about two thirds of what the DRAM can deliver. The others hardly need it. What counts for them is how many
-instructions the GPU gets to run: 13% of the limit in v2, 63% in v4. v5 stands no higher, and v6 lower. They are faster
-because a race takes fewer instructions: 57,000 in v4, 47,000 in v5, 27,000 in v6. That is what a roofline does not show.
+v0 uses almost three quarters of what the DRAM can deliver, and v1 more than half. The others hardly need it. What counts for
+them is how many instructions the GPU gets to run: 13% of the limit in v2, 61% in v4. v5 stands no higher, and v6 lower. They
+are faster because a race takes fewer instructions: 57,000 in v4, 44,000 in v5, 27,000 in v6. That is what a roofline does not
+show.
 `gpu_warp` stands highest of all, and is slower than v1.
 
 The [optimization log](docs/optimization_log.md) has the measurements of each step, and the experiments that did not pay.
