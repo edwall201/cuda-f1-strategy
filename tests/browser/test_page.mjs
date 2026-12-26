@@ -76,10 +76,15 @@ async function makeUpTheOthers(page) {
   });
 }
 
-async function open(question, { at = address, whole = false, pairs = 256, ...options } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ...options });
+async function newPage(options) {
+  const page = await browser.newPage(options);
   page.setDefaultTimeout(PATIENCE);
-  if (at === address) {
+  return page;
+}
+
+async function open(question, { at = address, whole = false, pairs = 256, strict = at === address, ...options } = {}) {
+  const page = await newPage({ viewport: { width: 1280, height: 900 }, ...options });
+  if (strict) {
     page.on('console', message => { if (message.type() === 'error') complaints.push(message.text()); });
     page.on('pageerror', error => complaints.push(error.message));
   }
@@ -414,9 +419,8 @@ async function asksWhatIfACarHadPitted() {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await page.close();
 
-  const old = await browser.newPage();  // an address from a time when the race file had other cars
-  await old.goto(`${address}#race=2024_spain&lap=17&car=NOR&pitted=LEC-XYZ`);
-  await settled(old);
+  // An address from a time when the race file had other cars. The server refuses it once.
+  const old = await settled(await open('car=NOR&pitted=LEC-XYZ', { strict: false }));
   expect(await old.locator('#problem').isHidden() && (await text(old, '#why')).startsWith('NOR wins'), 'a car that is not in the race is forgotten', await text(old, '#why'));
   await old.close();
 }
@@ -902,7 +906,7 @@ async function getsTheSameFromEveryEngine() {
 
 async function saysWhatIsWrong() {
   console.log('When there is no answer');
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.route('**/api/state*', async route => {
     const answer = await route.fetch(), state = await answer.json();
     state.cars.find(car => car.code === 'HAM').out = true;
@@ -912,7 +916,7 @@ async function saysWhatIsWrong() {
   await page.locator('#problem').waitFor();
   expect((await text(page, '#problem')).startsWith('HAM is no longer in the race'), 'a car that is out', await text(page, '#problem'));
   await page.close();
-  const gone = await browser.newPage();
+  const gone = await newPage();
   await gone.goto(`${address}#race=2024_spain&lap=17&car=HAM&tyre=MEDIUM`);
   await gone.locator('#problem').waitFor();
   expect(await text(gone, '#problem') === 'HAM has no mediums left. Choose other tyres.', 'a car without the tyres', await text(gone, '#problem'));

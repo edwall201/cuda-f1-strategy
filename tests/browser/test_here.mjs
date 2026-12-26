@@ -64,9 +64,15 @@ const other = `http://127.0.0.1:${port}`;
 const args = software ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [];
 const browser = await (['firefox', 'webkit'].includes(name) ? playwright[name].launch() : playwright.chromium.launch({ channel: name, args }));
 const complaints = [], asked = [];  // what the browser says, and the addresses that the pages ask
-async function open(question = '') {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+
+async function newPage(options) {
+  const page = await browser.newPage(options);
   page.setDefaultTimeout(PATIENCE);
+  return page;
+}
+
+async function open(question = '') {
+  const page = await newPage({ viewport: { width: 1280, height: 900 } });
   page.on('console', message => { if (message.type() === 'error') complaints.push(message.text()); });
   page.on('pageerror', error => complaints.push(error.message));
   page.on('request', request => asked.push(request.url()));
@@ -139,7 +145,7 @@ async function doesNotWait() {
 
 async function usesTheGPU() {
   console.log('The GPU');
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.goto(`${address}gpu/`);
   const [there, used] = await page.evaluate(async software => {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -155,7 +161,7 @@ async function doesWithoutTheGPU() {
   console.log('A GPU with a fault');
   const right = (await askServer('/api/run', { ...CAR, first: 0, races: 300, engine: 'cpu_omp' })).checksum;
   for (const [folder, what] of [['wrong/', 'is not used if it gets other races than the CPU'], ['lost/', 'leaves its work to the CPU when it fails']]) {
-    const page = await browser.newPage(), said = [];
+    const page = await newPage(), said = [];
     page.on('console', message => said.push(message.text()));
     await page.goto(`${address}${folder}`);
     const run = async engine => (await page.evaluate(run => get('/api/run', run), { ...CAR, first: 0, races: 300, engine })).checksum;
@@ -165,7 +171,7 @@ async function doesWithoutTheGPU() {
     expect(!gpu || (checksums.size === 1 && reason()), `${gpu ? '' : '(there is none here) '}${what}`, `${checksums.size} different answers; ${reason()}`);
     await page.close();
   }
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.goto(`${address}closed/`);
   const { gpu, engines } = await page.evaluate(() => get('/api/setup'));
   expect(gpu === '' && engines.at(-1).name === 'cpu_wasm', 'is as good as none if it cannot be opened', `${gpu} ${engines.at(-1).name}`);
@@ -177,7 +183,7 @@ async function doesWithoutTheGPU() {
 
 async function goesOnAfterAFault() {
   console.log('A CPU thread with a fault');
-  const page = await browser.newPage(), run = { ...CAR, first: 0 };
+  const page = await newPage(), run = { ...CAR, first: 0 };
   await page.goto(`${address}helper/`);
   const [fault, after] = await page.evaluate(async run => {
     const checksum = async races => (await get('/api/run', { ...run, engine: 'cpu_wasm', races })).checksum;
@@ -200,7 +206,7 @@ async function showsThePage() {
 }
 
 async function mayNotAskOthers() {
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.goto(address);
   const rule = await page.evaluate(other => new Promise(resolve => {
     addEventListener('securitypolicyviolation', event => resolve(event.effectiveDirective));
@@ -214,8 +220,7 @@ async function mayNotAskOthers() {
 }
 
 async function saysWhatIsMissing() {
-  const page = await browser.newPage();
-  page.setDefaultTimeout(PATIENCE);
+  const page = await newPage();
   await page.route('**/f1_web.wasm', route => route.fulfill({ status: 404 }));
   await page.goto(address);
   await page.waitForFunction(() => $('problem').textContent !== '');
