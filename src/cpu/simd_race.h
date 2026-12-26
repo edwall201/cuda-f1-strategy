@@ -87,6 +87,7 @@ struct Vectors {
 extern const Vectors kAvx2;
 extern const Vectors kAvx512;
 extern const Vectors kNeon;
+extern const Vectors kWasm;
 
 namespace {
 

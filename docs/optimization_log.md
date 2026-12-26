@@ -35,6 +35,9 @@ listed too.
 | `gpu_v5` | 84.3 | 142 | less arithmetic, less shared memory |
 | `gpu_v6` | 121.9 | 99 | the laps before a stop only once |
 
+In a browser, `gpu_web` has the design of v6 and reaches 65 M races/s on the same GPU, and `cpu_wasm` 2.3 on 8 threads:
+[see below](#in-the-browser-gpu_web-and-cpu_wasm).
+
 `cpu_omp` is scalar code written to be read, so the ratio to it says little about GPU against CPU. `cpu_avx512` has the
 design of v6 and uses the whole CPU. Against that, v6 is 13.2 times as fast in these runs, and 11.4 times when each of them
 starts on a cool computer (10.7 and 122 M races/s): the CPU slows down when the laptop is warm.
@@ -170,6 +173,7 @@ What did not pay:
 | All small loops unrolled | the first group spills 272 bytes per lane |
 | Races with safety cars on the same laps in one warp | not built: 3-4% at most. Two equal races per warp, which is the best case, save 16% in the first group |
 | No more laps for a race in which the car is out before the plans part | not built: 1.6% of the laps |
+| Only the cars for which the plan makes a difference, all others from a race that is stored | not built: 45% of the places in the running order differ, but in 82% of them at least one of the 32 lanes does |
 
 **Where there is less to share, there is less to gain:** 1.8x after lap 10, 1.5x after lap 17, 1.2x after lap 42, and nothing
 after lap 58, where the whole question takes 1.3 ms. And three launches cost more than one: a question with 256 races per
@@ -386,3 +390,50 @@ A register holds only 4 plans there. Two of them taken as one vector of 8 are 24
 start four vector instructions in a cycle, and 5% on the N2, which can start two. On the CPU of this log, two registers per
 vector cost AVX2 10% and AVX-512 12%, with GCC. Of four other ways to look a value up in a table, none was faster on both
 computers.
+
+## In the browser: gpu_web and cpu_wasm
+
+**Why:** the page needs a program next to it. But a browser has all that it takes to be this program: WebAssembly for the CPU,
+and WebGPU for the GPU of nearly any vendor. The planner, the choice of the tyres and the engines are the same C++ files there.
+Only the kernels had to be written again.
+
+**cpu_wasm** is the code of `cpu_avx2` with a fourth vector type: WebAssembly has vectors of 128 bits, so 4 plans at once. A
+page may only share memory with its workers if the web server sends certain headers, and GitHub Pages, for one, does not. So
+every worker has a copy of the program, and gets a question as a message of 12 kB. Whoever is done gets another part of the
+races, and the parts become smaller.
+
+**gpu_web** is v6 in WGSL, the language of WebGPU. Some things are missing there:
+
+- WGSL has no templates. JavaScript writes the unrolled loops, for 20 and for 22 cars, and the browser compiles them in 0.7 to
+  1.5 s. Until then, `cpu_wasm` does the work.
+- There is no upper half of a product. Philox needs 14 of them, built here from products of 16 bits.
+- The browser checks every index into an array, and a page cannot switch that off. It costs 5% on the RTX 3070.
+- Nothing else is drawn on the screen while a kernel runs, so none may take long. A batch goes through four of them, which
+  hand on buffers: one draws all the luck, one runs the first 16 plans and saves the races, one runs the other plans from
+  there, one counts. The luck takes a tenth of the time.
+
+**Result:** 65 M races/s on the RTX 3070, 53% of v6, and 8.9 on the GPU inside the CPU, which v6 cannot use at all. Edge on
+Windows, 48 plans, one thing changed at a time:
+
+| Change | RTX 3070 | Intel, gen 12 |
+|---|---:|---:|
+| Conditions with `&` and `\|` instead of `&&` and `\|\|`, which become branches | +6% | |
+| Groups of 8 plans instead of 16 | -17% | -12% |
+| Groups of 32 plans | -15% | -15% |
+| Workgroups of 32 threads instead of 64 | -12% | +5% |
+| Workgroups of 128 threads | -2% | -10% |
+| The state of a car in registers, next to its key, instead of the memory of the workgroup | -12% | -18% |
+| The luck of a lap in the memory of the workgroup, as in v6, which takes a barrier per lap | -10% | -16% |
+| Batches of 6 ms instead of 12 | | -18% |
+| Batches of 25 ms | | -5% |
+
+For `cpu_wasm`, two registers per vector are 3.5% slower than one, although that pays on a CPU with ARM.
+
+**Correctness:** `test_exact` and `test_random` run in the browser, too: on the RTX 3070, on the Intel GPU, and in CI on a GPU
+that Chrome makes of software. But nobody can try all the GPUs and drivers that there are. So before the page trusts a GPU, it
+has to simulate 256 races that the CPU simulates, too. If one of them ends differently, or if the GPU is lost, the CPU goes on,
+and the answers stay the same.
+
+Of 144 deliberate mistakes in the kernels, the workers and the page, the tests noticed 128. Four do not change any result, and
+12 led to better tests. And 930 questions made up by chance, about all races, got the same answers from the browser as from
+`f1_server`, word by word. The first ones did not: the list of the races had cut São Paulo after the S.

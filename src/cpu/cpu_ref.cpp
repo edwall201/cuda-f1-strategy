@@ -9,6 +9,9 @@
 #include "f1/engine.h"
 #include "f1/random.h"
 #include "f1/timer.h"
+#if defined(F1_HAS_WASM)
+#include "../browser/workers.h"
+#endif
 
 namespace f1 {
 namespace {
@@ -315,7 +318,7 @@ Outcome outcome_of(const Query& q, uint64_t race_index, const Field& finish) {
     return outcome;
 }
 
-Result run(const Query& q, int threads) {
+Result run(const Query& q, [[maybe_unused]] int threads) {
     check(q);
     const int plans = static_cast<int>(q.plans.size());
     Result result;
@@ -457,6 +460,9 @@ Result run_cpu_ref(const Query& q) {
 Result run_cpu_omp(const Query& q) {
 #if defined(_OPENMP)
     return run(q, q.cpu_threads > 0 ? q.cpu_threads : omp_get_max_threads());
+#elif defined(F1_HAS_WASM)
+    check(q);
+    return run_on_workers("cpu_omp", q, run_cpu_ref);
 #else
     return run(q, 1);
 #endif

@@ -70,6 +70,12 @@ bool cpu_has_avx512();
 #if defined(F1_HAS_NEON)
 Result run_cpu_neon(const Query& query);
 #endif
+#if defined(F1_HAS_WASM)
+Result run_cpu_wasm(const Query& query);
+Result run_gpu_web(const Query& query);
+
+std::string gpu_web_name();  // empty: the browser has no GPU for us
+#endif
 #if defined(F1_HAS_CUDA)
 Result run_gpu_v0(const Query& query);
 Result run_gpu_v1(const Query& query);

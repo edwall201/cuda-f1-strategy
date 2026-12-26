@@ -459,7 +459,7 @@ const MOST_RACES = 2 ** 20;  // for each lap of the stop
 const MOST_MS = 15000;       // or this much work, for a slow engine
 const FIRST_MS = 8;          // the first answer should come within a frame,
 const NEXT_MS = 25;          // and a later one should not keep the next change waiting
-const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as long for fewer
+const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as long for fewer (not the one in the browser)
 const SIDE_RACES = 2 ** 16;  // for other tyres and each lap of the stop, once the answer itself has as many,
 const SIDE_MS = 400;         // or this much work,
 const SOON_MS = 1000;        // once the answer itself has had this much
@@ -565,10 +565,15 @@ async function work() {
       if (document.hidden || comparing || !await step()) await new Promise(resolve => { wake = resolve; });
       if (!refused) problem('');
     } catch (error) {
-      problem(error instanceof TypeError ? 'The server does not answer. Is f1_server still running?' : error.message);
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await trouble(error);
     }
   }
+}
+
+// Says what is wrong. The next try is a second later.
+function trouble(error) {
+  problem(error instanceof TypeError ? 'The server does not answer. Is f1_server still running?' : error.message);
+  return new Promise(resolve => setTimeout(resolve, 1000));
 }
 
 // Does the next piece of work. False: there is none.
@@ -726,7 +731,7 @@ async function askRejoins(question) {
   redraw();
   return true;
 }
-const leastFor = name => setup.engines.find(engine => engine.name === name).gpu ? LEAST.gpu : LEAST.cpu;
+const leastFor = name => setup.engines.find(engine => engine.name === name).gpu && !setup.in_browser ? LEAST.gpu : LEAST.cpu;
 
 // How many races to ask for next, for each lap of the stop. While a slider moves, the batches stay short: none is longer
 // than all before it. An engine that needs long for the smallest one gets larger ones, or it could not show its speed.
@@ -1916,13 +1921,12 @@ async function begin() {
     try {
       setup = await get('/api/setup');
       break;
-    } catch {
-      problem('The server does not answer. Is f1_server still running?');
-      await new Promise(resolve => setTimeout(resolve, 1000));
+    } catch (error) {
+      await trouble(error);
     }
   }
   problem('');
-  $('machine').textContent = `Running on this computer: ${setup.gpu || 'no CUDA GPU'}, ${setup.threads} CPU threads`;
+  $('machine').textContent = setup.in_browser ? `Running in this browser: ${setup.gpu || 'no GPU'}, ${setup.threads} CPU threads` : `Running on this computer: ${setup.gpu || 'no CUDA GPU'}, ${setup.threads} CPU threads`;
   if (setup.races.length === 0) return problem('There are no race files in races/. See the README for how to make them.');
   const years = [...new Set(setup.races.map(race => race.date.slice(0, 4)))].sort().reverse();
   $('race').replaceChildren(...years.map(year => html('optgroup', {label: year}, ...setup.races.filter(race => race.date.startsWith(year))

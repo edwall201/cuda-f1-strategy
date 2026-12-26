@@ -97,9 +97,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.6 million races in 24 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 954 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 840. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 97 led to better tests.
+**Mistakes on purpose.** 1,106 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 974. Fifteen do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 111 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -206,7 +206,27 @@ WSL 2, and are as fast there as on Windows. Macs and other computers with 64-bit
 on GitHub's Macs, with three cores of an M1, it simulates about 2.3 million races per second, nine times as many as `cpu_omp`.
 
 CI tests the CPU engines on Windows, Linux and macOS, and the page in Edge, in Firefox and in the engine of Safari. It has no
-GPU, so it only compiles the kernels, with CUDA 12.5 and 13.5.
+GPU, so it only compiles the CUDA kernels, with CUDA 12.5 and 13.5.
+
+### In the browser alone
+
+The page can also do without the server. Then the simulator runs in the browser: as WebAssembly on the threads of the CPU, and
+through WebGPU on nearly any GPU, not only on those of NVIDIA. It simulates the same races, so the answers are the same. The
+build takes Python and the CMake of the Build Tools, but no CUDA.
+
+```powershell
+git clone https://github.com/emscripten-core/emsdk C:\emsdk     # the compiler for WebAssembly, about 2 GB
+C:\emsdk\emsdk.bat install 7.0.5
+C:\emsdk\emsdk.bat activate 7.0.5
+powershell -ExecutionPolicy Bypass -File scripts\build_web.ps1 -Emsdk C:\emsdk
+python scripts\serve_web.py                                   # then open http://127.0.0.1:8018
+```
+
+The folder `build-web\site` has less than 1 MB, with the race of this repository, and any web server can hand it out. In Edge
+on the laptop from above, `gpu_web` simulates 65 million races per second on the RTX 3070, half as many as v6,
+[whose design it has](docs/optimization_log.md#in-the-browser-gpu_web-and-cpu_wasm). On the GPU inside the Intel CPU it is 8.9
+million, and `cpu_wasm` reaches 2.3 million on 8 threads. Of two GPUs, Windows gives a browser the slower one, unless its
+graphics settings say otherwise.
 
 ### Other races
 
@@ -246,7 +266,8 @@ that lap.
 | [`src/gpu/`](src/gpu) | the GPU versions, one file each (v3 is an option of v2) |
 | [`src/planner.cpp`](src/planner.cpp), [`src/choice.cpp`](src/choice.cpp) | the fastest stops alone on the track, and how many of them are best in traffic |
 | [`src/duel.cpp`](src/duel.cpp) | two cars that answer each other's stops |
-| [`src/live_page.cpp`](src/live_page.cpp), [`web/index.html`](web/index.html) | the server and the page |
+| [`src/answers.cpp`](src/answers.cpp), [`src/live_page.cpp`](src/live_page.cpp), [`web/index.html`](web/index.html) | what the page can ask, the server, the page |
+| [`web/gpu.js`](web/gpu.js), [`web/worker.js`](web/worker.js), [`src/browser/`](src/browser) | the kernels in WGSL, and the page without a server |
 | [`calibrate/`](calibrate) | downloads the data, fits the parameters, checks the forecasts |
 | [`tests/`](tests) | rules with known answers, engine against engine, the fit on races that the simulator made up, the page in a browser |
 

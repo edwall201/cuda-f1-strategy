@@ -57,6 +57,12 @@ const std::vector<Engine>& engines() {
 #if defined(F1_HAS_NEON)
         e.push_back({"cpu_neon", "every core, a vector runs one race under 8 plans", false, run_cpu_neon});
 #endif
+#if defined(F1_HAS_WASM)
+        e.push_back({"cpu_wasm", "every core, a vector runs one race under 4 plans", false, run_cpu_wasm});
+        if (!gpu_web_name().empty()) {
+            e.push_back({"gpu_web", "the design of gpu_v6 for the GPU of any browser", true, run_gpu_web});
+        }
+#endif
 #if defined(F1_HAS_CUDA)
         if (gpu_available()) {
             const Engine gpu[] = {

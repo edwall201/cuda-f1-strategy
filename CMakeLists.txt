@@ -3,6 +3,7 @@ project(cuda_f1_strategy VERSION 0.1.0 LANGUAGES CXX)
 
 option(F1_ENABLE_CUDA "Build the CUDA engines" ON)
 option(F1_PORTABLE "Build programs for another computer (scripts/package.ps1), without the paths of this one" OFF)
+option(F1_ALL_RACES "Put races/laps into the page without a server: for a computer of your own" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,7 +28,13 @@ target_compile_options(f1_warnings INTERFACE
 if(APPLE AND NOT DEFINED OpenMP_ROOT)
   set(OpenMP_ROOT /opt/homebrew/opt/libomp /usr/local/opt/libomp)
 endif()
-find_package(OpenMP REQUIRED COMPONENTS CXX)
+if(EMSCRIPTEN)  # for a browser: without OpenMP, and without CUDA
+  set(F1_ENABLE_CUDA OFF)
+  add_compile_options(-fwasm-exceptions)
+  add_link_options(-fwasm-exceptions -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1MB)
+else()
+  find_package(OpenMP REQUIRED COMPONENTS CXX)
+endif()
 
 add_library(f1_core STATIC
   src/data.cpp
@@ -36,6 +43,7 @@ add_library(f1_core STATIC
   src/race_file.cpp
   src/choice.cpp
   src/duel.cpp
+  src/answers.cpp
   src/engines.cpp
   src/cpu/cpu_ref.cpp)
 target_include_directories(f1_core PUBLIC include)
@@ -45,7 +53,7 @@ if(F1_PORTABLE)
 else()
   target_compile_definitions(f1_core PRIVATE F1_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
-target_link_libraries(f1_core PUBLIC OpenMP::OpenMP_CXX PRIVATE f1_warnings)
+target_link_libraries(f1_core PUBLIC $<TARGET_NAME_IF_EXISTS:OpenMP::OpenMP_CXX> PRIVATE f1_warnings)
 
 # The vectorized CPU engines. Each instruction set has a file of its own, which only runs on a CPU that has it.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
@@ -63,6 +71,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
   target_sources(f1_core PRIVATE src/cpu/cpu_simd.cpp src/cpu/cpu_neon.cpp)
   target_compile_definitions(f1_core PUBLIC F1_HAS_NEON)
+elseif(EMSCRIPTEN)
+  target_sources(f1_core PRIVATE src/cpu/cpu_simd.cpp src/cpu/cpu_wasm.cpp src/browser/workers.cpp src/browser/gpu_web.cpp)
+  target_compile_definitions(f1_core PUBLIC F1_HAS_WASM)
+  set_source_files_properties(src/cpu/cpu_wasm.cpp PROPERTIES COMPILE_OPTIONS "-msimd128")
 endif()
 
 if(F1_ENABLE_CUDA)
@@ -96,6 +108,30 @@ if(F1_ENABLE_CUDA)
   add_executable(f1_ceilings apps/f1_ceilings.cu)
   target_include_directories(f1_ceilings PRIVATE include src/gpu)
   target_link_libraries(f1_ceilings PRIVATE CUDA::cudart_static)
+endif()
+
+# The page without a server, in build/site: the simulator runs in the browser.
+if(EMSCRIPTEN)
+  # -Wno-emcc: it warns that code would not compile if it catches exceptions and waits at the same place. There is none.
+  set(F1_IN_WORKER -sENVIRONMENT=worker -sMODULARIZE -sEXPORT_NAME=createSimulator -sDYNAMIC_EXECUTION=0 -sFORCE_FILESYSTEM
+    -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 -Wno-emcc)
+  add_executable(f1_web apps/f1_web.cpp)
+  target_link_libraries(f1_web PRIVATE f1_core f1_warnings)
+  target_link_options(f1_web PRIVATE ${F1_IN_WORKER} -sEXPORTED_FUNCTIONS=_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,UTF8ToString)
+  add_custom_target(site ALL
+    ${CMAKE_COMMAND} -DPROGRAMS=${CMAKE_CURRENT_BINARY_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/site
+      -DALL_RACES=${F1_ALL_RACES} -P ${CMAKE_CURRENT_SOURCE_DIR}/scripts/site.cmake
+    DEPENDS f1_web)
+  # gpu_web only runs in a browser. So the tests of the engines are there as well: tests/browser/test_gpu.mjs starts them.
+  foreach(test exact random)
+    add_executable(here_${test} tests/test_${test}.cpp)
+    target_link_libraries(here_${test} PRIVATE f1_core f1_warnings)
+    target_link_options(here_${test} PRIVATE ${F1_IN_WORKER} -sEXIT_RUNTIME -sEXPORTED_FUNCTIONS=_main,_malloc
+      --embed-file ${CMAKE_CURRENT_SOURCE_DIR}/races/2024_spain.txt@${CMAKE_CURRENT_SOURCE_DIR}/races/2024_spain.txt)
+  endforeach()
+  # The other programs and tests run in Node, with the files of this computer.
+  add_link_options(-sNODERAWFS)
 endif()
 
 foreach(app f1_strategy f1_forecast f1_bench)

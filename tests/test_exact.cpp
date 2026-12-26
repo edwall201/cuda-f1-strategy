@@ -252,6 +252,7 @@ int main(int argc, char** argv) {
         const std::vector<Scenario> some = scenarios(true);
         f1::Query q = std::find_if(some.begin(), some.end(), [](const Scenario& s) { return s.query.plans.size() > 50; })->query;
         q.races = 2099;
+        q.first_race = (1LL << 32) - 1500;  // the numbers of the races need a second word, from the middle of a launch on
         const f1::Result reference = f1::run_cpu_omp(q);
         std::printf("Block sizes, launches and threads\n");
         for (const f1::Engine* e : tested) {

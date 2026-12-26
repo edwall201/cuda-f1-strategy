@@ -1,5 +1,6 @@
 # Builds everything and runs the tests that need no GPU. GitHub's runners have none, so the CUDA jobs compile the
-# kernels but do not run them: run scripts/build.ps1 (or ctest) on a machine with an NVIDIA GPU for those tests.
+# kernels but do not run them: run scripts/build.ps1 (or ctest) on a machine with an NVIDIA GPU for those tests. The kernels
+# for a browser do run, on a GPU that Chrome makes of software.
 name: CI
 
 on:
@@ -86,6 +87,34 @@ jobs:
           npm ci --prefix tests/browser
           node tests/browser/node_modules/playwright-core/cli.js install --with-deps ${{ matrix.browser }}
           node tests/browser/test_page.mjs build ${{ matrix.browser }}
+
+  browser:
+    name: The page without a server, as WebAssembly and WebGPU in Chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Emscripten
+        run: |
+          git clone --quiet --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install 7.0.5
+          ~/emsdk/emsdk activate 7.0.5
+          echo "$HOME/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+      - name: Build, with warnings as errors
+        run: |
+          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build build-web
+      - name: Build the server, for the answers to compare with
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DF1_ENABLE_CUDA=OFF
+          cmake --build build --target f1_server
+      - name: Test the simulator in Node
+        run: ctest --test-dir build-web --output-on-failure --tests-regex "rules|race_file|duel" --parallel 3
+      - name: Test the page and the engines in Chrome
+        run: |
+          npm ci --prefix tests/browser
+          node tests/browser/test_here.mjs build build-web/site chrome --software
+          node tests/browser/test_gpu.mjs build-web chrome --software
 
   linux-cuda:
     name: Linux, GCC and nvcc ${{ matrix.cuda }} (kernels compiled, not run)

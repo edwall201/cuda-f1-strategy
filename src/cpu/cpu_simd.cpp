@@ -13,6 +13,9 @@
 #include "../plan_order.h"
 #include "f1/timer.h"
 #include "simd_race.h"
+#if defined(F1_HAS_WASM)
+#include "../browser/workers.h"
+#endif
 
 namespace f1 {
 namespace {
@@ -103,7 +106,7 @@ Result run(const Query& q, const Vectors& vectors) {
 
     Result result;
     result.plans.resize(q.plans.size());
-    int threads = 1;
+    [[maybe_unused]] int threads = 1;
 #if defined(_OPENMP)
     threads = q.cpu_threads > 0 ? q.cpu_threads : omp_get_max_threads();
 #endif
@@ -161,6 +164,15 @@ Result run_cpu_avx512(const Query& q) {
 #if defined(F1_HAS_NEON)
 Result run_cpu_neon(const Query& q) {
     return run(q, kNeon);
+}
+#endif
+
+#if defined(F1_HAS_WASM)
+Result run_cpu_wasm(const Query& q) {
+    check(q);
+    check_packed(q.race);
+    check_front_place(q.race);
+    return run_on_workers("cpu_wasm", q, [](const Query& part) { return run(part, kWasm); });
 }
 #endif
 
