@@ -11,7 +11,8 @@ listed too.
 - CPU: Intel Core i7-11370H, 4 cores / 8 threads, MSVC 19.44 with OpenMP
 - Default query: Spain 2024 after lap 17, 20 cars, 49 laps to go, 48 plans for Norris (stop at the end of each lap)
 - A "race" is one race under one plan. "ms to 0.1 pp" is the time until the difference between the win probabilities of
-  two plans is known to +-0.1 percentage points
+  two plans is known to +-0.1 percentage points, and "µJ per race" the energy that [the GPU and the CPU
+  take](#what-a-race-costs)
 - Timing: `scripts/time_engines.ps1` for the summary. All engines take turns for 15 rounds, in 3 processes; a number is the
   middle one of the 3 medians (`results/speed.csv`). The numbers in the sections are older: medians of 5 rounds, taken when
   the version was written, with the rules and the race file of that time. The rules of today have more to do on every lap
@@ -20,20 +21,20 @@ listed too.
 
 ## Summary
 
-| Version | M races/s | ms to 0.1 pp | What it changes |
-|---|---:|---:|---|
-| `cpu_ref` | 0.072 | 165,770 | the rules as written, one thread |
-| `cpu_omp` | 0.29 | 40,887 | the reference on 8 threads |
-| `cpu_avx2` | 5.2 | 2,319 | the design of v6 on 8 threads, vectors of 8 plans |
-| `cpu_avx512` | 9.2 | 1,300 | the same with 16 plans |
-| `gpu_v0` | 1.8 | 6,743 | the reference line by line, one thread per race |
-| `gpu_v1` | 6.5 | 1,841 | a car in 16 bytes, one pass per lap |
-| `gpu_v2` | 11.5 | 1,047 | the running order in registers |
-| `gpu_v3` | 20.2 | 595 | tables in shared memory |
-| `gpu_warp` | 4.6 | 2,610 | comparison: a warp runs one race, its lanes the cars |
-| `gpu_v4` | 66.5 | 181 | a warp runs one race, its lanes the plans |
-| `gpu_v5` | 84.3 | 142 | less arithmetic, less shared memory |
-| `gpu_v6` | 121.9 | 99 | the laps before a stop only once |
+| Version | M races/s | ms to 0.1 pp | µJ per race | What it changes |
+|---|---:|---:|---:|---|
+| `cpu_ref` | 0.072 | 165,770 | 268 | the rules as written, one thread |
+| `cpu_omp` | 0.29 | 40,887 | 155 | the reference on 8 threads |
+| `cpu_avx2` | 5.2 | 2,319 | 9.1 | the design of v6 on 8 threads, vectors of 8 plans |
+| `cpu_avx512` | 9.2 | 1,300 | 4.8 | the same with 16 plans |
+| `gpu_v0` | 1.8 | 6,743 | 55.8 | the reference line by line, one thread per race |
+| `gpu_v1` | 6.5 | 1,841 | 15.3 | a car in 16 bytes, one pass per lap |
+| `gpu_v2` | 11.5 | 1,047 | 8.8 | the running order in registers |
+| `gpu_v3` | 20.2 | 595 | 5.2 | tables in shared memory |
+| `gpu_warp` | 4.6 | 2,610 | 22.4 | comparison: a warp runs one race, its lanes the cars |
+| `gpu_v4` | 66.5 | 181 | 1.48 | a warp runs one race, its lanes the plans |
+| `gpu_v5` | 84.3 | 142 | 1.24 | less arithmetic, less shared memory |
+| `gpu_v6` | 121.9 | 99 | 0.93 | the laps before a stop only once |
 
 In a browser, `gpu_web` has the design of v6 and reaches 65 M races/s on the same GPU, and `cpu_wasm` 2.3 on 8 threads:
 [see below](#in-the-browser-gpu_web-and-cpu_wasm).
@@ -256,6 +257,23 @@ set by the energy per race, so filling idle cycles brings almost nothing. That f
 
 That left one way: less to do. [v6](#v6-the-laps-before-a-stop-only-once) leaves out laps, and then every instruction that it
 can. It runs at the same 85 W.
+
+## What a race costs
+
+**Every GPU version draws the full 85 W,** and not only the last ones. Even v0 does, which issues an instruction in one of eight
+cycles: data from the DRAM costs energy, too. So a version is faster if, and only if, a race costs less. From v0 to v6, the
+energy of a race fell from 56 to 0.93 µJ, to a sixtieth, like its time.
+
+**Against the CPU,** v6 is 12 times as fast as `cpu_avx512` here, but a race takes a fifth of the energy, not a twelfth. For the
+GPU and the CPU that feeds it draw 107 W together, and the CPU alone 45 W.
+
+**In the browser,** a race costs 1.5 µJ with `gpu_web` on the RTX 3070, and 22 with `cpu_wasm`. On the GPU inside the Intel
+CPU it is 2.9 µJ. So that one is as fast as `cpu_avx512` on the same chip, but needs nearly 40% less energy.
+
+**How it was measured:** `scripts/energy.py` runs each engine for 11 s, three times in turn (`results/energy.csv`). Meanwhile it
+reads what the board of the GPU draws, from NVML, and what the whole CPU does, from the counters of the CPU. The memory of the
+computer is in neither of them. NVML has a counter for the energy as well, but that one is not to be trusted: read ten times per
+second, it counted 174 W for an idle GPU that drew 14.
 
 ## Dirty air: a rule for every car on every lap
 

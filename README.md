@@ -63,7 +63,9 @@ turns in 3 processes with 15 rounds each ([`results/speed.csv`](results/speed.cs
   and they share the random numbers.
 - **The obvious mapping loses.** `gpu_warp`, with one lane per car, keeps more lanes busy and issues more instructions per
   cycle than v5. It is still 18 times slower, because it needs 18 times as many instructions.
-- **From v5 on, the power limit of the laptop decides.** Filling idle cycles brings nothing there, only less work does.
+- **The power limit of the laptop decides.** Every version draws the 85 W that the GPU may have, even v0, which mostly waits
+  for memory. So only a version whose races take less energy is faster. [They cost](docs/optimization_log.md#what-a-race-costs)
+  56 µJ with v0, 0.9 with v6, and 4.8 with AVX-512 on the CPU.
 - **v6 leaves work out.** Until the car stops, a race goes the same way under every plan that stops later. So v6 simulates
   those laps only once: it saves the race where the plans part, and goes on from there. Every race still ends as in the
   other versions.
