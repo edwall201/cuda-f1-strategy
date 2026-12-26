@@ -52,6 +52,13 @@ struct Constant {
     __device__ const T* operator->() const { return reinterpret_cast<const T*>(bytes); }
 };
 
+// The race as the kernels get it: the car in focus is one of those that follow their plans to the lap.
+inline Race with_focus(const Query& q) {
+    Race race = q.race;
+    race.firm |= 1u << q.focus;
+    return race;
+}
+
 // Zeroed device memory, for work on the default stream.
 template <typename T>
 class DeviceArray {
@@ -112,6 +119,7 @@ private:
 // The sums of a Tally, for atomicAdd.
 struct DeviceTally {
     unsigned long long finish[kMaxCars];
+    unsigned long long other_finish[kMaxCars];
     unsigned long long retired;
     unsigned long long wins_gained;
     unsigned long long wins_lost;
@@ -123,6 +131,7 @@ struct DeviceTally {
         Tally t;
         for (int p = 0; p < kMaxCars; ++p) {
             t.finish[p] = static_cast<long long>(finish[p]);
+            t.other_finish[p] = static_cast<long long>(other_finish[p]);
         }
         t.retired = static_cast<long long>(retired);
         t.wins_gained = static_cast<long long>(wins_gained);

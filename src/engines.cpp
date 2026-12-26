@@ -12,6 +12,7 @@ void check(const Query& q) {
     };
     check(q.race);
     require(q.focus >= 0 && q.focus < q.race.num_cars && !q.race.cars[q.focus].out, "the car must be in the race");
+    require(q.other >= -1 && q.other < q.race.num_cars, "unknown second car");
     require(!q.plans.empty(), "needs at least one plan");
     require(q.races > 0 && q.first_race >= 0, "needs at least one race, counted from 0");
     require(q.races_per_launch >= 0 && q.races_per_launch <= 1 << 24, "at most 2^24 races per launch");
@@ -29,6 +30,7 @@ void check(const Query& q) {
 void Tally::add(const Tally& other) {
     for (int p = 0; p < kMaxCars; ++p) {
         finish[p] += other.finish[p];
+        other_finish[p] += other.other_finish[p];
     }
     retired += other.retired;
     wins_gained += other.wins_gained;

@@ -27,6 +27,7 @@ struct CarState {
     int cover_laps;
     int sc_age;
     const int* window;  // by phase
+    bool firm;
     Plan plan;
 };
 
@@ -42,6 +43,7 @@ struct Outcome {
     int finish;
     bool retired;
     uint32_t hash;
+    int other;  // where the second car came, or -1
 };
 
 int byte_of(uint32_t word, int index) {
@@ -97,17 +99,17 @@ Field start(const Query& q, const Plan& plan, uint64_t race_index) {
             }
         }
 
-        if (c == q.focus) {  // follows its plan to the lap
-            s.plan = plan;
+        int stops = 0;
+        while (byte_of(common.v[1], 3) >= car.plan_end[stops]) {
+            ++stops;
+        }
+        s.plan = c == q.focus ? plan : car.plans[stops];
+        s.firm = c == q.focus || (race.firm >> c & 1u);
+        if (s.firm) {
             s.cover_laps = 0;
             s.sc_age = kNever;
             s.window = race.focus_window;
         } else {
-            int stops = 0;
-            while (byte_of(common.v[1], 3) >= car.plan_end[stops]) {
-                ++stops;
-            }
-            s.plan = car.plans[stops];
             s.cover_laps = race.cover_laps;
             s.sc_age = race.sc_age[byte_of(word1, 3)];
             s.window = race.stop_window;
@@ -153,9 +155,9 @@ Field start(const Query& q, const Plan& plan, uint64_t race_index) {
 }
 
 // On this lap, the car makes a stop that is planned within so many laps.
-int window(const Query& q, const Field& field, int c, int lap) {
+int window(const Field& field, int c, int lap) {
     const CarState& s = field.cars[c];
-    return s.age < kMinStint || (c == q.focus && lap <= field.out_until) ? 0 : s.window[field.phase[lap]];
+    return s.age < kMinStint || (s.firm && lap <= field.out_until) ? 0 : s.window[field.phase[lap]];
 }
 
 // One lap.
@@ -187,7 +189,7 @@ void drive(const Query& q, uint64_t race_index, int lap, Field& field, std::vect
             alone[c] = kOutTime + race.laps - std::max(s.out_lap, race.lap);
             continue;
         }
-        stops[c] = s.plan.stops[0].lap <= lap + window(q, field, c, lap) || (cheap_stop && s.age >= s.sc_age);
+        stops[c] = s.plan.stops[0].lap <= lap + window(field, c, lap) || (cheap_stop && s.age >= s.sc_age);
         alone[c] = s.time + race.lap_noise_ms[random_byte(c, 0)];
         if (phase == kGreen) {
             alone[c] += s.pace + s.tyre;
@@ -300,6 +302,7 @@ Outcome outcome_of(const Query& q, uint64_t race_index, const Field& finish) {
     const int n = q.race.num_cars;
     Outcome outcome = {};
     outcome.finish = place_of(q.focus, finish, n);
+    outcome.other = q.other < 0 ? -1 : place_of(q.other, finish, n);
     outcome.retired = finish.cars[q.focus].time >= kOutTime;
     uint32_t h = 0;
     for (int c = 0; c < n; ++c) {
@@ -333,6 +336,9 @@ Result run(const Query& q, int threads) {
                 }
                 Tally& t = mine[static_cast<std::size_t>(k)];
                 ++t.finish[o.finish];
+                if (o.other >= 0) {
+                    ++t.other_finish[o.other];
+                }
                 t.retired += o.retired;
                 t.wins_gained += o.finish == 0 && first.finish != 0;
                 t.wins_lost += o.finish != 0 && first.finish == 0;
@@ -429,7 +435,7 @@ std::vector<Rejoin> rejoin(const Race& race, int car, const std::vector<Plan>& p
                         ++mine[k].behind[static_cast<std::size_t>(stops.order[place - 1])];
                     }
                 }
-                called_in = std::max(called_in, lap + window(q, stays_out, car, lap));
+                called_in = std::max(called_in, lap + window(stays_out, car, lap));
                 drive(q, race_index, lap, stays_out);
             }
         }

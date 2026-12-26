@@ -25,6 +25,7 @@ struct CarState {
     int cover_laps;
     int sc_age;
     const int* window;
+    bool firm;
     Plan plan;
 };
 
@@ -73,17 +74,17 @@ __device__ void set_up(uint64_t seed, uint64_t race_index, int focus, CarState* 
             }
         }
 
-        if (c == focus) {
-            s.plan = *g_plan;
+        int stops = 0;
+        while (byte_of(common.v[1], 3) >= car.plan_end[stops]) {
+            ++stops;
+        }
+        s.plan = c == focus ? *g_plan : car.plans[stops];
+        s.firm = g_race->firm >> c & 1u;
+        if (s.firm) {
             s.cover_laps = 0;
             s.sc_age = kNever;
             s.window = g_race->focus_window;
         } else {
-            int stops = 0;
-            while (byte_of(common.v[1], 3) >= car.plan_end[stops]) {
-                ++stops;
-            }
-            s.plan = car.plans[stops];
             s.cover_laps = g_race->cover_laps;
             s.sc_age = g_race->sc_age[byte_of(word1, 3)];
             s.window = g_race->stop_window;
@@ -132,9 +133,18 @@ struct Outcome {
     int finish;
     bool retired;
     uint32_t hash;
+    int other;  // where the second car came, or -1
 };
 
-__device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
+__device__ int place_of(int car, const int* order) {
+    int place = 0;
+    while (order[place] != car) {
+        ++place;
+    }
+    return place;
+}
+
+__device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, int other) {
     const int n = g_race->num_cars;
     CarState cars[kMaxCars];
     int phases[kMaxLaps + 1];
@@ -174,7 +184,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
                 alone[c] = kOutTime + g_race->laps - max(s.out_lap, g_race->lap);
                 continue;
             }
-            const int window = s.age < kMinStint || (c == focus && still_out) ? 0 : s.window[phase];
+            const int window = s.age < kMinStint || (s.firm && still_out) ? 0 : s.window[phase];
             stops[c] = s.plan.stops[0].lap <= lap + window || (cheap_stop && s.age >= s.sc_age);
             alone[c] = s.time + g_race->lap_noise_ms[random_byte(c, 0)];
             if (phase == kGreen) {
@@ -249,10 +259,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
         sort_by_time(order, cars, n);
     }
 
-    Outcome outcome = {0, cars[focus].time >= kOutTime, 0};
-    while (order[outcome.finish] != focus) {
-        ++outcome.finish;
-    }
+    Outcome outcome = {place_of(focus, order), cars[focus].time >= kOutTime, 0, other < 0 ? -1 : place_of(other, order)};
     uint32_t h = 0;
     for (int c = 0; c < n; ++c) {
         h += static_cast<uint32_t>(cars[c].time) * (0x9E3779B1u * static_cast<uint32_t>(2 * c + 1));
@@ -265,19 +272,22 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus) {
 }
 
 // first_finish: where the car came with the first plan, by race.
-__global__ void race_kernel(uint64_t seed, long long first_race, int races, int focus, bool is_first_plan,
-                            unsigned char* first_finish, DeviceTally* tally) {
+__global__ void race_kernel(uint64_t seed, long long first_race, int races, int focus, int other,
+                            bool is_first_plan, unsigned char* first_finish, DeviceTally* tally) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= races) {
         return;
     }
-    const Outcome o = simulate(seed, static_cast<uint64_t>(first_race + i), focus);
+    const Outcome o = simulate(seed, static_cast<uint64_t>(first_race + i), focus, other);
     if (is_first_plan) {
         first_finish[i] = static_cast<unsigned char>(o.finish);
     }
     const int first = first_finish[i];
     const int places = first - o.finish;
     atomicAdd(&tally->finish[o.finish], 1ull);
+    if (o.other >= 0) {
+        atomicAdd(&tally->other_finish[o.other], 1ull);
+    }
     atomicAdd(&tally->retired, static_cast<unsigned long long>(o.retired));
     atomicAdd(&tally->wins_gained, static_cast<unsigned long long>(o.finish == 0 && first != 0));
     atomicAdd(&tally->wins_lost, static_cast<unsigned long long>(o.finish != 0 && first == 0));
@@ -292,7 +302,8 @@ Result run_gpu_v0(const Query& q) {
     check(q);
     constexpr long long kRacesPerLaunch = 1 << 17;
     const int threads = gpu::block_size(race_kernel, q.threads_per_block);
-    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &q.race, sizeof(Race)));
+    const Race race = gpu::with_focus(q);
+    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &race, sizeof race));
     gpu::DeviceArray<unsigned char> first_finish(
         static_cast<std::size_t>(std::min(q.races, q.races_per_launch > 0 ? q.races_per_launch : kRacesPerLaunch)));
     gpu::DeviceArray<DeviceTally> tallies(q.plans.size());
@@ -302,8 +313,8 @@ Result run_gpu_v0(const Query& q) {
     gpu::in_launches(q, kRacesPerLaunch, [&](long long first_race, int races) {
         for (std::size_t k = 0; k < q.plans.size(); ++k) {
             CUDA_CHECK(cudaMemcpyToSymbol(g_plan, &q.plans[k], sizeof(Plan)));
-            race_kernel<<<(races + threads - 1) / threads, threads>>>(q.seed, first_race, races, q.focus, k == 0,
-                                                                     first_finish.data(), tallies.data() + k);
+            race_kernel<<<(races + threads - 1) / threads, threads>>>(
+                q.seed, first_race, races, q.focus, q.other, k == 0, first_finish.data(), tallies.data() + k);
             CUDA_CHECK(cudaGetLastError());
         }
     });

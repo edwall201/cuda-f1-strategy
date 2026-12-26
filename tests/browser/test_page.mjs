@@ -76,7 +76,7 @@ async function makeUpTheOthers(page) {
   });
 }
 
-async function open(question, { at = address, whole = false, ...options } = {}) {
+async function open(question, { at = address, whole = false, pairs = 256, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ...options });
   page.setDefaultTimeout(PATIENCE);
   if (at === address) {
@@ -85,7 +85,7 @@ async function open(question, { at = address, whole = false, ...options } = {}) 
   }
   await page.route(at, async route => {
     const answer = await route.fetch(), text = await answer.text();
-    const body = text.replace(/const ((?:MOST|SIDE)_RACES) = [^;]+/g, `let $1 = ${RACES}`).replace(/const MOST_MS = [^;]+/, 'const MOST_MS = Infinity');
+    const body = text.replace(/const ((?:MOST|SIDE)_RACES) = [^;]+/g, `let $1 = ${RACES}`).replace(/const DUEL_RACES = [^;]+/, `const DUEL_RACES = ${pairs}`).replace(/const ((?:MOST|DUEL)_MS) = [^;]+/g, 'const $1 = Infinity');
     await route.fulfill({ response: answer, body });
   });
   await page.route('**/api/setup*', async route => {  // there may be a file with more laps on this computer
@@ -139,10 +139,12 @@ async function judged(page) {
   return page;
 }
 
-// And until it knows what other tyres would give, and the whole race if the file has it. Then it has nothing left to do.
+// And until it knows what other tyres would give, how it ends if the rival answers, and the whole race if the file has it. Then it
+// has nothing left to do.
 async function atRest(page) {
   await judged(page);
   await page.waitForFunction(() => compounds.every(name => enough(byTyre.sums[name], 4))
+    && (document.getElementById('duel').hidden || theDuel().reason || theDuel().answer?.races >= DUEL_RACES)
     && (!hasStory(shown.question) || stories[storyOf(shown.question, shown.total.goal)]?.every(({ best }) => best !== undefined)));
   await frame(page);
   await page.waitForFunction(() => !waiting.size);  // what is out of sight is drawn a moment later
@@ -151,6 +153,8 @@ async function atRest(page) {
 
 const text = (page, selector) => page.locator(selector).first().innerText();
 const choose = (page, control, words) => page.locator(`#${control} label`, { hasText: words }).click();
+// Where something is in the window. Asked in one step, because the page may put a new picture in the place of an old one at any time.
+const boxOf = (page, selector) => page.evaluate(selector => document.querySelector(selector).getBoundingClientRect().toJSON(), selector);
 
 // Did the first places on the page stay as they were, and the others only move down?
 const keeps = (seen, still) => seen.every((now, i) => i === 0 || now.every((top, k) => k < still ? top === seen[0][k] : top >= seen[i - 1][k]));
@@ -330,9 +334,10 @@ async function tellsSpecialRules() {
   await page.locator('#wear').fill('115');
   await page.waitForFunction(() => shown.question.wear === 115);
   await frame(page);
+  await page.waitForFunction(() => !waiting.size);  // the last card is out of sight
   const one = await words();
   expect(/against stopping now \/ Drag .*where NOR stopped/s.test(many) && /^Nothing left to choose\. \/ There is no other plan\. \/ NOR still has to stop/.test(one) && !/where NOR stopped/.test(one)
-    && await page.locator('#curve svg path[fill="var(--ink)"]').count() === 0, 'with a single lap that is possible, there is nothing to drag or to compare', `${many} // ${one}`);
+    && await page.locator('#curve svg path[fill="var(--ink)"]').count() === 0 && await page.locator('#duel').isHidden(), 'with a single lap that is possible, there is nothing to drag or to compare', `${many} // ${one}`);
   await page.unrouteAll({ behavior: 'ignoreErrors' });  // it still asks for something
   await page.close();
 
@@ -415,7 +420,7 @@ async function movesTheStop() {
   const page = await atRest(await open('car=NOR'));
   let asked = 0;
   page.on('request', () => ++asked);
-  const plot = await page.locator('#curve > svg').boundingBox(), titles = new Set(), values = new Set();
+  const plot = await boxOf(page, '#curve > svg'), titles = new Set(), values = new Set();
   await page.mouse.move(plot.x + 150, plot.y + 120);
   await page.mouse.down();
   for (let x = 150; x <= 600; x += 30) {
@@ -572,6 +577,113 @@ async function comparesTheTyres() {
   await page.close();
 }
 
+async function answersARival() {
+  console.log('A rival that does what is best for it');
+  const page = await open('car=NOR', { pairs: RACES / 8 }), asked = [];
+  page.on('request', request => asked.push(new URL(request.url())));
+  await atRest(page);
+  const duels = () => asked.filter(({ pathname }) => pathname === '/api/duel').map(({ searchParams }) => [searchParams.get('other'), searchParams.get('races')].join(' '));
+  const kinds = asked.map(({ pathname }) => pathname);
+  expect(duels().join() === `auto 256,VER ${RACES / 8}` && kinds.lastIndexOf('/api/run') < kinds.lastIndexOf('/api/duel'), 'a few races for each pair of laps first, and more when the answer itself is there', `${duels()}; ${kinds}`);
+  const answer = ask('--car', 'NOR', '--against', 'auto'), [, mine, , theirs, , ...chances] = answer.match(/^NOR stops: lap (\d+) (\w), VER: lap (\d+) (\w)\. .* NOR is ([\d.]+)% then, .* VER ([\d.]+)%/m) ?? [];
+  const says = async () => [await text(page, '#duel-title'), await text(page, '#duel-verdict'), (await page.locator('#duel-tiles dd').allInnerTexts()).join()].join(' / ');
+  const first = await says(), order = Number(mine) < Number(theirs) ? `NOR stops around lap ${mine}, and VER around lap ${theirs}.` : `VER stops around lap ${theirs}, and NOR around lap ${mine}.`;
+  expect(chances.length === 2 && first === `If VER knows all this, too / ${order} / ${chances.map(chance => `${chance}%`)}`, 'it ends as in f1_strategy --against', `${first}; ${mine} ${theirs} ${chances}`);
+  expect(await page.locator('#rival').inputValue() === 'VER', 'the control shows who the rival is', await page.locator('#rival').inputValue());
+  await table(page);
+  const tables = await page.locator('#tables table').evaluateAll(tables => tables.slice(-2).map(table => [...table.tBodies[0].rows].map(row => [...row.cells].map(cell => reads(cell).trim()))));
+  for (const [rows, said, who, whose] of [[tables[1], answer, 'VER', 'the rival'], [tables[0], ask('--car', 'VER', '--against', 'NOR'), 'NOR', 'the car']]) {
+    const lines = said.slice(said.indexOf(`if ${who} stops`)).split('\n').filter(line => /^(lap|never) /.test(line)), wrong = lines.filter((line, i) => {
+      const [one = '', other = '', ...its] = rows[i] ?? [], stops = line.match(/lap \d+ \w|never/g).map(stop => stop.replace('lap ', '')), chances = line.match(/[\d.]+(?=%)/g);
+      if (who === 'NOR') chances.reverse();  // the program begins with the one that answers, and the page with the car
+      return [one, other].some((plan, k) => (plan.match(/^\d+ \w/)?.[0] ?? 'never') !== stops[k]) || chances.some((chance, k) => Math.abs(chance - parseFloat(its[k])) > 0.11);
+    });
+    expect(lines.length > 40 && rows.length === lines.length && wrong.length === 0, `and the best answer to each lap of ${whose} is the same`, `${rows.length} rows, ${lines.length} lines; ${wrong[0]}`);
+  }
+
+  // The picture: the pointer reads it, and a click goes to the lap.
+  await page.locator('#duel').scrollIntoViewIfNeeded();
+  const astray = await page.evaluate(() => {
+    const { answer, own, its, cols, rows } = board, picture = document.querySelector('#duel-plot > svg'), numbers = (element, ...names) => names.map(name => Number(element.getAttribute(name)));
+    const cells = [...picture.querySelectorAll('g rect')].map(cell => numbers(cell, 'x', 'y', 'width', 'height')), cellOf = (i, j) => cells[cols.indexOf(i) * rows.length + rows.indexOf(j)];
+    const across = (at, [x, , width]) => at > x && at < x + width, down = (at, [, y, , height]) => at > y && at < y + height;
+    const [cx, cy] = numbers(picture.querySelector('circle[fill=none]'), 'cx', 'cy'), ending = cellOf(answer.car.ending, answer.other.ending);
+    const laps = [...picture.querySelectorAll('text')].filter(label => /^\d+$/.test(label.textContent)).map(label => [Number(label.textContent), label.getAttribute('text-anchor') === 'middle', ...numbers(label, 'x', 'y')]);
+    return [...(laps.length < 8 ? ['too few laps'] : []), ...(across(cx, ending) && down(cy, ending) ? [] : ['the ring']),
+      ...laps.filter(([lap, isOwn, x, y]) => isOwn ? !across(x, cellOf(own.indexOf(lap), rows[0])) : !down(y - 4, cellOf(cols[0], its.indexOf(lap)))).map(([lap]) => `lap ${lap}`)];
+  });
+  expect(astray.length === 0, 'the ring and the laps along the picture are where their cells are', astray.join());
+  const plot = await boxOf(page, '#duel-plot > svg'), at = (own, its) => page.evaluate(([own, its]) => [board.x(own), board.y(its)], [own, its]);
+  const tip = () => page.locator('#tip').evaluate(tip => tip.hidden ? 'nothing' : [...tip.children].map(line => reads(line).replace(/\s+/g, ' ')).join('; '));
+  const [x, y] = await at(Number(mine), Number(theirs));
+  await page.mouse.move(plot.x + x + 1, plot.y + y - 1);
+  const read = await tip();
+  expect(read.startsWith(`NOR ${mine} `) && read.includes(` against VER ${theirs} `) && read.endsWith(`; ${chances[0]}%win chance of NOR; ${chances[1]}%win chance of VER`), 'the pointer reads how it ends', read);
+  const count = asked.length;
+  await page.mouse.click(plot.x + x + 1, plot.y + y - 1);
+  await frame(page);
+  expect(await text(page, '#choice-title') === `Stop on lap ${mine}` && asked.length === count, 'a click chooses the lap', await text(page, '#choice-title'));
+  await page.mouse.move(0, 0);
+  await page.locator('#duel-plot').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
+  const next = await tip();
+  await page.keyboard.press('Enter');
+  await frame(page);
+  expect(next.startsWith(`NOR ${Number(mine) + 1} `) && next.includes(` against VER ${Number(theirs) + 1} `) && await text(page, '#choice-title') === `Stop on lap ${Number(mine) + 1}`,
+    'the arrow keys and Enter do the same', `${next} ${await text(page, '#choice-title')}`);
+
+  // Another rival. What is there is of the last one until the answer comes.
+  let release;
+  const held = new Promise(done => { release = done; });
+  await page.route('**/api/duel*', async route => {
+    await held;
+    await route.continue().catch(() => {});
+  });
+  asked.length = 0;
+  const askedBy = action => Promise.all([page.waitForRequest('**/api/duel*'), action]);
+  await askedBy(page.locator('#rival').selectOption('LEC'));
+  await frame(page);
+  await page.mouse.click(plot.x + 200, plot.y + 100);
+  await frame(page);
+  expect(await page.locator('#duel.stale').count() === 1 && await says() === first && await text(page, '#choice-title') === `Stop on lap ${Number(mine) + 1}` && await tip() === 'nothing',
+    'while another rival is on its way, the old picture is pale, and a click does nothing', `${await says()} ${await text(page, '#choice-title')}`);
+  release();
+  await atRest(page);
+  expect(await page.locator('#duel.stale').count() === 0 && (await says()).startsWith('If LEC knows all this, too') && duels().join() === `LEC 256,LEC ${RACES / 8}` && duels().length === asked.length,
+    'nothing else is asked again', `${await says()}; ${asked.map(({ pathname }) => pathname)}`);
+  await page.waitForFunction(() => location.hash.includes('rival=LEC'));
+  await page.reload();
+  await atRest(page);
+  expect(await page.locator('#rival').inputValue() === 'LEC' && (await says()).startsWith('If LEC knows'), 'the address knows the rival', await says());
+  await page.locator('#car').selectOption('LEC');
+  await atRest(page);
+  expect(!await page.evaluate(() => location.hash.includes('rival')) && !(await page.locator('#rival option').allTextContents()).includes('LEC') && !(await says()).startsWith('If LEC'),
+    'another car has a rival of its own', await says());
+
+  // It takes long, and must not keep anybody waiting.
+  await page.unroute('**/api/duel*');
+  let stuck = 0, dropped = 0;
+  page.on('requestfailed', request => { if (request.url().includes('/api/duel')) ++dropped; });
+  await page.route('**/api/duel*', () => { ++stuck; });  // never answers
+  await askedBy(page.locator('#rival').selectOption('ALB'));
+  await askedBy(page.locator('#wear').fill('110'));
+  expect(await page.locator('#rival').inputValue() === 'ALB' && await page.locator('#duel.stale').count() === 1, 'the control keeps the rival while the question changes', await page.locator('#rival').inputValue());
+  await page.locator('#wear').fill('120');
+  await page.waitForFunction(() => shown.question.wear === 120);
+  await page.waitForFunction(() => rejoins.key === rejoinsKey(shown.question));
+  expect(stuck > 0 && dropped > 0 && await page.locator('#problem').isHidden(), 'the page does not wait for it if something else is asked', `${stuck} ${dropped} ${await text(page, '#problem')}`);
+  await page.unroute('**/api/duel*');
+  await page.route('**/api/duel*', route => route.fulfill({ status: 400, json: { error: 'VER has nothing to choose' } }));
+  await page.locator('#wear').fill('130');
+  await atRest(page);
+  expect(await says() === 'No duel / VER has nothing to choose. / ' && await page.locator('#duel-plot svg').count() === 0 && await page.locator('#problem').isHidden(), 'or if there is no answer', await says());
+  const noted = complaints.findIndex(words => words.includes('status of 400'));  // the browser notes every refusal
+  if (noted >= 0) complaints.splice(noted, 1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.close();
+}
+
 async function tellsTheWholeRace() {
   console.log('The whole race');
   const alone = await atRest(await open('car=NOR'));
@@ -582,7 +694,7 @@ async function tellsTheWholeRace() {
   page.on('request', request => asked.push(new URL(request.url())));
   await atRest(page);
   const kind = ({ pathname, searchParams }) => pathname === '/api/judge' && !searchParams.has('case') ? 'story' : pathname, kinds = asked.map(kind);
-  expect(kinds.indexOf('/api/laps') > Math.max(...['/api/run', '/api/rejoin', '/api/judge'].map(name => kinds.lastIndexOf(name))), 'it comes after everything else', kinds.join());
+  expect(kinds.indexOf('/api/laps') > Math.max(...['/api/run', '/api/rejoin', '/api/judge', '/api/duel'].map(name => kinds.lastIndexOf(name))), 'it comes after everything else', kinds.join());
   const about = asked.filter(url => kind(url) === 'story').map(({ searchParams }) => Object.fromEntries(searchParams));
   const rest = JSON.stringify({ race: '2024_spain', neutral: 'as_it_was', wear: '100', car: 'NOR', compound: 'auto', goal: 'win' });
   const wrong = about.filter(({ lap, stop, tyres, ...more }) => Number(stop) !== Number(lap) + 1 || tyres !== ({ 22: 'MEDIUM', 29: 'HARD', 46: 'SOFT' }[lap] ?? 'auto') || JSON.stringify(more) !== rest);
@@ -620,7 +732,7 @@ async function tellsTheWholeRace() {
   expect(await asPrinted('NOR', 'win', 'chance to win') === 2, 'and it did not stop on lap 18');
 
   await page.locator('#story').scrollIntoViewIfNeeded();
-  const plot = await page.locator('#story-plot > svg').boundingBox(), x = lap => page.evaluate(lap => drawnStory.x(lap), lap), read = async lap => {
+  const plot = await boxOf(page, '#story-plot > svg'), x = lap => page.evaluate(lap => drawnStory.x(lap), lap), read = async lap => {
     await page.mouse.move(plot.x + await x(lap), plot.y + 120);
     return page.locator('#tip').evaluate(tip => [...tip.children].map(line => reads(line)).join('; '));
   };
@@ -818,15 +930,15 @@ async function canBeUsedWithoutAMouse() {
   const page = await atRest(await open('car=NOR', { whole: true })), at = [];
   const tab = name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';  // Tab alone leaves out the sliders there
   await page.locator('#goal input').first().focus();
-  for (let i = 0; i < 4; ++i) {
+  for (let i = 0; i < 6; ++i) {
     await page.keyboard.press(tab);
     await frame(page);
-    const said = await text(page, '#tip');
-    await page.keyboard.press('ArrowRight');
+    const id = await page.evaluate(() => document.activeElement.id), said = await text(page, '#tip');
+    if (id !== 'rival') await page.keyboard.press('ArrowRight');
     await frame(page);
-    at.push(await page.evaluate(() => document.activeElement.id) + (await text(page, '#tip') === said ? ' without news' : ''));
+    at.push(id + (await text(page, '#tip') === said ? ' without news' : ''));
   }
-  expect(at.join() === 'wears,stop,places,story-plot', 'Tab goes from the controls to the charts, and the arrow keys read them', at.join());
+  expect(at.join() === 'wears,stop,places,duel-plot,rival without news,story-plot', 'Tab goes from the controls to the charts, and the arrow keys read them', at.join());
   await page.keyboard.press('Enter');
   await atRest(page);
   expect(await text(page, '#lap-text') === '2 of 66', 'and Enter goes to a lap', await text(page, '#lap-text'));
@@ -835,7 +947,7 @@ async function canBeUsedWithoutAMouse() {
   if (!chromium) return;  // no other browser lets a test move a finger
   const phone = await judged(await open('car=NOR', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
   await phone.locator('#curve').scrollIntoViewIfNeeded();
-  const plot = await phone.locator('#curve').boundingBox(), session = await phone.context().newCDPSession(phone);
+  const plot = await boxOf(phone, '#curve'), session = await phone.context().newCDPSession(phone);
   const touch = (type, x, y) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
   const swipe = async (dx, dy) => {
     await touch('touchStart', plot.x + 150, plot.y + 200);
@@ -873,7 +985,7 @@ async function fitsTheWindow() {
         const [a, plate] = [box(part), box(part.parentNode)];
         if (a.left < plate.left || a.right > plate.right || a.top < plate.top || a.bottom > plate.bottom) out.push(`"${part.textContent}" is not on its glass`);
       }
-      const labels = [...document.querySelectorAll('#curve text, #places text, #wears text, #story-plot text')];
+      const labels = [...document.querySelectorAll('#curve text, #places text, #wears text, #duel-plot text, #story-plot text')];
       for (const label of labels) {
         const [a, card] = [box(label), box(label.closest('.card'))];
         if (a.left < card.left || a.right > card.right) out.push(`"${label.textContent}" is cut off`);
@@ -887,7 +999,7 @@ async function fitsTheWindow() {
     expect(wrong.length === 0, `${width} px, ${colorScheme}`, wrong.join('; '));
     await page.close();
   }
-  const page = await settled(await open('car=NOR'));
+  const page = await atRest(await open('car=NOR'));
   const plates = await page.evaluate(() => [...document.querySelectorAll('.glass')].map(plate => getComputedStyle(plate, '::before').backdropFilter));
   expect(plates.length > 0 && plates.every((filter, i) => filter.includes(chromium ? `#lens-${i}` : 'blur')), `every control is ${chromium ? 'a lens' : 'blurred glass'}`, plates.join());
   await choose(page, 'look', 'Tinted');
@@ -905,6 +1017,7 @@ try {
   await movesTheStop();
   await saysWhereItComesOut();
   await comparesTheTyres();
+  await answersARival();
   await tellsTheWholeRace();
   await answersTheLastQuestion();
   await keepsStill();

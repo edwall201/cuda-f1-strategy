@@ -177,6 +177,14 @@ output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-num
 .plot { position: relative; }
 .plot svg { display: block; overflow: visible; }
 #curve svg { cursor: ew-resize; touch-action: pan-y; user-select: none; }
+#duel .sides { display: grid; gap: 14px 40px; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+#duel .glass { float: right; margin: -4px 0 8px 16px; width: 124px; --name: 56px; }
+#duel select { padding-right: 12px; }
+#duel-plot { min-height: 400px; }
+#duel-plot svg { cursor: pointer; }
+#duel-verdict { font-size: 20px; line-height: 1.3; letter-spacing: -.012em; min-height: 2lh; margin: 2px 0 6px; }
+#duel-why { min-height: 3lh; }
+#duel-kept { min-height: 4lh; }
 #story-plot { min-height: 250px; }
 #story-plot svg { cursor: pointer; }
 #story-note { margin-top: 8px; }
@@ -243,7 +251,7 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
   .scrolled .controls::before { opacity: 1; }
 }
 @media (max-width: 900px) {
-  .columns, .columns.even, #answer { grid-template-columns: minmax(0, 1fr); }
+  .columns, .columns.even, #answer, #duel .sides { grid-template-columns: minmax(0, 1fr); }
   #progress { text-align: left; }
 }
 @media (max-width: 560px) {
@@ -375,6 +383,23 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
     </section>
   </div>
 
+  <section class="card" id="duel" hidden>
+    <div class="sides">
+      <figure>
+        <figcaption><ul class="legend" id="duel-legend"></ul></figcaption>
+        <div class="plot" id="duel-plot" tabindex="0" role="group" aria-label="Each lap of the one car against each lap of the other: use the arrow keys to read them, and Enter to choose the lap"></div>
+      </figure>
+      <div>
+        <label class="glass small"><span class="name">Rival</span><select id="rival"></select></label>
+        <h2 id="duel-title">…</h2>
+        <p id="duel-verdict"></p>
+        <p class="soft" id="duel-why"></p>
+        <dl class="tiles" id="duel-tiles"></dl>
+        <p class="note" id="duel-kept"></p>
+      </div>
+    </div>
+  </section>
+
   <figure class="card" id="story" hidden>
     <figcaption>
       <h2 id="story-title">…</h2>
@@ -438,6 +463,8 @@ const LEAST = {cpu: 256, gpu: 4096};  // races; the older GPU engines take as lo
 const SIDE_RACES = 2 ** 16;  // for other tyres and each lap of the stop, once the answer itself has as many,
 const SIDE_MS = 400;         // or this much work,
 const SOON_MS = 1000;        // once the answer itself has had this much
+const DUEL_RACES = 2 ** 16;  // for each pair of laps, of which there can be 2,400,
+const DUEL_MS = 2000;        // or this much work: it stops at once if something else is asked
 
 const goals = {
   win: {button: 'Win', title: 'Win chance', unit: 'of the races won', places: 1, tells: v => `wins ${v} of the races`},
@@ -449,7 +476,7 @@ const tracks = {as_it_was: ['As it was', ''], vsc: ['Virtual safety car', ' now'
 const tyres = {SOFT: ['S', '#ff3b30'], MEDIUM: ['M', '#ffd12e'], HARD: ['H', '#ffffff'], UNKNOWN: ['?', '#8f8f8f']};
 
 // What the controls say. null: up to the page, and for the tyres that is the best ones for each lap.
-const want = {race: '2024_spain', lap: 17, car: 'NOR', tyre: null, track: 'as_it_was', wear: 100, pitted: [], goal: null, stop: null, engine: null};
+const want = {race: '2024_spain', lap: 17, car: 'NOR', tyre: null, track: 'as_it_was', wear: 100, pitted: [], goal: null, stop: null, rival: null, engine: null};
 
 let setup;                  // the engines and the races
 let state, stateKey;        // the cars, and for which question
@@ -458,6 +485,7 @@ let shown;                  // what the charts show: {state, total, question, la
 let others = {};            // what the advice is worth in each case of the tyre wear, and for which question: {key, cases}
 let byTyre = {};            // the sums for each of the tyres, and for which question: {key, sums}
 let rejoins = {};           // where the car comes out after a stop on each lap, and for which question: {key, stops}
+let duel = {};              // the car against its rival, each pair of laps, and for which question: {key, answer, reason}
 let refused;                // a question that has no answer
 let comparing = false;
 let changedAt = 0;          // the last move of a control
@@ -502,8 +530,8 @@ function tyre(name, laps = 0, words = `${name.toLowerCase()}${laps === 0 ? '' : 
 }
 const stopList = stops => stops.length === 0 ? ['none'] : stops.flatMap(([lap, name, laps], i) => [`${i ? ' \u00a0' : ''}${lap} `, tyre(name, laps)]);
 
-async function get(path, parameters = {}) {
-  const response = await fetch(`${path}?${new URLSearchParams(parameters)}`);
+async function get(path, parameters = {}, signal = null) {
+  const response = await fetch(`${path}?${new URLSearchParams(parameters)}`, {signal});
   if (response.ok) return response.json();
   let reason = `The server answered ${response.status}.`;
   try { reason = (await response.json()).error; } catch { /* not from the simulator */ }
@@ -515,7 +543,14 @@ async function get(path, parameters = {}) {
 const situation = () => ({race: want.race, lap: want.lap, neutral: want.track, wear: want.wear, ...(want.pitted.length && {pitted: want.pitted.join()})});
 const focus = () => state.cars.find(car => car.code === want.car);
 
+let patience = new AbortController();  // for the requests that take long
+function hurry() {
+  patience.abort();
+  patience = new AbortController();
+}
+
 function changed() {
+  hurry();
   changedAt = performance.now();
   firstAfter = 0;
   comparing = false;
@@ -545,6 +580,7 @@ async function step() {
       throw error;
     }
     stateKey = JSON.stringify(asked);
+    if (!state.cars.some(({code, out}) => code === want.rival && !out && code !== want.car)) want.rival = null;
     showWants();
     showCars();
   }
@@ -561,8 +597,8 @@ async function step() {
   }
   // While a slider moves, the next answer should not have to wait for this.
   if (total && (finished(total) || performance.now() - changedAt > 100) && await askRejoins(question)) return true;
-  if (total && (total.races >= SIDE_RACES || total.ms >= SOON_MS) && (await askOthers(question) || await askTyres(question))) return true;
-  if (total && finished(total)) return await askTyres(question, 4) || askStory(question);  // more of them, for better numbers
+  if (total && (total.races >= SIDE_RACES || total.ms >= SOON_MS) && (await askOthers(question) || await askTyres(question) || await askDuel(question))) return true;
+  if (total && finished(total)) return await askTyres(question, 4) || await askDuel(question, DUEL_RACES) || askStory(question);  // more of them, for better numbers
 
   const done = total ? total.races : 0;
   const races = Math.min(batch(), MOST_RACES - done);
@@ -627,6 +663,33 @@ async function askOthers(question) {
   if (i < 0) return false;
   cases[i] = await get('/api/judge', {...rest, goal: total.goal, wear: 100, case: i + 1, ...(stop ? {stop: stop[0], tyres: stop[1]} : {stop: 0})});
   if (!cases.includes(null)) redraw();
+  return true;
+}
+
+// Both cars do what is best for them: what each of them can expect for every pair of laps, and how that ends. Few races do for a
+// first picture. Does the next piece of that work; false: there is none.
+const duelKey = (question, goal) => JSON.stringify({...question, goal, engine: null, rival: want.rival});
+function readDuel({car, other, ...rest}) {
+  const best = (count, score) => Array.from({length: count}, (_, k) => k).reduce((b, k) => score(k) > score(b) ? k : b, 0);
+  const [own, its] = [car, other].map(({plans}) => plans.map(stops => lapOf({stops})));
+  return {...rest, car: {...car, laps: own, answers: its.map((_, j) => best(own.length, i => car.score[i][j]))},  // for each lap of the other one, the best of its own
+    other: {...other, laps: its, answers: own.map((_, i) => best(its.length, j => other.score[i][j]))}};
+}
+async function askDuel(question, most = LEAST.cpu) {
+  const key = duelKey(question, total.goal), {engine, ...rest} = question;
+  if (total.plans.length < 2) return false;
+  if (duel.key !== key) duel = {key};
+  const {answer, reason} = duel, times = answer ? 2 ** Math.floor(Math.log2(Math.min(most / answer.races, DUEL_MS / answer.ms))) : 1;
+  if (reason || answer && times < 2) return false;
+  try {
+    const more = await get('/api/duel', {...rest, goal: total.goal, other: answer?.other.code ?? want.rival ?? 'auto', races: times * (answer?.races ?? LEAST.cpu)}, patience.signal);
+    if (duel.key === key) duel.answer = readDuel(more);
+  } catch (error) {
+    if (error.name === 'AbortError') return true;
+    if (!error.refused) throw error;
+    duel.reason = error.message;  // the rival has gone, or has nothing to choose
+  }
+  redraw();
   return true;
 }
 
@@ -909,6 +972,7 @@ function redraw() {
       drawPlaces(v);
       if ($('numbers').open) drawTables(v);
       drawBelow('engines');
+      drawBelow('duel');
       drawBelow('story');
       check('goal', want.goal ?? v.goal);
     });
@@ -1172,11 +1236,124 @@ function drawTables(v) {
       head('Wear on the car, of the estimate', 'Soft, ms per lap', 'Medium', 'Hard', 'Best', goals[v.goal].title, `With the advice, ${shortName(v, v.advice)}`),
       html('tbody', {}, ...v.sure.map(c => html('tr', {}, html('td', {}, `${fixed(c.wear, 0)}%`), ...c.ms.map(ms => cell(ms)),
         html('td', {class: 'n stops'}, ...planName(v, c.plan)), cell(text(v.goal, c.best)), cell(text(v.goal, c.mine))))))] : []),
+    ...duelTables(theDuel().answer, (side, i, j) => cell(text(side.goal, scoreOf(side.goal)(side.score[i][j]))), head),
     ...(laps?.every(({best}) => best !== undefined) ? [html('p', {class: 'note'}, '\u00a0'), html('table', {},
       head('After lap', 'Place', 'Tyres, laps', 'Track', 'Best plan', goals[v.goal].title, 'Stop on the next lap', 'The stop that it made'),
       html('tbody', {}, ...laps.map(({lap, place, compound, age, phase, plan, best, next, made}) => html('tr', {}, html('td', {}, lap), cell(place),
         html('td', {class: 'n stops'}, tyre(compound), ` ${age}`), cell({green: '', vsc: 'VSC', sc: 'SC'}[phase]),
         html('td', {class: 'n stops'}, ...(best === null ? ['–'] : plan.length ? stopList(plan.slice(0, 1)) : ['no stop'])), ...[best, next, made].map(rough)))))] : []));
+}
+
+// For each lap of the one car the best answer of the other one, and the other way round.
+function duelTables(answer, chance, head) {
+  if (!answer) return [];
+  const {car, other} = answer, stops = (side, k) => html('td', {class: 'n stops'}, ...(side.plans[k].length ? stopList(side.plans[k]) : ['no stop']));
+  const table = (mine, its, pair) => [html('p', {class: 'note'}, '\u00a0'), html('table', {},
+    head(mine.code, `Best answer of ${its.code}`, ...[car, other].map(side => `${goals[side.goal].title} of ${side.code}`)),
+    html('tbody', {}, ...mine.plans.map((_, k) => html('tr', {}, stops(mine, k), stops(its, its.answers[k]), ...[car, other].map(side => chance(side, ...pair(k, its.answers[k])))))))];
+  return [...table(car, other, (k, reply) => [k, reply]), ...table(other, car, (k, reply) => [reply, k])];
+}
+
+// The car against its rival: what it can expect for each lap of its own stop, from left to right, and for each lap of the other
+// one, from bottom to top.
+let board, atCell = null;  // how the last picture was drawn, for the pointer, and the cell that it is at
+const theDuel = () => duel.key === duelKey(shown.question, shown.total.goal) ? duel : {};
+const CLOSE = goal => goal === 'place' ? 2 : 20;  // what costs more, in places or percentage points, looks all the same: the decision is not there
+function drawDuel() {
+  const {question, total: {goal, plans}} = shown, card = $('duel');
+  const hidden = plans.length < 2 || shown.state.cars.filter(car => !car.out).length < 2, appears = card.hidden && !hidden;
+  card.hidden = hidden;
+  if (appears) howWide('duel-plot');
+  const {answer, reason} = theDuel();
+  card.classList.toggle('stale', !answer && !reason);  // on its way: what is there is of another question
+  if (reason) {
+    say($('duel-title'), 'No duel');
+    say($('duel-verdict'), `${reason[0].toUpperCase()}${reason.slice(1)}.`);
+    for (const id of ['duel-why', 'duel-tiles', 'duel-kept', 'duel-legend', 'duel-plot']) $(id).replaceChildren();
+  }
+  if (hidden || !answer) {
+    board = null;  // nobody should choose a lap for another question
+    if (tipFor === 'duel') noTip();
+    return;
+  }
+  $('rival').value = answer.other.code;
+  if (board?.answer !== answer || board.width !== widths['duel-plot']) drawBoard(answer, goal, question.lap + 1);  // thousands of cells
+  duelWords(answer, goal, question.lap + 1);
+}
+
+function drawBoard(answer, goal, now) {
+  const {car, other} = answer, {code, laps: own} = car, its = other.laps;
+  // From the best chance down to what is too far off. The last laps are left out where they are, except for two of them: first those
+  // of the rival, which would not stop there, and then those of the car.
+  const span = (goal, scores) => {
+    const values = scores.map(scoreOf(goal)), [least, most] = [Math.min(...values), Math.max(...values)];
+    return goal === 'place' ? {best: least, worst: Math.min(most, least + CLOSE(goal)), more: most > least + CLOSE(goal)} : {best: most, worst: Math.max(least, most - CLOSE(goal)), more: least < most - CLOSE(goal)};
+  };
+  const strength = (goal, {best, worst}) => score => Math.min(Math.max((scoreOf(goal)(score) - worst) / (best - worst || 1), 0), 1);
+  const drawn = (laps, ending, seen) => {
+    const last = Math.max(laps.findLastIndex((lap, k) => lap < Infinity && seen(k)), laps[ending] < Infinity ? ending : 0) + 2;
+    return laps.map((_, k) => k).filter(k => laps[k] < Infinity ? k <= last : seen(k) || k === ending || last >= k);
+  };
+  const theirs = strength(other.goal, span(other.goal, other.score.flat())), rows = drawn(its, other.ending, j => other.score.some(line => theirs(line[j]) > 0));
+  const mine = span(goal, car.score.flatMap(line => rows.map(j => line[j]))), strong = strength(goal, mine), cols = drawn(own, car.ending, i => rows.some(j => strong(car.score[i][j]) > 0));
+
+  // Laps are evenly spaced; "never" stands apart from them.
+  const width = widths['duel-plot'], height = 400, left = 44, right = 4, top = 26, bottom = height - 26;
+  const scale = (laps, from, to) => {
+    const [first] = laps, last = laps.findLast(lap => lap < Infinity) ?? first, at = lap => lap === Infinity ? last < Infinity ? last - first + 2.5 : 0 : lap - first;
+    const step = (to - from) / (at(laps.at(-1)) + 1), edge = k => Math.round(from + k * step);
+    return Object.assign(lap => from + (at(lap) + 0.5) * step, {step: Math.abs(step), edges: lap => [edge(at(lap)), edge(at(lap) + 1)].sort((a, b) => a - b)});
+  };
+  const x = scale(cols.map(i => own[i]), left, width - right), y = scale(rows.map(j => its[j]), bottom, top);
+  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${goals[goal].title} of ${code} for each lap of its stop and each lap of ${other.code}`});
+  const cells = svg('g', {fill: 'var(--chosen)', 'shape-rendering': 'crispEdges'});
+  for (const i of cols) for (const j of rows) {
+    const [[x0, x1], [y0, y1]] = [x.edges(own[i]), y.edges(its[j])];
+    cells.append(svg('rect', {x: x0, y: y0, width: x1 - x0, height: y1 - y0, opacity: (0.05 + 0.95 * strong(car.score[i][j])).toFixed(3)}));
+  }
+  picture.append(cells);
+  const name = lap => lap === Infinity ? 'never' : lap === now ? 'now' : lap;
+  const named = (laps, at, room) => laps.filter((lap, k) => k === 0 || lap === Infinity ||
+    lap % (5 * at.step >= room ? 5 : 10) === 0 && [laps[0], laps.at(-1)].every(end => end !== laps[0] && end < Infinity || Math.abs(at(end) - at(lap)) >= room));
+  for (const lap of named(cols.map(i => own[i]), x, 32)) picture.append(svg('text', {x: Math.min(x(lap), width - (lap === Infinity ? 16 : 8)), y: bottom + 18, 'text-anchor': 'middle'}, name(lap)));
+  for (const lap of named(rows.map(j => its[j]), y, 16)) picture.append(svg('text', {x: left - 8, y: y(lap) + 4, 'text-anchor': 'end'}, name(lap)));
+  picture.append(svg('text', {x: 0, y: 12}, `↑ ${other.code} stops on lap`), svg('text', {x: width - right, y: 12, 'text-anchor': 'end'}, `${code} stops on lap →`));
+
+  // For each lap of the one car, the best answer of the other one: where these come together, neither wants to change its lap.
+  const dot = (cx, cy, r, mine) => svg('circle', {cx, cy, r, fill: mine ? 'var(--ink)' : 'var(--surface)', stroke: mine ? 'var(--surface)' : 'var(--ink)', 'stroke-width': mine ? 1 : 1.5});
+  const r = Math.min(4, 0.36 * Math.min(x.step, y.step)), put = (i, j, mine) => { if (cols.includes(i) && rows.includes(j)) picture.append(dot(x(own[i]), y(its[j]), r, mine)); };
+  for (const i of cols) put(i, other.answers[i], false);
+  for (const j of rows) put(car.answers[j], j, true);
+  const ring = (cx, cy, r) => [5, 2.5].map((w, k) => svg('circle', {cx, cy, r, fill: 'none', stroke: k ? 'var(--ink)' : 'var(--surface)', 'stroke-width': w}));
+  const cross = svg('rect', {fill: 'none', stroke: 'var(--ink)', 'stroke-width': 1.5, visibility: 'hidden'});
+  picture.append(...ring(x(own[car.ending]), y(its[other.ending]), 10), cross);
+  $('duel-plot').replaceChildren(picture);
+  board = {answer, width, own, its, cols, rows, x, y, cross};
+
+  const mark = (size, ...marks) => svg('svg', {class: 'key', width: size, height: size}, ...marks), {worst, more} = mine;
+  const fade = svg('svg', {class: 'key', width: 60, height: 12}, ...Array.from({length: 12}, (_, k) => svg('rect', {x: 5 * k, width: 5, height: 12, fill: 'var(--chosen)', opacity: 0.05 + 0.95 * k / 11, 'shape-rendering': 'crispEdges'})));
+  legend('duel-legend', [
+    [fade, `${goals[goal].title.toLowerCase()} of ${code}: ${text(goal, worst)}${more ? goal === 'place' ? ' or more' : ' or less' : ''} to ${text(goal, mine.best)}`],
+    [mark(12, dot(6, 6, 4, true)), `${code}’s best answer`], [mark(12, dot(6, 6, 4, false)), `${other.code}’s`], [mark(18, ...ring(9, 9, 6.5)), 'how it ends']]);
+  if (tipFor === 'duel') showCell(...atCell);
+}
+
+// How it ends, and what it costs to keep to the advice against a rival that knows it.
+function duelWords({car, other}, goal, now) {
+  const {code, laps: own} = car, its = other.laps, gap = of => shown.state.cars.find(car => car.code === of).gap_ms, [ahead, behind] = gap(code) < gap(other.code) ? [code, other.code] : [other.code, code];
+  const mine = own[car.ending], theirs = its[other.ending], when = lap => lap === Infinity ? 'not at all' : lap === now ? 'now' : `around lap ${lap}`;
+  const [[first, lap], [second, then]] = mine <= theirs ? [[code, mine], [other.code, theirs]] : [[other.code, theirs], [code, mine]];
+  say($('duel-title'), `If ${other.code} knows all this, too`);
+  say($('duel-verdict'), lap === Infinity ? 'Neither of them stops again.' : lap === then ? `Both stop ${when(lap)}.` : `${first} stops ${when(lap)}, and ${second} ${when(then)}.`);
+  say($('duel-why'), `Then both do what is best for them, and each sees what the other one does. On each lap, ${ahead} decides first, because it is ahead, and ${behind} can answer.`);
+  const chance = side => html('div', {}, html('dt', {}, `${goals[side.goal].title} of ${side.code}`), html('dd', {}, text(side.goal, scoreOf(side.goal)(side.score[car.ending][other.ending]))));
+  $('duel-tiles').replaceChildren(chance(car), chance(other));
+  const {plans, advice} = view(), kept = own.indexOf(lapOf(plans[advice]));
+  if (kept < 0) return say($('duel-kept'), '');
+  const reply = other.answers[kept];
+  const keeps = own[kept] === Infinity ? 'did not stop at all' : own[kept] === now ? 'stopped now' : `kept to lap ${own[kept]}`;
+  const answers = its[reply] === Infinity ? 'not to stop at all' : its[reply] === now ? 'to stop now' : `to stop on lap ${its[reply]}`;
+  say($('duel-kept'), `The advice above takes for granted that ${other.code} does what it usually does. If ${code} ${keeps}, the best answer of ${other.code} would be ${answers}. ${code} ${goals[goal].tells(text(goal, scoreOf(goal)(car.score[kept][reply])))} then.`);
 }
 
 // The whole race: what the car could still expect after each lap with the best plan, and with a stop on the next lap. This takes
@@ -1278,6 +1455,7 @@ function noTip() {
   places?.marks.forEach(mark => mark.removeAttribute('opacity'));
   wears?.dots.forEach(dot => dot.setAttribute('stroke-width', 1.5));
   drawnStory?.cross.setAttribute('visibility', 'hidden');
+  board?.cross.setAttribute('visibility', 'hidden');
 }
 
 function hover() {
@@ -1349,6 +1527,34 @@ function goTo({lap}) {
   want.stop = null;
   changed();
 }
+
+function showCell(i, j) {  // the numbers of a column and a row
+  const {answer: {car, other}, own, its, cols, rows, x, y, cross} = board;
+  atCell = [Math.min(Math.max(i, 0), cols.length - 1), Math.min(Math.max(j, 0), rows.length - 1)];
+  tipFor = 'duel';
+  const [a, b] = [cols[atCell[0]], rows[atCell[1]]], [[x0, x1], [y0, y1]] = [x.edges(own[a]), y.edges(its[b])];
+  for (const [name, at] of Object.entries({x: x0, y: y0, width: x1 - x0, height: y1 - y0, visibility: 'visible'})) cross.setAttribute(name, at);
+  const plan = ({code, plans}, k) => [`${code} `, ...(plans[k].length ? stopList(plans[k]) : ['without a stop'])];
+  tip($('duel-plot'), x(own[a]), y1 + 12, [...plan(car, a), ' \u00a0against ', ...plan(other, b)],
+      [car, other].map(side => [null, text(side.goal, scoreOf(side.goal)(side.score[a][b])), `${goals[side.goal].title.toLowerCase()} of ${side.code}`]));
+}
+const cellAt = event => {
+  const box = $('duel-plot').getBoundingClientRect(), {own, its, cols, rows, x, y} = board;
+  const near = (laps, scale, at) => laps.reduce((b, lap, k) => Math.abs(scale(lap) - at) < Math.abs(scale(laps[b]) - at) ? k : b, 0);
+  return [near(cols.map(i => own[i]), x, event.clientX - box.left), near(rows.map(j => its[j]), y, event.clientY - box.top)];
+};
+const chooseColumn = i => chooseStop(board.own[board.cols[i]]);
+$('duel-plot').addEventListener('pointermove', event => { if (board) showCell(...cellAt(event)); });
+$('duel-plot').addEventListener('click', event => { if (board) chooseColumn(cellAt(event)[0]); });
+$('duel-plot').addEventListener('pointerleave', noTip);
+$('duel-plot').addEventListener('focus', () => { if (board && $('duel-plot').matches(':focus-visible')) showCell(...atCell ?? [board.cols.indexOf(board.answer.car.ending), board.rows.indexOf(board.answer.other.ending)]); });
+$('duel-plot').addEventListener('blur', noTip);
+$('duel-plot').addEventListener('keydown', event => {
+  const by = {ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[event.key];
+  if (!board || !atCell || !(by || event.key === 'Enter')) return;
+  event.preventDefault();
+  if (by) showCell(atCell[0] + by[0], atCell[1] + by[1]); else chooseColumn(atCell[0]);
+});
 
 $('story-plot').addEventListener('pointermove', event => { if (drawnStory) showLap(lapAt(event)); });
 $('story-plot').addEventListener('click', event => { if (drawnStory) goTo(drawnStory.drawn[lapAt(event)]); });
@@ -1481,7 +1687,7 @@ function glaze() {
   const plates = [...document.querySelectorAll('.glass')];
   // Only Chromium can bend what is behind an element. Elsewhere the glass is blurred, and no more.
   if (navigator.userAgentData?.brands.some(({brand}) => brand === 'Chromium')) {
-    const shapes = new ResizeObserver(entries => { for (const {target} of entries) giveLens(target, plates.indexOf(target), 14); });
+    const shapes = new ResizeObserver(entries => { for (const {target} of entries) if (target.offsetWidth) giveLens(target, plates.indexOf(target), 14); });  // some are hidden at first
     for (const plate of plates) shapes.observe(plate);
     for (const thumb of document.querySelectorAll('.slider i')) giveLens(thumb, thumb.previousSibling.id, 0.41 * thumb.offsetHeight);
   }
@@ -1499,7 +1705,7 @@ function glaze() {
 // ---------------------------------------------------------------- the tables below the charts
 
 // Out of sight they wait until nothing has changed for a moment: the charts need the time while a slider moves.
-const below = {story: drawStory, engines: drawEngines, order: drawOrder}, visible = {}, waiting = new Set();
+const below = {duel: drawDuel, story: drawStory, engines: drawEngines, order: drawOrder}, visible = {}, waiting = new Set();
 function drawBelow(name) {
   if (visible[name]) return below[name]();
   waiting.add(name);
@@ -1532,6 +1738,7 @@ function drawEngines() {
 
 async function compare() {
   if (!shown) return;
+  hurry();
   comparing = true;
   $('compare').disabled = true;
   const question = shown.question, races = 4096, plans = shown.total.plans.length;
@@ -1615,6 +1822,8 @@ function showCars() {
   if (!running.some(car => car.code === code)) options.unshift(html('option', {value: code}, `${code} (out)`));
   $('car').replaceChildren(...options);
   $('car').value = code;
+  $('rival').replaceChildren(...running.filter(car => car.code !== code).map(car => html('option', {value: car.code}, car.code)));
+  $('rival').value = want.rival ?? duel.answer?.other.code;  // or nobody, until the server says who it is
   const best = bestSets(focus());
   for (const input of $('tyre').querySelectorAll('input:not([value=auto])')) {
     const picture = best[compounds.indexOf(input.value)];
@@ -1658,7 +1867,7 @@ function pit(code) {
   changed();
 }
 function anew() {  // another car or race: nothing that was chosen for the last one makes sense
-  want.tyre = want.goal = want.stop = null;
+  want.tyre = want.goal = want.stop = want.rival = null;
 }
 function chooseCar(code) {
   want.car = code;
@@ -1682,6 +1891,7 @@ function remember() {
   if (want.pitted.length) words.pitted = want.pitted.join('-');
   if (want.goal) words.goal = want.goal;
   if (want.stop !== null) words.stop = want.stop === Infinity ? 'never' : want.stop;
+  if (want.rival) words.rival = want.rival;
   clearTimeout(remember.timer);  // browsers limit how often the address may change
   remember.timer = setTimeout(() => history.replaceState(null, '', `#${new URLSearchParams(words)}`), 300);
 }
@@ -1696,6 +1906,7 @@ function recall() {
   want.pitted = [...new Set(words.get('pitted')?.match(/[A-Z]{3}/g))].sort();
   want.goal = one('goal', Object.keys(goals));
   want.stop = words.get('stop') === 'never' ? Infinity : whole('stop');
+  want.rival = words.get('rival')?.match(/^[A-Z]{3}$/)?.[0] ?? null;
   want.engine = one('engine', setup.engines.map(engine => engine.name)) ?? setup.engines[setup.engines.length - 1].name;
 }
 
@@ -1730,6 +1941,7 @@ async function begin() {
   $('race').addEventListener('change', () => { chooseRace($('race').value); anew(); changed(); });
   $('lap').addEventListener('input', () => { want.lap = raceOf(want.race).known_laps[Number($('lap').value)]; changed(); });
   $('car').addEventListener('change', () => chooseCar($('car').value));
+  $('rival').addEventListener('change', () => { want.rival = $('rival').value; hurry(); remember(); redraw(); wake(); });
   $('wear').addEventListener('input', () => { want.wear = Number($('wear').value); changed(); });
   $('compare').addEventListener('click', compare);
   $('numbers').addEventListener('toggle', redraw);
@@ -1739,7 +1951,7 @@ async function begin() {
     for (const {target, contentRect: {width}} of entries) if (width) widths[target.id] = width;  // while it is hidden, it has none
     redraw();
   });
-  for (const id of ['curve', 'places', 'wears', 'story-plot']) {
+  for (const id of ['curve', 'places', 'wears', 'duel-plot', 'story-plot']) {
     howWide(id);
     sizes.observe($(id));
   }

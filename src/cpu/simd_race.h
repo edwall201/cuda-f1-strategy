@@ -43,6 +43,8 @@ constexpr int kTable = 32;  // entries of a table by car
 struct Job {
     const Race* race;
     int focus;
+    int other;  // the second car, or -1
+    uint32_t firm;  // Race::firm, with the focus car
     uint64_t seed;
     int num_plans;
     int num_groups;  // of as many plans as a vector has lanes
@@ -240,9 +242,9 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
         // The plans of the focus car are in the lanes.
         int laps[kMaxStops] = {kNoStop, kNoStop, kNoStop};
         int compounds[kMaxStops] = {};
-        d.sc_age[c] = kNever;
+        const bool firm = job.firm >> c & 1u;
+        d.sc_age[c] = firm ? kNever : race.sc_age[byte_of(word1, 3)];
         if (c != job.focus) {
-            d.sc_age[c] = race.sc_age[byte_of(word1, 3)];
             int k = 0;
             while (byte_of(common[1], 3) >= car.plan_end[k]) {
                 ++k;
@@ -250,6 +252,11 @@ F1_SIMD_NOINLINE void draw_race(const Job& job, uint64_t race_index, Draws& d) {
             const Stop* const stops = car.plans[k].stops;
             int earliest = race.lap + 1;
             for (int i = 0; i < kMaxStops && stops[i].lap != kNoStop; ++i) {
+                if (firm) {
+                    laps[i] = stops[i].lap;
+                    compounds[i] = stops[i].compound;
+                    continue;
+                }
                 int lap = stops[i].lap + race.plan_shift[byte_of(word1, 1 + i)];
                 lap = most(i == 0 ? least(lap, race.laps - 1) : lap, earliest);
                 if (i > 0 && lap > race.laps - kMinStint) {
@@ -371,7 +378,7 @@ F1_SIMD_INLINE void special_place(const Job& job, const Draws& d, const Lap& lap
     M stops = planned;
     if (lap.phase != kGreen) {
         const I age = V::sub(V::set1(lap.number - 1 + kFitBias), fitted_of<V>(record));
-        const I window = V::select(is_focus, V::set1(lap.focus_window), V::set1(lap.window));
+        const I window = V::select(is_among<V>(car, job.firm), V::set1(lap.focus_window), V::set1(lap.window));
         const M soon = V::lt(next_stop, V::add(window, V::set1(lap.number + 1)));
         stops = V::or_m(stops, V::and_not(V::lt(age, V::set1(kMinStint)), soon));
         if (lap.cheap_stop) {
@@ -410,7 +417,7 @@ F1_SIMD_INLINE void special_place(const Job& job, const Draws& d, const Lap& lap
             const I distance = V::sub(V::template srl<kKeyShift>(key), V::template srl<kKeyShift>(other_key));
             M cannot = V::or_m(q.left, V::lt(V::set1(race.cover_gap_ms), distance));
             cannot = V::or_m(cannot, V::lt(other_age, V::set1(kMinStint)));
-            cannot = V::or_m(cannot, V::eq(other_car, V::set1(job.focus)));
+            cannot = V::or_m(cannot, is_among<V>(other_car, job.firm));
             cannot = V::or_m(cannot, V::eq(other_stop, V::set1(kNoStop)));
             const M covers = V::and_not(cannot, stops);
             const I sooner = V::max(V::set1(lap.number + 1), V::sub(other_stop, V::set1(race.cover_laps)));
@@ -660,6 +667,7 @@ void run_races(const Job& job, uint64_t first, long long count, Checkpoint* star
 
             I hashes = V::set1(0);
             I finishes = V::set1(0);
+            I others = V::set1(0);
             M retired = V::no_lane();
             for (int p = 1; p <= job.race->num_cars; ++p) {
                 const I key = f.key[p];
@@ -667,13 +675,16 @@ void run_races(const Job& job, uint64_t first, long long count, Checkpoint* star
                 const M is_focus = V::eq(car, V::set1(job.focus));
                 hashes = V::add(hashes, V::mul(V::template srl<kKeyShift>(key), V::lookup(job.hash_factor, car)));
                 finishes = V::select(is_focus, V::set1(p - 1), finishes);
+                others = V::select(V::eq(car, V::set1(job.other)), V::set1(p - 1), others);
                 retired = V::or_m(retired, V::and_not(V::lt(key, V::set1(kOutKey)), is_focus));
             }
             alignas(64) int32_t hash[V::kLanes];
             alignas(64) int32_t finish[V::kLanes];
+            alignas(64) int32_t other[V::kLanes];
             alignas(64) int32_t out[V::kLanes];
             V::store(hash, hashes);
             V::store(finish, finishes);
+            V::store(other, others);
             V::store(out, V::select(retired, V::set1(1), V::set1(0)));
             if (group == 0) {
                 first_finish = finish[0];
@@ -686,6 +697,7 @@ void run_races(const Job& job, uint64_t first, long long count, Checkpoint* star
                 const int places = first_finish - finish[lane];
                 Tally& t = tallies[plan + lane];
                 ++t.finish[finish[lane]];
+                t.other_finish[other[lane]] += job.other >= 0;
                 t.retired += out[lane];
                 t.wins_gained += finish[lane] == 0 && first_finish != 0;
                 t.wins_lost += finish[lane] != 0 && first_finish == 0;

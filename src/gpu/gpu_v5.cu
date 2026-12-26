@@ -81,10 +81,12 @@ struct Outcome {
     int finish;
     bool retired;
     uint32_t hash;
+    int other;  // where the second car came, or -1
 };
 
 struct Lane {
     int focus;
+    int other;  // the second car, or -1
     uint32_t plan;  // of the focus car
     int first_stop;
     const Draws* race;
@@ -162,6 +164,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
     const Draws& race = *lane.race;
     const Slot& slot = *lane.slot;
     const int focus = lane.focus;
+    const int other = lane.other;
     const auto state = [&](int c) -> uint32_t& { return lane.states[c * 32]; };
     const int laps = g_race->laps;
     const int n = g_race->num_cars;
@@ -202,7 +205,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
             for (int c = 0; c < n; ++c) {
                 const int next = next_stop(state(c));
                 const int age = lap - 1 - record_fitted(record[c]);
-                const int window = c != focus ? g_race->stop_window[phase] : still_out ? 0 : g_race->focus_window[phase];
+                const int window = !is_firm(*g_race, c) ? g_race->stop_window[phase]
+                                   : still_out                 ? 0
+                                                               : g_race->focus_window[phase];
                 if (next > lap &&
                     ((age >= kMinStint && next <= lap + window) || (cheap_stop && age >= sc_age(race.plan[c])))) {
                     early |= 1u << c;
@@ -304,7 +309,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
             for (uint32_t cars = covers & ~stops; cars != 0; cars &= cars - 1) {
                 const int c = __ffs(cars) - 1;
                 const uint32_t s = state(c);
-                if (c != focus && next_stop(s) != kNoStop && lap - record_fitted(record[c]) >= kMinStint) {
+                if (!is_firm(*g_race, c) && next_stop(s) != kNoStop && lap - record_fitted(record[c]) >= kMinStint) {
                     state(c) = with_next_stop(s, max(lap + 1, next_stop(s) - g_race->cover_laps));
                 }
             }
@@ -326,7 +331,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
         }
     }
 
-    Outcome outcome = {0, false, 0};
+    Outcome outcome = {0, false, 0, -1};
 #pragma unroll
     for (int p = 1; p < kPlaces; ++p) {
         if (p <= n) {
@@ -335,6 +340,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, const Lane& lane
             if ((k >> 3 & 31u) == static_cast<uint32_t>(focus)) {
                 outcome.finish = p - 1;
                 outcome.retired = key[p] >= kOutKey;
+            }
+            if ((k >> 3 & 31u) == static_cast<uint32_t>(other)) {
+                outcome.other = p - 1;
             }
         }
     }
@@ -363,8 +371,8 @@ struct Layout {
 };
 
 template <int kCars>
-__global__ void race_kernel(uint64_t seed, uint64_t first_race, int races, int focus, Layout layout, const Plan* plans,
-                            DeviceTally* tallies, bool skip_first) {
+__global__ void race_kernel(uint64_t seed, uint64_t first_race, int races, int focus, int other, Layout layout,
+                            const Plan* plans, DeviceTally* tallies, bool skip_first) {
     extern __shared__ uint32_t shared[];
     char* const memory = reinterpret_cast<char*>(shared);
     Tables& tables = *reinterpret_cast<Tables*>(memory);
@@ -393,7 +401,7 @@ __global__ void race_kernel(uint64_t seed, uint64_t first_race, int races, int f
     set_up_races(seed, focus, block_race, layout.races, draws);
 
     const Plan my_plan = plans[plan];
-    const Lane me = {focus, make_plan(my_plan, kNever), my_plan.stops[0].lap, draws + race, slots + (race - warp_first),
+    const Lane me = {focus, other, make_plan(my_plan, kNever), my_plan.stops[0].lap, draws + race, slots + (race - warp_first),
                      states + lane};
     const Outcome o = simulate<kCars>(seed, block_race + race, me, tables, all);
 
@@ -403,7 +411,7 @@ __global__ void race_kernel(uint64_t seed, uint64_t first_race, int races, int f
     __syncthreads();
     if (t < layout.races * layout.plans && static_cast<long long>(blockIdx.x) * layout.races + race < races &&
         !(plan == 0 && skip_first)) {
-        add_race(tallies + plan, o.finish, o.retired, o.hash, first_finish[race]);
+        add_race(tallies + plan, o.finish, o.retired, o.hash, first_finish[race], o.other);
     }
 }
 
@@ -440,7 +448,8 @@ Result run(const Query& q) {
     // Every group of plans has the first one with it, because the others are compared with that.
     const int group = std::max(max_threads / 2, 32);
 
-    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &q.race, sizeof(Race)));
+    const Race race = gpu::with_focus(q);
+    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &race, sizeof race));
     const int wake = q.race.wake_ms << kKeyShift;
     CUDA_CHECK(cudaMemcpyToSymbol(g_wake, &wake, sizeof wake));
     int start[1 + kMaxCars] = {kNobody};
@@ -485,7 +494,7 @@ Result run(const Query& q) {
         for (std::size_t i = 0; i < groups.size(); ++i) {
             const Layout& l = groups[i].layout;
             race_kernel<<<(races + l.races - 1) / l.races, l.threads, static_cast<std::size_t>(l.bytes())>>>(
-                q.seed, static_cast<uint64_t>(first_race), races, q.focus, l, plans[i]->data(),
+                q.seed, static_cast<uint64_t>(first_race), races, q.focus, q.other, l, plans[i]->data(),
                 tallies.data() + groups[i].first, i > 0);
             CUDA_CHECK(cudaGetLastError());
         }

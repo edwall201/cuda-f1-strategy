@@ -67,6 +67,8 @@ Result run(const Query& q, const Vectors& vectors) {
     Job job = {};
     job.race = &race;
     job.focus = q.focus;
+    job.other = q.other;
+    job.firm = race.firm | 1u << q.focus;
     job.seed = q.seed;
     job.num_plans = static_cast<int>(q.plans.size());
     job.num_groups = static_cast<int>(num_groups);

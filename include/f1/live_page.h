@@ -15,6 +15,10 @@
 //                        in which places it comes out after such a stop, and behind which cars, by the number of races
 //   GET /api/judge       the same, but for a goal other than auto, and &stop=28&tyres=HARD (or auto), or &stop=0 for no stop
 //                        what that stop is worth, and which plan is the best one: see f1::judge()
+//   GET /api/duel        the same as for rejoin, and &other=VER&races=4096 (or other=auto, for the closest rival)
+//                        both cars follow their plans to the lap: what each of them can expect for each pair of plans, and
+//                        how it ends if both do what is best for them, see f1::duel(). Whoever does not want to wait for the
+//                        answer any more only has to close the connection
 //   GET /api/laps        ?race=2024_spain&car=NOR
 //                        the place and the tyres of that car after each lap that the file has, as long as it was in the race
 #pragma once

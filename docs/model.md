@@ -31,7 +31,8 @@ Drawn once per race:
 | Number of stops | one draw for all cars: what makes one team stop once more does it to the others too |
 | Laps of the stops | each planned stop moves by a random number of laps, on its own |
 
-The car in focus follows the plan that is being tested instead.
+The car in focus follows the plan that is being tested instead, and so does its rival in a
+[duel](#two-cars-that-answer-each-other).
 
 ## A lap
 
@@ -40,10 +41,10 @@ The car in focus follows the plan that is being tested instead.
    car, pace and tyres do not count.
 2. **Stops.** A car comes in when its plan says so. Under the VSC it takes a stop that is planned within 3 laps, behind
    the safety car within 6. When a safety car comes out, a car also stops if its tyres are older than a random limit.
-   That is what teams did. The car in focus does what pays instead: it takes stops that are planned within 10 laps under
-   the VSC, and within 22 behind the safety car. Tyres that have done less than 5 laps stay on. A stop costs the loss of
-   this pit lane, which is smaller under the VSC and behind the safety car, plus a random delay. It brings the best set of
-   its compound that the car has [left](#the-sets-that-are-left), or the next best one if the stop before took that.
+   That is what teams did. The car in focus and its rival do what pays instead: they take stops that are planned within 10
+   laps under the VSC, and within 22 behind the safety car. Tyres that have done less than 5 laps stay on. A stop costs the
+   loss of this pit lane, which is smaller under the VSC and behind the safety car, plus a random delay. It brings the best
+   set of its compound that the car has [left](#the-sets-that-are-left), or the next best one if the stop before took that.
 3. **Safety car.** From its second lap on, every car closes up by 17 s per lap until it is in the queue.
 4. **Traffic.** From first to last, each car either keeps its own time or stays 0.7 s behind the car ahead. It passes when
    its own pace would take it across the line first, *and* its lap is faster than that of the other car by more than a
@@ -51,7 +52,8 @@ The car in focus follows the plan that is being tested instead.
    laps) / *T*, one car per lap, and nobody passes under the VSC or behind the safety car.
 5. **Dirty air.** A car that does not pass, but would arrive less than 4 s behind the car ahead, loses 0.15 s for every
    second that it would be closer than that. So a car that would be 1 s behind arrives 0.45 s later.
-6. **Reactions.** When the car within 4 s behind stops, the car ahead brings its next stop forward by up to 5 laps.
+6. **Reactions.** When the car within 4 s behind stops, the car ahead brings its next stop forward by up to 5 laps. The car
+   in focus and its rival keep to their plans.
 
 After the last lap, the order of the times is the result.
 
@@ -229,6 +231,45 @@ in percentage points, or in tenths of a place where the place is the goal:
 
 The planner can be so far off because it names one compound for the next stop, whenever that is, and because a car that is
 alone on the track loses no place by a stop.
+
+### Two cars that answer each other
+
+So far, every rival does what teams usually do. But the one that matters most can do what is best for it, and it sees what the
+car does. On new tyres, the one that stops first gains time on the other. The one that stops last has the better tyres at the
+end. So the best lap for one of them depends on the lap of the other.
+
+The page and `f1_strategy --against` take one rival, by default the car whose mean place at the end is the closest, and
+simulate every plan of the car against every plan of the rival. In Spain after lap 17, that is 48 against 49. Both follow
+their plans to the lap, and all others do what they usually do. The same races show what both can expect, each for its own
+goal. Then [`play()`](../src/duel.cpp) goes from the last lap back to the first one. On each lap the car that is ahead decides
+first whether to come in, because it gets to the pit lane first, and the one behind has seen that when it decides. A car comes
+in unless waiting is better for it. Once one of them has stopped, the other one takes the lap that is the best then. In 400
+small games made up by chance, this ends like a [search](../tests/test_duel.cpp) through all decisions.
+
+After 15 to 55% of the distance of the 73 races, one car was less than 3 s behind another 1,928 times, and both still had a
+choice. In 844 of these situations, both could still win. This is what they could expect:
+
+| Chance to win | The car ahead | The car behind |
+|---|---:|---:|
+| with its best plan, if the other one does what it usually does | 26.1% | 20.7% |
+| if both answer each other | 23.6% | 15.3% |
+| if it keeps to the best plan above, and the other one answers that | 22.3% | 13.9% |
+
+It cost the car ahead more than one point to keep to that plan in 36% of the cases, and more than three in 13%.
+
+Real teams do watch each other, so this should come closer to what they do. In 1,012 of the situations, both cars stopped
+before a safety car came out, and the programs did not tell one of them to stay out. The first of the two stops came 4.7 laps
+earlier than by the advice for each of them alone, and 2.1 laps earlier than by this game. The mean error is 6.35 ± 0.16
+laps with the advice, and 4.96 ± 0.14 with the game. Which of the two comes in first, neither knows well: they are right in
+63% and 65% of the cases.
+
+The laps are less certain than those of the advice, because a small change on one lap can change the whole game. With 65,536
+races for each pair of laps, as on the page with a GPU, both were within one lap of the answer from 131,072 other races in 82%
+of 80 situations, and within three laps in 94%. The chances were off by 0.17 points on average. That is why the page says
+"around lap 30".
+
+Each car has one plan for each lap here, the one that is best against the usual rivals. With all others that come within
+eight points of it, 130 plans for each car on average, the game ended on the same laps in 95% of 128 situations.
 
 ### Constants
 
@@ -476,5 +517,7 @@ also knows what its drivers say about the tyres.
   forward leaves the later ones where they were, so the tyres in between can do more laps than they may. In Qatar 2025 and
   2026, that happens to at most 8% of the simulated cars. And in Qatar 2023, the laps out of the pits and back into them did
   not count. Here they do, so a used set comes off up to two laps too early.
-- Not modelled: lapped cars, damage, team orders, time penalties, tyres that suddenly give up. Tyres do not wear under the
-  VSC or behind the safety car.
+- Not modelled: lapped cars, damage, team orders, time penalties, tyres that suddenly give up, and a car that has to wait
+  because the other one of its team is still at the pit stop. 47 of 2,129 stops came less than 6 s after that car, all but 3
+  under a VSC or a safety car, and took 2 s longer than others (median). Tyres do not wear under the VSC or behind the
+  safety car.

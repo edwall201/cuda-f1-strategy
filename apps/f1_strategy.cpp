@@ -12,6 +12,7 @@
 
 #include "cli.h"
 #include "f1/choice.h"
+#include "f1/duel.h"
 #include "f1/engine.h"
 #include "f1/race_file.h"
 #include "f1/stats.h"
@@ -31,6 +32,7 @@ struct Options {
     unsigned long long seed = 1;
     int neutral = f1::kGreen;
     std::string pitted;
+    std::string against;
     bool rivals = false;
     bool wear = false;
     bool whole_race = false;
@@ -52,6 +54,9 @@ void print_usage(const char* prog) {
         "  --engine NAME   see --list (default: the last one in the list)\n"
         "  --seed S        random seed (default 1)\n"
         "  --rivals        also print the state of the race and what the others are expected to do\n"
+        "  --against CODE  also ask what happens if this car does not do what it usually does, but what is best for it, and\n"
+        "                  both answer the stop of the other one. With auto, it is the car that will most likely finish next\n"
+        "                  to it. Every pair of laps gets an eighth of the races\n"
         "  --wear          also ask whether the advice holds for other tyre wear, in each of the cases of the race file\n"
         "  --whole-race    instead: what the car could still expect after each lap that the file has, with the best plan,\n"
         "                  with a stop on the next lap, and with the one that it made there. Goes with --race, --car, --goal\n"
@@ -103,6 +108,8 @@ Options parse_args(int argc, char** argv) {
             o.engine = value();
         } else if (arg == "--seed") {
             o.seed = parse_seed(value());
+        } else if (arg == "--against") {
+            o.against = value();
         } else if (arg == "--rivals") {
             o.rivals = true;
         } else if (arg == "--wear") {
@@ -153,6 +160,55 @@ std::string describe(const f1::Rejoin& stop, const f1::Snapshot& s) {
     return text;
 }
 
+const char* const kWhat[] = {"chance to win", "chance of a podium", "chance of the top 10", "mean finishing place"};
+
+// What score() says about this goal, in percent, or as a place.
+std::string describe(double score, f1::Goal goal) {
+    char text[32];
+    std::snprintf(text, sizeof text, goal == f1::kPlace ? "%.2f" : "%.1f%%", goal == f1::kPlace ? -score : 100.0 * score);
+    return text;
+}
+
+// The other car does what is best for it, too: when does each of them stop then?
+void print_duel(const f1::Snapshot& s, int car, const f1::Candidates& own, const Options& o) {
+    const int other = o.against == "auto" ? f1::closest_rival(s, car) : s.car(o.against);
+    if (other < 0 || s.race.cars[other].out) {
+        fail(o.against == "auto" ? "there is no other car in the race" : o.against + " is not in the race");
+    }
+    if (other == car) {
+        fail(o.car + " cannot race against itself");
+    }
+    const std::string& code = s.codes[static_cast<std::size_t>(other)];
+    const f1::Candidates others = f1::choose_plans(s, other, f1::kBestTyres, f1::kWithinReach);
+    if (others.plans.empty()) {
+        fail("no legal plan is left for " + code);
+    }
+    const long long races = std::max(o.races / 8, 1LL);
+    const f1::Duel d = f1::duel(s, car, own, other, others, races, o.seed);
+    const auto stop = [&](int c, const f1::Plan& plan) {
+        return plan.stops[0].lap == f1::kNoStop ? std::string("never") : "lap " + describe(s, c, plan, 0, 1);
+    };
+    const bool is_ahead = s.race.cars[car].gap_ms < s.race.cars[other].gap_ms;
+    std::printf("\n%s against %s, if both do what is best for them, and see what the other one does (%s is ahead, and decides "
+                "first on each lap):\n",
+                o.car.c_str(), code.c_str(), (is_ahead ? o.car : code).c_str());
+    const auto [x, y] = d.ending;
+    std::printf("%s stops: %s, %s: %s. The %s of %s is %s then, and the %s of %s %s.\n", o.car.c_str(),
+                stop(car, own.plans[x]).c_str(), code.c_str(), stop(other, others.plans[y]).c_str(), kWhat[own.goal],
+                o.car.c_str(), describe(d.score[x][y], own.goal).c_str(), kWhat[others.goal], code.c_str(),
+                describe(d.other_score[x][y], others.goal).c_str());
+    std::printf("\nif %s stops     best for %s     %s     %s     (%lld races for each pair of laps, %.1f ms)\n", code.c_str(),
+                o.car.c_str(), o.car.c_str(), code.c_str(), races, d.elapsed_ms);
+    for (std::size_t k = 0; k < others.plans.size(); ++k) {
+        std::size_t best = 0;
+        for (std::size_t i = 0; i < own.plans.size(); ++i) {
+            best = d.score[i][k] > d.score[best][k] ? i : best;
+        }
+        std::printf("%-12s     %-12s %7s %7s\n", stop(other, others.plans[k]).c_str(), stop(car, own.plans[best]).c_str(),
+                    describe(d.score[best][k], own.goal).c_str(), describe(d.other_score[best][k], others.goal).c_str());
+    }
+}
+
 // What this race asks of a car on top of the usual rules.
 void print_rules(const f1::Snapshot& s, const std::string& code) {
     const f1::SpecialRules usual, rules = s.rules_for(s.car(code));
@@ -191,9 +247,8 @@ int whole_race(const f1::RaceFile& file, const Options& o) {
     if (goal == f1::kWithinReach) {  // the same one for all laps, or the numbers could not be compared
         goal = f1::choose_plans(first, first.car(o.car), f1::kBestTyres, goal).goal;
     }
-    const char* const what[] = {"chance to win", "chance of a podium", "chance of the top 10", "mean finishing place"};
     std::printf("%s %s, %s: its %s after each lap\n", file.title.c_str(), file.date.substr(0, 4).c_str(), o.car.c_str(),
-                what[goal]);
+                kWhat[goal]);
     print_rules(first, o.car);
     std::printf("\nlap      place  tyres     best plan       next lap    as raced\n");
     for (const int lap : laps) {
@@ -335,6 +390,9 @@ int run(const Options& o) {
     }
     std::printf("\ncomes out: its places one lap after the stop, without the best and the worst tenth of the races, and the car "
                 "that is most often ahead\n");
+    if (!o.against.empty()) {
+        print_duel(s, car, chosen, o);
+    }
     if (o.wear) {
         const f1::Plan& plan = q.plans[f1::advised(r.plans, o.races, chosen.goal)];
         const f1::Stop stop = plan.stops[0];

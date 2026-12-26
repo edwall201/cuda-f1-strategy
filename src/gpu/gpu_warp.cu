@@ -63,9 +63,10 @@ struct Outcome {
     int finish;
     bool retired;
     uint32_t hash;
+    int other;  // where the second car came, or -1
 };
 
-__device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board& board) {
+__device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, int other, Board& board) {
     const int lane = threadIdx.x & 31;
     const int laps = g_race->laps;
     const int n = g_race->num_cars;
@@ -133,7 +134,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board
             stops = next_stop(car.state) <= lap;
             if (!is_green && !stops) {
                 const int age = lap - 1 - fitted(car.tyres);
-                const int window = c != focus ? g_race->stop_window[phase] : still_out ? 0 : g_race->focus_window[phase];
+                const int window = !is_firm(*g_race, c) ? g_race->stop_window[phase]
+                                   : still_out                 ? 0
+                                                               : g_race->focus_window[phase];
                 stops = (age >= kMinStint && next_stop(car.state) <= lap + window) ||
                         (cheap_stop && age >= sc_age(car.plan));
             }
@@ -208,7 +211,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board
         if (stopping != 0) {
             // Cover a stop by the car right behind.
             const int start_behind = __shfl_down_sync(0xffffffffu, start, 1);
-            if (racing && !stops && lane < 31 && (stopping >> (lane + 1) & 1u) && c != focus &&
+            if (racing && !stops && lane < 31 && (stopping >> (lane + 1) & 1u) && !is_firm(*g_race, c) &&
                 next_stop(car.state) != kNoStop && lap - fitted(car.tyres) >= kMinStint &&
                 start_behind - start <= g_race->cover_gap_ms) {
                 car.state = with_next_stop(car.state, max(lap + 1, next_stop(car.state) - g_race->cover_laps));
@@ -240,6 +243,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board
 
     Outcome outcome;
     outcome.finish = __ffs(__ballot_sync(0xffffffffu, lane < n && car_of(car.key) == focus)) - 1;
+    outcome.other = __ffs(__ballot_sync(0xffffffffu, lane < n && car_of(car.key) == other)) - 1;
     outcome.retired = outcome.finish >= running;
     outcome.hash = lane < n ? hash_time(car.key) : 0;
 #pragma unroll
@@ -250,20 +254,20 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, Board
     return outcome;
 }
 
-__global__ void race_kernel(uint64_t seed, long long first_race, int races, int focus, bool is_first_plan,
-                            unsigned char* first_finish, DeviceTally* tally) {
+__global__ void race_kernel(uint64_t seed, long long first_race, int races, int focus, int other,
+                            bool is_first_plan, unsigned char* first_finish, DeviceTally* tally) {
     extern __shared__ Board boards[];
     const int warp = threadIdx.x / 32;
     const int i = blockIdx.x * (blockDim.x / 32) + warp;
     if (i >= races) {
         return;
     }
-    const Outcome o = simulate(seed, static_cast<uint64_t>(first_race + i), focus, boards[warp]);
+    const Outcome o = simulate(seed, static_cast<uint64_t>(first_race + i), focus, other, boards[warp]);
     if (threadIdx.x % 32 == 0) {
         if (is_first_plan) {
             first_finish[i] = static_cast<unsigned char>(o.finish);
         }
-        add_race(tally, o.finish, o.retired, o.hash, first_finish[i]);
+        add_race(tally, o.finish, o.retired, o.hash, first_finish[i], o.other);
     }
 }
 
@@ -275,7 +279,8 @@ Result run_gpu_warp(const Query& q) {
     constexpr long long kRacesPerLaunch = 1 << 17;
     const int threads = gpu::block_size(race_kernel, q.threads_per_block);
     const int warps = threads / 32;
-    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &q.race, sizeof(Race)));
+    const Race race = gpu::with_focus(q);
+    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &race, sizeof race));
     gpu::DeviceArray<unsigned char> first_finish(
         static_cast<std::size_t>(std::min(q.races, q.races_per_launch > 0 ? q.races_per_launch : kRacesPerLaunch)));
     gpu::DeviceArray<DeviceTally> tallies(q.plans.size());
@@ -286,7 +291,7 @@ Result run_gpu_warp(const Query& q) {
         for (std::size_t k = 0; k < q.plans.size(); ++k) {
             CUDA_CHECK(cudaMemcpyToSymbol(g_plan, &q.plans[k], sizeof(Plan)));
             race_kernel<<<(races + warps - 1) / warps, threads, warps * sizeof(Board)>>>(
-                q.seed, first_race, races, q.focus, k == 0, first_finish.data(), tallies.data() + k);
+                q.seed, first_race, races, q.focus, q.other, k == 0, first_finish.data(), tallies.data() + k);
             CUDA_CHECK(cudaGetLastError());
         }
     });

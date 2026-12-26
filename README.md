@@ -32,6 +32,16 @@ holds in only 6 of them, and in 10 an earlier stop is clearly better. The race w
 and a half times as fast as expected, and every car stopped at least twice. For that wear, the program says lap 25, for
 mediums, and once more on lap 47. Norris stopped on laps 23, for mediums, and 47, and finished second, 2.2 s behind.
 
+**And if Verstappen's team knows all this, too?** So far, it does what teams usually do. But both teams can do what is best
+for them, and answer each other. So the page also simulates every lap of the one against every lap of the other, and
+[plays that through](docs/model.md#two-cars-that-answer-each-other) from the last lap back to the first. Norris stops around
+lap 30 then, and Verstappen, on new mediums, around lap 44. Norris wins 51%, and no longer 56%.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/duel_dark.jpg">
+  <img src="docs/duel_light.jpg" width="900" alt="Each lap of Norris from left to right against each lap of Verstappen from bottom to top. The darker the cell, the better for Norris. Black dots show the best lap of Norris for each lap of Verstappen, white ones the best lap of Verstappen for each lap of Norris. They meet near lap 30 and lap 44, where a ring shows how it ends.">
+</picture>
+
 [Run it](#run-it) · [Speed](#speed) · [How it is checked](#how-it-is-checked) · [What it leaves out](#what-it-leaves-out) ·
 [The model](docs/model.md) · [Optimization log](docs/optimization_log.md)
 
@@ -84,12 +94,12 @@ The [optimization log](docs/optimization_log.md) has the measurements of each st
 **Equal, not close.** Every time is a whole number of milliseconds, like the official timing, and every random number
 depends only on the race, the lap and the car that it is for. So a race has one correct result. Each engine has to
 reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be read, with the same places and the same times
-to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
+to the millisecond: 3.6 million races in 24 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 848 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 745. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 86 led to better tests.
+**Mistakes on purpose.** 954 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 840. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 97 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -159,8 +169,8 @@ between all the engines: the answer stays the same, only the waiting changes. Be
 depends on the tyre wear](docs/model.md#how-sure-is-the-advice). Without a GPU they take a few seconds. The card on the
 right says where the car comes out after the stop, behind whom if that is clear enough, and what the same stop would give on
 other tyres. A broken ring means that the tyres are not new, and a faded one that there are none left. In the running order,
-a click on the tyres of a rival asks [what if it had just pitted](docs/model.md#what-if-a-car-had-just-pitted). The server
-listens on this computer only.
+a click on the tyres of a rival asks [what if it had just pitted](docs/model.md#what-if-a-car-had-just-pitted). The card with
+all the pairs of laps is about the closest rival, or the one that you choose there. The server listens on this computer only.
 
 Which tyres to change to, and how many more stops should follow, depends on the lap, on the traffic and on what counts: a win,
 the podium, the top 10 or the mean place. So the programs first try all of that in a short simulation, and keep
@@ -174,6 +184,7 @@ build\f1_strategy.exe --lap 17 --car NOR          # the same question on the com
 build\f1_strategy.exe --lap 17 --car NOR --sc     # and if a safety car comes out now?
 build\f1_strategy.exe --lap 17 --car NOR --pitted LEC,PIA   # or if these two had just pitted?
 build\f1_strategy.exe --lap 17 --car NOR --wear   # does the advice hold for other tyre wear?
+build\f1_strategy.exe --lap 17 --car NOR --against VER      # and if Verstappen's team answers that?
 build\f1_bench.exe                                # times every engine, half a minute
 ```
 
@@ -234,6 +245,7 @@ that lap.
 | [`src/cpu/simd_race.h`](src/cpu/simd_race.h) | the same for vectors of 8 (AVX2, NEON) and 16 plans (AVX-512) |
 | [`src/gpu/`](src/gpu) | the GPU versions, one file each (v3 is an option of v2) |
 | [`src/planner.cpp`](src/planner.cpp), [`src/choice.cpp`](src/choice.cpp) | the fastest stops alone on the track, and how many of them are best in traffic |
+| [`src/duel.cpp`](src/duel.cpp) | two cars that answer each other's stops |
 | [`src/live_page.cpp`](src/live_page.cpp), [`web/index.html`](web/index.html) | the server and the page |
 | [`calibrate/`](calibrate) | downloads the data, fits the parameters, checks the forecasts |
 | [`tests/`](tests) | rules with known answers, engine against engine, the fit on races that the simulator made up, the page in a browser |

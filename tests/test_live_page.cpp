@@ -1,6 +1,7 @@
 // The web server of the live page, asked over a real connection.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 
 #include "f1/choice.h"
 #include "f1/data.h"
+#include "f1/duel.h"
 #include "f1/engine.h"
 #include "f1/live_page.h"
 #include "f1/race_file.h"
@@ -348,6 +350,71 @@ void judges_a_stop() {
     expect(as_told("NOR", f1::kWin, f1::kBestTyres, {17, f1::kHard}, "&stop=17&tyres=HARD"), "and null for a lap that is over");
 }
 
+void tells_a_duel() {
+    std::printf("Two cars that answer each other\n");
+    Served s;
+    const f1::Snapshot now = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    const int nor = now.car("NOR"), ver = now.car("VER");
+    const f1::Candidates own = f1::choose_plans(now, nor, f1::kHard, f1::kPodium);
+    const f1::Candidates its = f1::choose_plans(now, ver, f1::kBestTyres, f1::kWithinReach);
+    const f1::Duel d = f1::duel(now, nor, own, ver, its, 64);
+    const auto side = [&](int car, const f1::Candidates& c, std::size_t ending, const f1::Pairs& score) {
+        std::string plans, table;
+        for (const f1::Plan& plan : c.plans) {
+            std::string stops;
+            const auto laps_done = now.laps_done(car, plan);
+            for (std::size_t k = 0; k < f1::kMaxStops && plan.stops[k].lap != f1::kNoStop; ++k) {
+                const char* const tyres = f1::to_string(static_cast<f1::Compound>(plan.stops[k].compound));
+                stops += (k == 0 ? "[" : ",[") + std::to_string(plan.stops[k].lap) + ",\"" + tyres + "\"," +
+                         std::to_string(laps_done[k]) + "]";
+            }
+            plans += (plans.empty() ? "[" : ",[") + stops + "]";
+        }
+        for (const std::vector<double>& row : score) {
+            table += table.empty() ? "[" : ",[";
+            for (std::size_t k = 0; k < row.size(); ++k) {
+                char number[32];
+                std::snprintf(number, sizeof number, k == 0 ? "%.6g" : ",%.6g", row[k]);
+                table += number;
+            }
+            table += "]";
+        }
+        return "{\"code\":\"" + now.codes[static_cast<std::size_t>(car)] + "\",\"goal\":\"" + f1::to_string(c.goal) +
+               "\",\"ending\":" + std::to_string(ending) + ",\"plans\":[" + plans + "],\"score\":[" + table + "]}";
+    };
+    const std::string ask = "/api/duel?" + kSituation + "&goal=podium&car=NOR&compound=HARD&races=";
+    const auto told = [&](const std::string& question) {
+        const std::string body = s.get(question).body;
+        const std::size_t at = body.find(",\"races\":");  // before that, there is how long it took
+        return at == std::string::npos ? body : body.substr(at);
+    };
+    const std::string expected = ",\"races\":64,\"car\":" + side(nor, own, d.ending.plan, d.score) +
+                                 ",\"other\":" + side(ver, its, d.ending.other_plan, d.other_score) + "}";
+    expect(told(ask + "64&other=VER") == expected, "Norris on hards for the podium, against Verstappen");
+    expect(told(ask + "64&other=auto") == expected, "who is also the closest rival");
+
+    // It takes a while, and nobody waits for the answer. The next one should not have to wait for it either.
+    const auto ms_since = [](std::chrono::steady_clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    auto start = std::chrono::steady_clock::now();
+    s.get(ask + "256&other=VER");
+    const long long races = std::min(32768LL, 256 * static_cast<long long>(1.0 + 1500.0 / ms_since(start)));
+    const std::string much = ask + std::to_string(races) + "&other=VER";
+    start = std::chrono::steady_clock::now();
+    s.get(much);
+    const double whole = ms_since(start);
+    httplib::Client impatient{"127.0.0.1", s.port};
+    impatient.set_read_timeout(std::chrono::milliseconds(50));
+    const bool gave_up = !impatient.Get(much);
+    impatient.stop();
+    start = std::chrono::steady_clock::now();
+    const bool answered = s.get("/api/laps?race=2024_spain&car=NOR").status == 200;
+    const double waited = ms_since(start);
+    expect(gave_up && answered && waited < whole / 2, "it stops when the connection is closed: %.0f ms later instead of %.0f",
+           waited, whole);
+}
+
 void tells_a_race_lap_by_lap() {
     std::printf("One car, lap by lap\n");
     Served s;
@@ -382,6 +449,11 @@ void refuses_the_rest() {
     refuses("a stop for tyres that nobody has", 400, judge + "&goal=win&stop=30&tyres=WOOD");
     refuses("to judge a stop without a goal", 400, judge + "&goal=auto&stop=30&tyres=HARD");
     refuses("the laps of an unknown race", 400, "/api/laps?race=1950_spain&car=NOR");
+    const std::string duel = "/api/duel?" + kSituation + "&goal=win&car=NOR&compound=HARD";
+    refuses("a duel without a rival", 400, duel + "&races=1");
+    refuses("a duel with an unknown car", 400, duel + "&races=1&other=XYZ");
+    refuses("a duel of a car with itself", 400, duel + "&races=1&other=NOR");
+    refuses("too many races for each pair of plans", 400, duel + "&races=65537&other=VER");
     refuses("a missing parameter", 400, "/api/state?race=2024_spain&lap=17&neutral=sc");
     refuses("no races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=0");
     refuses("too many races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=1048577");
@@ -400,5 +472,5 @@ void refuses_the_rest() {
 
 int main() {
     return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, tells_special_rules, runs_the_engines,
-                            tells_where_it_comes_out, judges_a_stop, tells_a_race_lap_by_lap, refuses_the_rest);
+                            tells_where_it_comes_out, judges_a_stop, tells_a_duel, tells_a_race_lap_by_lap, refuses_the_rest);
 }

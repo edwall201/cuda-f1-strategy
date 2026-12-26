@@ -21,6 +21,7 @@
 
 #include "f1/choice.h"
 #include "f1/data.h"
+#include "f1/duel.h"
 #include "f1/engine.h"
 #include "f1/race_file.h"
 #include "httplib.h"
@@ -30,11 +31,15 @@ namespace {
 
 // The most that one request may ask for: a slow engine would keep the others waiting.
 constexpr long long kMostRaces = 1 << 20;
+constexpr long long kMostRacesPerPair = 1 << 16;  // of plans, of which there can be 4,000
 
 // The request is wrong, not the server.
 struct BadRequest : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+// The connection was closed before the answer was there.
+struct GaveUp {};
 
 // Writes JSON from front to back, and adds the commas.
 class Json {
@@ -382,10 +387,10 @@ struct LivePage::Impl {
     }
 
     // Whose stop.
-    static int car_of(const httplib::Request& request, const Snapshot& now) {
-        const int car = now.car(text_param(request, "car"));
+    static int car_of(const httplib::Request& request, const Snapshot& now, const char* name = "car") {
+        const int car = now.car(text_param(request, name));
         if (car < 0 || now.race.cars[car].out) {
-            throw BadRequest(text_param(request, "car") + " is not in the race");
+            throw BadRequest(text_param(request, name) + " is not in the race");
         }
         return car;
     }
@@ -410,8 +415,9 @@ struct LivePage::Impl {
 
     // The plans to compare for this car.
     static const Candidates& candidates(const httplib::Request& request, Situation& s, int car) {
-        const int compound = compound_of(request);
-        const Goal goal = goal_of(request);
+        return candidates(s, car, compound_of(request), goal_of(request));
+    }
+    static const Candidates& candidates(Situation& s, int car, int compound, Goal goal) {
         const std::array<int, 3> asked = {car, compound, goal};
         auto known = s.plans.find(asked);
         if (known == s.plans.end()) {
@@ -464,6 +470,46 @@ struct LivePage::Impl {
         json.open('{').key("plan");
         stops(json, j.best_plan.stops, s.now.laps_done(car, j.best_plan));
         return json.field("best", j.best).field("same_lap", j.same_lap).field("stop", j.stop).close('}').text();
+    }
+
+    std::string duel(const httplib::Request& request) {
+        Situation& s = situation(request);
+        const int car = car_of(request, s.now);
+        const bool closest = text_param(request, "other") == "auto";
+        const int other = closest ? closest_rival(s.now, car) : car_of(request, s.now, "other");
+        if (other < 0 || other == car) {
+            throw BadRequest(other < 0 ? "no other car is left in the race" : "a car has no duel with itself");
+        }
+        const long long each = number_param(request, "races", 1, kMostRacesPerPair);
+        const Candidates& own = candidates(request, s, car);
+        const Candidates& others = candidates(s, other, kBestTyres, kWithinReach);
+        const Duel d = f1::duel(s.now, car, own, other, others, each, 1, [&] {
+            if (request.is_connection_closed()) {
+                throw GaveUp();
+            }
+        });
+
+        Json json;
+        json.open('{').field("ms", d.elapsed_ms).field("races", each);
+        const auto side = [&](const char* name, int c, const Candidates& mine, const Pairs& score, std::size_t ending) {
+            json.key(name).open('{').field("code", s.now.codes[static_cast<std::size_t>(c)]).field("goal", to_string(mine.goal));
+            json.field("ending", static_cast<int>(ending)).key("plans").open('[');
+            for (const Plan& plan : mine.plans) {
+                stops(json, plan.stops, s.now.laps_done(c, plan));
+            }
+            json.close(']').key("score").open('[');  // [plan of the car][plan of the other one]
+            for (const std::vector<double>& row : score) {
+                json.open('[');
+                for (const double v : row) {
+                    json.value(v);
+                }
+                json.close(']');
+            }
+            json.close(']').close('}');
+        };
+        side("car", car, own, d.score, d.ending.plan);
+        side("other", other, others, d.other_score, d.ending.other_plan);
+        return json.close('}').text();
     }
 
     std::string run(const httplib::Request& request) {
@@ -526,6 +572,8 @@ struct LivePage::Impl {
                 response.set_content(make(request), "application/json");
             } catch (const BadRequest& e) {
                 fail(400, e.what());
+            } catch (const GaveUp&) {
+                fail(503, "nobody waits for this answer any more");
             } catch (const std::invalid_argument& e) {  // a parameter that the rules or an engine cannot take
                 fail(400, e.what());
             } catch (const std::exception& e) {
@@ -579,6 +627,7 @@ LivePage::LivePage(const std::filesystem::path& page, const std::filesystem::pat
     i.answer("/api/run", [&i](const httplib::Request& request) { return i.run(request); });
     i.answer("/api/rejoin", [&i](const httplib::Request& request) { return i.rejoin(request); });
     i.answer("/api/judge", [&i](const httplib::Request& request) { return i.judge(request); });
+    i.answer("/api/duel", [&i](const httplib::Request& request) { return i.duel(request); });
 }
 
 LivePage::~LivePage() = default;

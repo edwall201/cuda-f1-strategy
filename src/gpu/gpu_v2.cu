@@ -19,6 +19,7 @@ struct Outcome {
     int finish;
     bool retired;
     uint32_t hash;
+    int other;  // where the second car came, or -1
 };
 
 constexpr int kBitWords = 4 * kDrawsPerLap;
@@ -45,7 +46,7 @@ struct SharedTables {
 };
 
 template <typename Lookup>
-__device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, uint32_t* shared, int threads,
+__device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, int other, uint32_t* shared, int threads,
                             const Lookup& tables) {
     const auto state = [&](int c) -> uint32_t& { return shared[c * threads]; };
     const auto bits = [&](int i) -> uint32_t& { return shared[(kMaxCars + i) * threads]; };
@@ -115,7 +116,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, uint3
             for (int c = 0; c < n; ++c) {
                 const int next = next_stop(state(c));
                 const int age = lap - 1 - fitted(tyres[c]);
-                const int window = c != focus ? g_race->stop_window[phase] : still_out ? 0 : g_race->focus_window[phase];
+                const int window = !is_firm(*g_race, c) ? g_race->stop_window[phase]
+                                   : still_out                 ? 0
+                                                               : g_race->focus_window[phase];
                 if (next > lap && ((age >= kMinStint && next <= lap + window) || (cheap_stop && age >= sc_age(plan[c])))) {
                     early |= 1u << c;
                     state(c) = with_next_stop(state(c), lap);
@@ -207,7 +210,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, uint3
             for (uint32_t cars = covers & ~stops; cars != 0; cars &= cars - 1) {
                 const int c = __ffs(cars) - 1;
                 const uint32_t s = state(c);
-                if (c != focus && next_stop(s) != kNoStop && lap - fitted(tyres[c]) >= kMinStint) {
+                if (!is_firm(*g_race, c) && next_stop(s) != kNoStop && lap - fitted(tyres[c]) >= kMinStint) {
                     state(c) = with_next_stop(s, max(lap + 1, next_stop(s) - g_race->cover_laps));
                 }
             }
@@ -229,7 +232,7 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, uint3
         }
     }
 
-    Outcome outcome = {0, false, 0};
+    Outcome outcome = {0, false, 0, -1};
 #pragma unroll
     for (int p = 0; p < kMaxCars; ++p) {
         if (p < n) {
@@ -238,6 +241,9 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, uint3
                 outcome.finish = p;
                 outcome.retired = p >= running;
             }
+            if (car_of(key[p]) == other) {
+                outcome.other = p;
+            }
         }
     }
     outcome.hash = finish_hash(outcome.hash, static_cast<uint32_t>(race_index));
@@ -245,8 +251,8 @@ __device__ Outcome simulate(uint64_t seed, uint64_t race_index, int focus, uint3
 }
 
 template <bool kSharedTables>
-__global__ void race_kernel(uint64_t seed, long long first_race, int races, int focus, bool is_first_plan,
-                            unsigned char* first_finish, DeviceTally* tally) {
+__global__ void race_kernel(uint64_t seed, long long first_race, int races, int focus, int other,
+                            bool is_first_plan, unsigned char* first_finish, DeviceTally* tally) {
     extern __shared__ uint32_t shared[];
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     const uint64_t race_index = static_cast<uint64_t>(first_race + i);
@@ -263,17 +269,17 @@ __global__ void race_kernel(uint64_t seed, long long first_race, int races, int 
         if (i >= races) {
             return;
         }
-        o = simulate(seed, race_index, focus, own, blockDim.x, SharedTables{&tables});
+        o = simulate(seed, race_index, focus, other, own, blockDim.x, SharedTables{&tables});
     } else {
         if (i >= races) {
             return;
         }
-        o = simulate(seed, race_index, focus, own, blockDim.x, ConstantTables{});
+        o = simulate(seed, race_index, focus, other, own, blockDim.x, ConstantTables{});
     }
     if (is_first_plan) {
         first_finish[i] = static_cast<unsigned char>(o.finish);
     }
-    add_race(tally, o.finish, o.retired, o.hash, first_finish[i]);
+    add_race(tally, o.finish, o.retired, o.hash, first_finish[i], o.other);
 }
 
 template <bool kSharedTables>
@@ -286,7 +292,8 @@ Result run(const Query& q) {
     const auto kernel = race_kernel<kSharedTables>;
     const int threads =
         std::min(gpu::block_size(kernel, q.threads_per_block), ((48 << 10) - kTableBytes) / kBytes / 32 * 32);
-    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &q.race, sizeof(Race)));
+    const Race race = gpu::with_focus(q);
+    CUDA_CHECK(cudaMemcpyToSymbol(g_race, &race, sizeof race));
     gpu::DeviceArray<unsigned char> first_finish(
         static_cast<std::size_t>(std::min(q.races, q.races_per_launch > 0 ? q.races_per_launch : kRacesPerLaunch)));
     gpu::DeviceArray<DeviceTally> tallies(q.plans.size());
@@ -297,7 +304,7 @@ Result run(const Query& q) {
         for (std::size_t k = 0; k < q.plans.size(); ++k) {
             CUDA_CHECK(cudaMemcpyToSymbol(g_plan, &q.plans[k], sizeof(Plan)));
             kernel<<<(races + threads - 1) / threads, threads, static_cast<std::size_t>(threads * kBytes + kTableBytes)>>>(
-                q.seed, first_race, races, q.focus, k == 0, first_finish.data(), tallies.data() + k);
+                q.seed, first_race, races, q.focus, q.other, k == 0, first_finish.data(), tallies.data() + k);
             CUDA_CHECK(cudaGetLastError());
         }
     });

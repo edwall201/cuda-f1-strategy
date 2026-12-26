@@ -63,6 +63,9 @@ struct Race {
     int lap = 0;  // completed
     int laps = 0;  // race distance
     Car cars[kMaxCars];
+    // Cars, one bit each, that follow their plans to the lap, like the car whose plans are compared: no random shift, no
+    // stop to cover another one, and focus_window instead of stop_window and sc_age.
+    uint32_t firm = 0;
 
     // A lap on a compound costs offset + wear * (laps done by the tyres); after a stop, also Car::used_ms.
     int tyre_offset_ms[kCompounds] = {};
@@ -83,8 +86,8 @@ struct Race {
     int pit_loss_ms[kPhases] = {};  // of the fastest stop, against a car that drives on
     int follow_gap_ms[kPhases] = {};  // the closest a car follows another across the line
     int stop_window[kPhases] = {};  // a stop planned within this many laps is made now
-    // The same for the car whose plans are compared. It does not hold for the safety car or VSC that is out at the
-    // start, because what to do about that one is for the plans to say.
+    // The same for the car whose plans are compared, and for those that are firm. It does not hold for the safety car or
+    // VSC that is out at the start, because what to do about that one is for the plans to say.
     int focus_window[kPhases] = {};
 
     // Under green, a car that would cross the line within wake_ms of the car ahead drives in its dirty air. That costs it

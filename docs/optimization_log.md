@@ -43,7 +43,7 @@ v0 and v1 were faster on the day they were written (2.0 and 7.5 M races/s). They
 limit too, and on a warm laptop (70 C) their clock falls to about 1,360 MHz.
 
 **Correctness.** Every engine must reproduce the races of `cpu_ref` to the millisecond: `test_exact` compares all tallies
-and a hash of all final times in 23 scenarios, then with other block and launch sizes. `test_random` does the same for
+and a hash of all final times in 24 scenarios, then with other block and launch sizes. `test_random` does the same for
 situations that it makes up, with values up to the limits of what is allowed. All versions pass.
 
 ---
@@ -316,6 +316,33 @@ make it slower: where the best way on does without the set that is gone, it is t
 
 **Correctness:** 126 deliberate mistakes in the engines, the planner, the choice of the plans, the server, the page and the
 reading of the data. The tests noticed 102. The other 24 led to better tests.
+
+## Two cars that answer each other: every race counts for both
+
+**Why:** the page also simulates [every plan of one car against every plan of its rival](model.md#two-cars-that-answer-each-other).
+In Spain after lap 17, that is 2,352 pairs. Both cars have to keep to their plans to the lap. So far only the car in focus did
+that, and the kernels compared every car with it.
+
+**How:** a word in the race has a bit for each car that keeps to its plan, with that of the car in focus. So a test of this bit
+takes the place of the comparison. The first try was a `bool` for each car, next to its other data. That cost v6 1.7%.
+
+And at first, each pair was simulated twice, once for each car. But if both keep to their plans, it is the same race, to the
+millisecond. So a question can name a second car now, and the engines count its places too. That takes one comparison more for
+each place at the finish.
+
+**Result:** in turns with the engines before, for the usual question about one car, in M races/s:
+
+| | v0 | v1 | v2 | v3 | warp | v4 | v5 | v6 | AVX2 | AVX-512 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Before | 1.78 | 6.61 | 11.65 | 20.61 | 4.69 | 67.4 | 85.6 | 123.0 | 5.10 | 9.10 |
+| Now | 1.69 | 6.65 | 11.62 | 20.16 | 4.69 | 67.1 | 84.6 | 122.9 | 4.98 | 8.98 |
+
+So v0 is 5% slower, the others 2.4% at most, and the default engine not at all. In return, each pair of laps takes one race
+instead of two: 32,768 races for each of the 2,352 pairs take 649 ms instead of 1,324, and the first picture, from 256 races
+each, 24 instead of 56. The page now takes 65,536 races for each pair, in as much time as half of them took.
+
+**Correctness:** 106 deliberate mistakes in the engines, the game between the two cars, the server, the command line and the
+page. The tests noticed 95. The other 11 led to better tests.
 
 ## cpu_avx2, cpu_avx512 and cpu_neon: the same design on the CPU
 

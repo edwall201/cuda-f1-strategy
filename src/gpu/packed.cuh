@@ -83,6 +83,11 @@ __device__ __forceinline__ int byte_of(uint32_t word, int index) {
     return static_cast<int>(word >> (8 * index) & 255u);
 }
 
+// Does the car follow its plan to the lap? See with_focus().
+__device__ __forceinline__ bool is_firm(const Race& race, int c) {
+    return race.firm >> c & 1u;
+}
+
 // The compound of a stop that a safety car brings forward: the best one from here to the finish, but not the same again.
 __device__ __forceinline__ int early_compound(const Race& race, int c, int lap, int old) {
     const int8_t(&best)[2] = race.cars[c].sc_compound[lap];
@@ -142,9 +147,10 @@ __device__ __forceinline__ PackedCar draw_car(const Race& race, int c, uint32_t 
             ++stops;
         }
         plan = car.plans[stops];
-        age_for_sc = race.sc_age[byte_of(word1, 3)];
+        const bool firm = is_firm(race, c);
+        age_for_sc = firm ? kNever : race.sc_age[byte_of(word1, 3)];
         int earliest = race.lap + 1;
-        for (int k = 0; k < kMaxStops && plan.stops[k].lap != kNoStop; ++k) {
+        for (int k = 0; k < kMaxStops && plan.stops[k].lap != kNoStop && !firm; ++k) {
             int lap = plan.stops[k].lap + race.plan_shift[byte_of(word1, 1 + k)];
             lap = max(k == 0 ? min(lap, race.laps - 1) : lap, earliest);
             if (k > 0 && lap > race.laps - kMinStint) {
@@ -190,10 +196,14 @@ __device__ __forceinline__ uint32_t finish_hash(uint32_t h, uint32_t race_index)
     return h ^ h >> 16;
 }
 
-// Adds one race under one plan to the tallies of the plan. first: where the car came with the first plan.
-__device__ __forceinline__ void add_race(DeviceTally* tally, int finish, bool retired, uint32_t hash, int first) {
+// Adds one race under one plan to the tallies of the plan. first: where the car came with the first plan. other: where the
+// second car came, or -1.
+__device__ __forceinline__ void add_race(DeviceTally* tally, int finish, bool retired, uint32_t hash, int first, int other) {
     const int places = first - finish;
     atomicAdd(&tally->finish[finish], 1ull);
+    if (other >= 0) {
+        atomicAdd(&tally->other_finish[other], 1ull);
+    }
     atomicAdd(&tally->retired, static_cast<unsigned long long>(retired));
     atomicAdd(&tally->wins_gained, static_cast<unsigned long long>(finish == 0 && first != 0));
     atomicAdd(&tally->wins_lost, static_cast<unsigned long long>(finish != 0 && first == 0));

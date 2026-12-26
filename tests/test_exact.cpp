@@ -29,6 +29,7 @@ f1::Query query(const f1::Race& race, int focus, std::vector<f1::Plan> plans, lo
     f1::Query q;
     q.race = race;
     q.focus = focus;
+    q.other = (focus + 3) % race.num_cars;
     q.plans = std::move(plans);
     q.races = races;
     return q;
@@ -94,6 +95,10 @@ std::vector<Scenario> scenarios(bool quick) {
     chaos.vsc_per_retirement = 106;
     std::vector<f1::Plan> three_stops = {{}, {{{12, 0}, {13, 1}, {14, 2}}}, {{{20, 2}, {30, 1}, {45, 0}}}, {{{49, 0}}}};
     add("retirements, safety cars and VSCs all the time", query(chaos, 10, three_stops, 40000));
+
+    f1::Race firm = chaos;
+    firm.firm = 0x155555;
+    add("the same, and every other car follows its plan to the lap", query(firm, 10, every_lap(firm, f1::kHard), 4000));
 
     for (const f1::Phase phase : {f1::kSafetyCar, f1::kVsc}) {
         for (const int laps : {0, 2}) {
@@ -183,7 +188,9 @@ std::string first_difference(const f1::Result& a, const f1::Result& b) {
             return u != v;
         };
         for (int p = 0; p < f1::kMaxCars; ++p) {
-            if (differ(("position " + std::to_string(p + 1)).c_str(), x.finish[p], y.finish[p])) {
+            const std::string position = "position " + std::to_string(p + 1);
+            if (differ(position.c_str(), x.finish[p], y.finish[p]) ||
+                differ((position + " of the second car").c_str(), x.other_finish[p], y.other_finish[p])) {
                 return text;
             }
         }

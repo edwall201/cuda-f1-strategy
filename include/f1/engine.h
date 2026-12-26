@@ -14,6 +14,7 @@ namespace f1 {
 struct Query {
     Race race;
     int focus = 0;  // the car that the plans are for
+    int other = -1;  // a second car, to count its places in the same races as well; -1: none
     std::vector<Plan> plans;  // the first is the one that the others are compared with
     long long races = 1 << 16;  // per plan
     long long first_race = 0;  // to extend an earlier run
@@ -29,6 +30,7 @@ void check(const Query& query);
 
 struct Tally {
     long long finish[kMaxCars] = {};  // races in which the car came in this position, from 0
+    long long other_finish[kMaxCars] = {};  // the same for the second car of the query
     long long retired = 0;  // of those, races that it did not finish
     // Against the first plan, in the same race:
     long long wins_gained = 0;  // won with this plan only
