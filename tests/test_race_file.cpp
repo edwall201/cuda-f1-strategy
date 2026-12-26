@@ -367,6 +367,8 @@ void test_what_happened() {
     }
     const f1::RaceFile file = read(windows);
     expect(file.title == "A Race for Testing" && file.after_lap.size() == 2 && file.raced.size() == 3, "line ends from Windows");
+    const f1::RaceFile finer = read(with("car NOR 1500", "car NOR 1499.7"));
+    expect(finer.after_lap.at(10).race.cars[0].gap_ms == 1500, "times are rounded to milliseconds");
 }
 
 void test_mistakes() {
@@ -391,7 +393,16 @@ void test_mistakes() {
     expect(error_of(with("sc_catch", "sc_cach")) == "test:16: unknown item, or one that belongs after a lap: sc_cach",
            "an unknown item");
     expect(error_of(with("1:1000", "1:40000")) == "test:6: value out of range in a table", "a value that is too large");
+    expect(error_of(with("laps 40", "laps 5000000000")) == "test:5: out of range: 5000000000" &&
+               error_of(with("37 S:4", "37 S:1e9")) == "test:45: out of range: 1e9" &&
+               error_of(with("car VER 0", "car VER -1e9")) == "test:31: out of range: -1e9",
+           "one that is far too large");
     expect(!error_of(with("car VER 0", "car VER -5")).empty(), "a race that breaks the limits of the rules");
+    expect(error_of(with("tyre SOFT 0 100 20\ntyre MEDIUM 200 60 30\ntyre HARD 400 40 40\nwear_cases",
+                         "tyre SOFT 0 100 20\ntyre MEDIUM 200 9999999 30\ntyre HARD 400 40 40\nwear_cases")) ==
+                   "test, lap 10: race: tyre wear must be in [0, 256)" &&
+               error_of(with("2 -100 80\nsets", "2 -100 9999999\nsets")) == "test, lap 10: race: a car could lose too much time",
+           "or would overflow in the plans that are made before that is checked");
     expect(error_of(with("laps 40", "laps 800")) == "test:5: a race has 1 to 80 laps", "a race that is too long");
     expect(error_of(with("lap 11", "lap 40")) == "test:35: the race has 40 laps", "a lap after which nothing is left");
 }

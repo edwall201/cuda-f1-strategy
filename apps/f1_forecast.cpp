@@ -1,6 +1,6 @@
 // Forecasts for calibrate/validate.py: simulates each race file from each lap in it, with every car on its own plan.
 //
-//   f1_forecast [--races N] [--plans | --advice | --rejoin | --tyres | --replay R] FILE...
+//   f1_forecast [--races N] [--plans | --advice | --rejoin | --tyres | --times | --replay R] FILE...
 //
 // Prints one line per file, lap and car: file, lap, car, and the chance of each finishing position from 1 on. With
 // --plans, only the best plans: file, lap, car, number of stops, the time that the plan takes, and lap and compound of
@@ -9,8 +9,9 @@
 // cars come out that did stop on one of the next 10 laps: file, lap, car, lap of its stop, the place (from 0) by the gaps of
 // now and the usual loss, the car that is most often ahead and how often, and the chance of each place from 1 on. With
 // --tyres, for the cars that did stop on the next lap: file, lap, car, the compound that it took, that of the fastest plan
-// for a car alone on the track, and the best one in the simulation. With --replay, race number R lap by lap: lap, phase,
-// car, time in ms, compound, and 1 for a stop.
+// for a car alone on the track, and the best one in the simulation. With --times: file, lap, car, and the time in ms at
+// which it finishes each race, or nan if it does not. With --replay, race number R lap by lap: lap, phase, car, time in
+// ms, compound, and 1 for a stop.
 
 #include <algorithm>
 #include <cstdio>
@@ -122,13 +123,33 @@ void print_tyres(const std::string& path, int lap, const f1::RaceFile& file, con
     }
 }
 
-void print_replay(const f1::Snapshot& s, long long race_index) {
+f1::Query without_focus(const f1::Snapshot& s) {
     f1::Query q;
     q.race = s.race;
     q.focus = -1;
     q.plans.resize(1);  // not used, as no car is in focus
+    return q;
+}
+
+void print_times(const std::string& path, int lap, const f1::Snapshot& s, long long races) {
+    const f1::Query q = without_focus(s);
+    std::vector<f1::LapRecord> finish;
+    for (long long k = 0; k < races; ++k) {
+        finish.push_back(f1::replay(q, 0, k).back());
+    }
+    for (std::size_t c = 0; c < s.codes.size(); ++c) {
+        std::printf("%s,%d,%s", path.c_str(), lap, s.codes[c].c_str());
+        for (const f1::LapRecord& last : finish) {
+            const std::string time = std::to_string(last.time[c] - f1::kTimeOrigin);
+            std::printf(",%s", last.time[c] < f1::kOutTime ? time.c_str() : "nan");
+        }
+        std::printf("\n");
+    }
+}
+
+void print_replay(const f1::Snapshot& s, long long race_index) {
     int lap = s.race.lap;
-    for (const f1::LapRecord& record : f1::replay(q, 0, race_index)) {
+    for (const f1::LapRecord& record : f1::replay(without_focus(s), 0, race_index)) {
         ++lap;
         for (std::size_t c = 0; c < s.codes.size(); ++c) {
             if (record.time[c] < f1::kOutTime) {
@@ -149,6 +170,7 @@ int main(int argc, char** argv) {
     bool advice = false;
     bool rejoin = false;
     bool tyres = false;
+    bool times = false;
     long long replay = -1;
     std::vector<std::string> paths;
     for (int i = 1; i < argc; ++i) {
@@ -163,6 +185,8 @@ int main(int argc, char** argv) {
             rejoin = true;
         } else if (arg == "--tyres") {
             tyres = true;
+        } else if (arg == "--times") {
+            times = true;
         } else if (arg == "--replay" && i + 1 < argc) {
             replay = static_cast<long long>(parse_seed(argv[++i]));
         } else {
@@ -170,7 +194,7 @@ int main(int argc, char** argv) {
         }
     }
     if (paths.empty()) {
-        fail("usage: f1_forecast [--races N] [--plans | --advice | --rejoin | --tyres | --replay R] FILE...");
+        fail("usage: f1_forecast [--races N] [--plans | --advice | --rejoin | --tyres | --times | --replay R] FILE...");
     }
     try {
         for (const std::string& path : paths) {
@@ -191,6 +215,10 @@ int main(int argc, char** argv) {
                 }
                 if (tyres) {
                     print_tyres(path, lap, file, s);
+                    continue;
+                }
+                if (times) {
+                    print_times(path, lap, s, races);
                     continue;
                 }
                 if (replay >= 0) {

@@ -54,7 +54,15 @@ public:
         return v;
     }
 
-    int integer() { return static_cast<int>(std::lround(number(word()))); }
+    int integer(const std::string& text) const {
+        const double v = number(text);
+        if (std::abs(v) > 1e7) {  // so that nothing overflows before check() has had a look at the race
+            fail("out of range: " + text);
+        }
+        return static_cast<int>(std::lround(v));
+    }
+
+    int integer() { return integer(word()); }
 
     bool more() { return !(in_ >> std::ws).eof(); }
 
@@ -85,7 +93,7 @@ public:
     std::vector<Stop> stops() {
         std::vector<Stop> out;
         for (std::string lap; in_ >> lap;) {
-            out.push_back({static_cast<int>(std::lround(number(lap))), parse_compound(word())});
+            out.push_back({integer(lap), parse_compound(word())});
         }
         return out;
     }
@@ -208,8 +216,9 @@ void use_sets(Snapshot& s) {
     for (std::size_t c = 0; c < s.sets.size(); ++c) {
         for (std::size_t k = 0; k < kCompounds; ++k) {
             for (std::size_t i = 0; i < 2; ++i) {
-                const int laps = std::min(s.sets[c][k][i], kWorstSet);
-                s.race.cars[c].used_ms[k][i] = std::min((laps * s.race.tyre_wear_ms[k] * s.used_tyres + 128) / 256, 4095);
+                const long long laps = std::min(s.sets[c][k][i], kWorstSet);
+                const long long slower = (laps * s.race.tyre_wear_ms[k] * s.used_tyres + 128) / 256;
+                s.race.cars[c].used_ms[k][i] = static_cast<int>(std::min(slower, 4095LL));
             }
         }
     }
@@ -440,14 +449,13 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             Raced car;
             car.code = line.word();
             const std::string place = line.word();
-            car.place = place == "out" ? 0 : static_cast<int>(std::lround(line.number(place)));
+            car.place = place == "out" ? 0 : line.integer(place);
             while (line.more()) {
                 const int lap = line.integer();
                 const std::string tyres = line.word();
                 const std::string::size_type colon = tyres.find(':');
                 car.stops.push_back({lap, parse_compound(tyres.substr(0, colon))});
-                car.laps_done.push_back(
-                    colon == std::string::npos ? 0 : static_cast<int>(line.number(tyres.substr(colon + 1))));
+                car.laps_done.push_back(colon == std::string::npos ? 0 : line.integer(tyres.substr(colon + 1)));
             }
             file.raced.push_back(std::move(car));
         } else if (key == "stop_cost") {
@@ -560,7 +568,7 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             if (gap == "out") {
                 car.out = true;
             } else {
-                car.gap_ms = static_cast<int>(std::lround(line.number(gap)));
+                car.gap_ms = line.integer(gap);
                 car.compound = line.compound();
                 car.age = line.integer();
                 two = line.integer() >= 2;

@@ -11,8 +11,10 @@ same stage. The score is the continuous ranked probability score in places: the 
 one position, and less for one that spreads its chances well.
 
 The other tables are about the decision itself. When two cars that run close together stop some laps apart, the gap
-between them changes by what the earlier stop was worth: here is how much the model expected, and how much it was. That
-depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it might be?
+between them changes by what the earlier stop was worth: here is how much the model expected, and how much it was. The same
+for a car that stopped once more until the finish than one close to it, as the simulation expects it if every car does what
+it did. All of that depends on how fast the tyres will wear: how far off was that, and how far off did the model say that it
+might be?
 
 With --advice: which tyres would the advice have been for, on the lap of each real stop, and which did the team take? And
 the advice comes with the number of cases of the tyre wear in which it holds: did it hold as often for the real wear?
@@ -117,6 +119,8 @@ def with_hindsight(r, past, lap, prior, known):
         lines.append(" ".join([item, *map(str, values)]))
         if item == "lap" and "who retires" in known:
             lines.append("per_retirement 0 0")  # no safety car for that
+        if item == "lap" and "the stops" in known:
+            lines += ["plan_shift 0:1", "cover 0 0"]  # on these laps, and no others
         if running and "the stops" in known:
             stops = [(x, r.compound[c, x + 1]) for x in np.flatnonzero(r.pits[c]) if lap < x < r.completed[c]]
             if len(stops) <= 3 and all(tyre <= rd.HARD for _, tyre in stops):
@@ -285,6 +289,62 @@ def report_neighbours(names, constants):
         print(f"   {label:>12} {len(k):7} {np.median(k[:, 1]):10.2f} {np.median(k[:, 2]):10.2f} +- {se:.2f}")
 
 
+def _write_pairs(job):
+    """Pairs of cars within 8 s of which one, a, stopped once more until the finish than the other, b, on a track that stayed
+    green. Writes a race file with the state one lap before that stop, in which every car stops as it did, and nothing else
+    happens. Returns [(race, lap, a, b, by how much a was behind b then, and at the finish)], in s."""
+    name, folder = job
+    r = rd.load(name)
+    past = history.History(history.load_summaries(), r.date)
+    prior = past.lap_time_prior(r)
+    lines, pairs = fit.header(r, past), []
+    for stop in map(int, np.flatnonzero(r.pits.any(axis=0))):
+        lap = stop - 1
+        if lap < 5 or (r.leader_phase[lap:] != rd.GREEN).any():
+            continue
+        state = with_hindsight(r, past, lap, prior, ("the stops",)) + ["spans 0 0 0"]
+        stops = {code: len(tyres) // 2 for item, code, *tyres in (line.split() for line in state if line.startswith("stops "))}
+        number = np.array([stops.get(code, -9) if not out else -9 for code, out in zip(r.codes, r.retired)])
+        before = len(pairs)
+        for a in np.flatnonzero(r.pits[:, stop] & (number > 0)):
+            end = np.minimum(r.completed, r.completed[a])  # the last lap of both
+            behind = (r.time[a, lap] - r.time[:, lap]) / 1000
+            others = np.flatnonzero((number == number[a] - 1) & (np.abs(behind) <= 8) & (end >= r.laps - 1))
+            if len(others):
+                b = min(others, key=lambda c: abs(behind[c]))
+                pairs.append((name, lap, r.codes[a], r.codes[b], behind[b], (r.time[a, end[b]] - r.time[b, end[b]]) / 1000))
+        if len(pairs) > before:
+            lines += state
+    if pairs:
+        (pathlib.Path(folder) / f"{name}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return pairs
+
+
+def report_once_more(names, constants):
+    with tempfile.TemporaryDirectory() as folder:
+        with workers(constants) as pool:
+            pairs = [pair for part in pool.map(_write_pairs, [(n, folder) for n in names], chunksize=2) for pair in part]
+        paths = [str(pathlib.Path(folder) / f"{name}.txt") for name in dict.fromkeys(pair[0] for pair in pairs)]
+        out = subprocess.run([str(FORECAST), "--times", "--races", "200", *paths], capture_output=True, text=True, check=True)
+    times = {}
+    for line in out.stdout.splitlines():
+        path, lap, code, *finish = line.split(",")
+        times[pathlib.Path(path).stem, int(lap), code] = np.array(finish, float) / 1000
+    rows = []
+    for name, lap, a, b, behind, at_the_end in pairs:
+        simulated = times[name, lap, a] - times[name, lap, b]
+        rows.append((behind - simulated.mean(), behind - at_the_end, (simulated < 0).mean(), at_the_end < 0))
+    expected, happened, claimed, ahead = np.array(rows, float).T
+    print("\nWhat it is worth to stop once more until the finish than a car within 8 s, in s (medians)\n"
+          "   expected        pairs   expected   happened            ahead at the finish: claimed   happened")
+    for label, part in (("less than -20", expected < -20), ("-20 to -10", (expected >= -20) & (expected < -10)),
+                        ("-10 to 0", (expected >= -10) & (expected < 0)), ("0 or more", expected >= 0), ("all", expected > -999)):
+        n, off = part.sum(), happened[part] - expected[part]
+        p = ahead[part].mean()
+        print(f"   {label:13} {n:7} {np.median(expected[part]):10.1f} {np.median(happened[part]):10.1f} +- {1.25 * off.std() / np.sqrt(n):.1f} "
+              f"{claimed[part].mean():27.1%} {p:10.1%} +- {np.sqrt(max(p * (1 - p), 0.25 / n) / n):.1%}")
+
+
 def wear_errors(name):
     """One tuple per stage, from before the race on: (share of the distance, how much more the tyres wore from there on
     than expected, the sd that the model gave to that, the standard error of what they did), relative to the expected
@@ -405,6 +465,7 @@ def main():
     report(rows, [row for name in names_of((2023, 2023)) for row in outcomes(name)])
     report_rejoin(stops)
     report_neighbours(names_of(args.years), constants)
+    report_once_more(names_of(args.years), constants)
     report_wear(names_of(args.years), constants)
     if claims:
         report_tyres(names_of(args.years), constants)

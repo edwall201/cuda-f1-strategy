@@ -14,12 +14,14 @@ void require(bool ok, const char* what) {
 }
 
 // The slowest and the fastest pace of the day that a car can draw.
-int slowest_pace(const Race& race, const Car& car) {
-    return car.pace_ms + (*std::max_element(std::begin(race.normal), std::end(race.normal)) * car.pace_sd_ms >> 10);
+long long slowest_pace(const Race& race, const Car& car) {
+    const long long most = *std::max_element(std::begin(race.normal), std::end(race.normal));
+    return car.pace_ms + (most * car.pace_sd_ms >> 10);
 }
 
-int fastest_pace(const Race& race, const Car& car) {
-    return car.pace_ms + (*std::min_element(std::begin(race.normal), std::end(race.normal)) * car.pace_sd_ms >> 10);
+long long fastest_pace(const Race& race, const Car& car) {
+    const long long least = *std::min_element(std::begin(race.normal), std::end(race.normal));
+    return car.pace_ms + (least * car.pace_sd_ms >> 10);
 }
 
 }  // namespace
@@ -154,7 +156,7 @@ void normalize_pace(Race& race) {
     int fastest = 1 << 30;
     for (int c = 0; c < race.num_cars; ++c) {
         if (!race.cars[c].out) {
-            fastest = std::min(fastest, fastest_pace(race, race.cars[c]));
+            fastest = static_cast<int>(std::min<long long>(fastest, fastest_pace(race, race.cars[c])));
         }
     }
     for (int c = 0; c < race.num_cars; ++c) {

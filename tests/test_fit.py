@@ -254,6 +254,103 @@ def test_plans(simulator, race):
            f"up to {most[0]} stops with new sets of all tyres, and {most[1]} with one set of softs")
 
 
+def test_times(simulator, race):
+    print("The times at the finish that f1_forecast prints")
+    past = history.History([], race.date)
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "race.txt"
+        path.write_text("\n".join(fit.header(race, past) + fit.after_lap(race, past, 20)) + "\n", encoding="utf-8")
+
+        def ask(*options):
+            out = subprocess.run([simulator, *options, str(path)], capture_output=True, text=True, check=True).stdout
+            return [line.split(",") for line in out.splitlines()]
+
+        times = {code: finish for _, _, code, *finish in ask("--times", "--races", "3")}
+        last = {code: ms for lap, _, code, ms, *_ in ask("--replay", "2") if int(lap) == LAPS}
+    expect(sorted(times) == race.codes and all(len(finish) == 3 for finish in times.values()), "one for each car and race")
+    expect({code: finish[2] for code, finish in times.items() if finish[2] != "nan"} == last,
+           f"those of the last lap, for the {len(last)} cars that finish the third race")
+
+
+def test_hindsight(race):
+    print("What the simulation is told with hindsight")
+    past, lap = history.History([], race.date), 20
+    prior = past.lap_time_prior(race)
+    plain = [" ".join(line.split()) for line in fit.after_lap(race, past, lap)]
+    race = copy.deepcopy(race)
+    race.retired[3] = True
+
+    def new(*known):  # what is not in the file as it is without hindsight, and in which places
+        lines = validate.with_hindsight(race, past, lap, prior, known)
+        same = [line for line in lines if not line.startswith(("stops", "plan_shift", "cover", "per_retirement"))]
+        places = {(a.split()[0], n) for a, b in zip(plain, same) for n, (x, y) in enumerate(zip(a.split(), b.split())) if x != y}
+        return places, [line for line in lines if line not in same], [line.split() for line in lines]
+
+    places, extra, _ = new()
+    expect(places == set() and extra == [], "nothing, if nothing is known")
+    places, extra, lines = new("who retires")
+    expect(places == {("car", 8)} and extra == ["per_retirement 0 0"], "who retires, and that no safety car comes for that")
+    retires = [line[8] for line in lines if line and line[0] == "car"]
+    expect(retires == ["1" if c == 3 else "0" for c in range(CARS)], "the right one")
+    places, extra, lines = new("the paces")
+    expect(places <= {("car", 6), ("car", 7)} and ("car", 6) in places and extra == [], "how fast the cars are")
+    places, extra, lines = new("the tyres")
+    offset, wear = np.array([line[2:4] for line in lines if line and line[0] == "tyre"], int).T
+    expect(places <= {("tyre", 2), ("tyre", 3)} and ("tyre", 3) in places and extra == [] and offset[0] == 0
+           and np.abs(wear - 1000 * WEAR).max() < 15, f"how good the tyres are, here {wear} ms slower with each lap")
+    places, extra, _ = new("the stops")
+    expect(places == set() and extra[:2] == ["plan_shift 0:1", "cover 0 0"]
+           and [line.split()[1] for line in extra[2:]] == race.codes, "when each car stops, and that it does so on that lap")
+
+
+def test_once_more(race):
+    print("Cars that stop once more than one close to them")
+
+    def find(r):
+        with (tempfile.TemporaryDirectory() as folder, mock.patch.object(rd, "load", lambda name: r),
+              mock.patch.object(history, "load_summaries", lambda: [])):
+            pairs = validate._write_pairs((r.name, folder))
+            path = pathlib.Path(folder) / f"{r.name}.txt"
+            return pairs, path.read_text(encoding="utf-8").splitlines() if path.exists() else None
+
+    expected = []
+    for lap in range(5, LAPS - 1):
+        to_come = race.pits[:, lap + 1:].sum(axis=1)
+        for a in np.flatnonzero(race.pits[:, lap + 1]):
+            behind = (race.time[a] - race.time) / 1000
+            others = [b for b in np.argsort(np.abs(behind[:, lap])) if to_come[b] == to_come[a] - 1 and abs(behind[b, lap]) <= 8]
+            if others:
+                b = others[0]
+                expected.append((race.name, lap, race.codes[a], race.codes[b], behind[b, lap], behind[b, LAPS]))
+    pairs, lines = find(race)
+    expect(len(pairs) > 5 and pairs == expected, f"{len(pairs)} pairs, each with the car that is closest one lap before the stop")
+    laps, stops = [], []
+    for item, *values in (line.split() or [""] for line in lines):
+        if item == "lap":
+            laps.append(int(values[0]))
+        elif item == "stops":
+            stops.append((laps[-1], values))
+
+    def real(c, lap):
+        return [word for x in np.flatnonzero(race.pits[c]) if x > lap for word in (str(x), fit.NAMES[race.compound[c, x + 1]])]
+
+    expect(laps == sorted({pair[1] for pair in pairs})
+           and stops == [(lap, [code, *real(c, lap)]) for lap in laps for c, code in enumerate(race.codes)],
+           "in the file, every car stops as it did")
+    expect(all(lines.count(line) == len(laps) for line in ("plan_shift 0:1", "cover 0 0", "spans 0 0 0")),
+           "on these laps, whatever the others do, and nothing else happens")
+
+    late, last = copy.deepcopy(race), max(laps)
+    late.leader_phase[last] = rd.SC
+    expect(find(late) == ([], None), "but only on a track that stays green")
+    car = race.codes.index(pairs[0][3])
+    out, far, early = (copy.deepcopy(race) for _ in range(3))
+    out.retired[car], far.completed[car], early.pits[car, 4] = True, LAPS - 2, True
+    expect(all(race.codes[car] not in {code for pair in find(r)[0] for code in pair[2:4]} for r in (out, far)),
+           "and only if both finish, at most a lap down")
+    expect([pair[1:4] for pair in find(early)[0]] == [pair[1:4] for pair in pairs], "and not in the first laps")
+
+
 def test_download():
     print("What is downloaded, and what is kept")
 
@@ -609,6 +706,9 @@ def main():
     test_sprint()
     test_special_rules(spread[0][0])
     test_plans(simulator, spread[0][0])
+    test_times(simulator, spread[0][0])
+    test_hindsight(spread[0][0])
+    test_once_more(spread[0][0])
     test_download()
     test_load()
     test_long_runs()

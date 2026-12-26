@@ -87,9 +87,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 815 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 717. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 81 led to better tests.
+**Mistakes on purpose.** 848 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 745. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 86 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -122,6 +122,10 @@ the 1001 pairs from 2024 on, without another 151 in which one car lost more than
 | 2 laps | 150 | 2.04 s | 1.97 ± 0.31 s |
 | 3–4 laps | 185 | 3.61 s | 3.78 ± 0.32 s |
 | 5–8 laps | 314 | 5.33 s | 5.65 ± 0.35 s |
+
+And one more stop? 523 times, one of two cars within 8 s of each other stopped once more until the finish than the other, on a
+track that stayed green. That cost it 18.8 ± 0.9 s (median). The simulator, given the same stops, expected 17.5 s. But in the
+57 cases where it expected a gain, there [was none](docs/model.md#and-the-decision-itself).
 
 **Does the advice hold?** The wear of the tyres in the rest of a race is an estimate, and typically off by a quarter to a
 third in the first half of the race. For each lap there are 20 cases of it that are all as likely. The advice holds in a

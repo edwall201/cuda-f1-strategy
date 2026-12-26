@@ -327,10 +327,10 @@ that were given 90% or more won.
 | nothing | 1.118 | |
 | who retires | 0.786 | 0.333 ± 0.067 |
 | how fast each car is in the rest of the race | 1.016 | 0.102 ± 0.011 |
-| on which laps it stops, and for which tyres | 1.088 | 0.030 ± 0.012 |
+| on which laps it stops, and for which tyres | 1.091 | 0.027 ± 0.012 |
 | how fast the tyres are and how much they wear | 1.093 | 0.026 ± 0.008 |
-| the last three | 0.938 | 0.180 ± 0.024 |
-| all four | 0.576 | 0.543 ± 0.062 |
+| the last three | 0.938 | 0.180 ± 0.025 |
+| all four | 0.579 | 0.539 ± 0.061 |
 
 So half of the error would still be there: the luck of single laps, passes that fail, slow stops, when a safety car comes
 out, and whatever the model has wrong. Nearly a third is about who retires. Better estimates of the paces, the stops and the
@@ -384,6 +384,23 @@ worth. 1001 such pairs from 2024 on (another 151, in which one car lost more tha
 | 2 laps | 150 | 2.04 s | 1.97 ± 0.31 s |
 | 3–4 laps | 185 | 3.61 s | 3.78 ± 0.32 s |
 | 5–8 laps | 314 | 5.33 s | 5.65 ± 0.35 s |
+
+And the number of stops? 523 times, one of two cars that were within 8 s of each other stopped once more until the finish than
+the other, on a track that stayed green. If every car stops in the simulation as it did in the race, what does the car with
+the additional stop gain on the other one until the finish? The medians:
+
+| Gain expected | Pairs | Expected | In reality | Ahead at the finish: claimed | In reality |
+|---|---:|---:|---:|---:|---:|
+| less than −20 s | 225 | −31.9 s | −32.2 ± 1.3 s | 2% | 1 ± 1% |
+| −20 to −10 s | 120 | −14.7 s | −16.2 ± 1.6 s | 8% | 8 ± 3% |
+| −10 to 0 s | 121 | −5.8 s | −5.2 ± 1.6 s | 30% | 29 ± 4% |
+| 0 s or more | 57 | 6.4 s | −1.5 ± 3.7 s | 71% | 51 ± 7% |
+| all | 523 | −17.5 s | −18.8 ± 0.9 s | 17% | 15 ± 2% |
+
+So the price of one more stop is right. But where the simulation expected a gain, there was none. If estimates are wrong, that
+is where it shows: in the cases that look the most promising. It can still be chance: in 2023, the 32 pairs of this kind
+gained 9.1 ± 4.2 s, with 5.0 s expected. For all 741 pairs since 2023 in which less than 20 s were expected either way, the
+real difference was 0.94 ± 0.11 times the expected one, and 0.9 ± 1.3 s worse for the additional stop.
 
 What can be checked as well is the wear, and what the program says about its own advice. The wear in the rest of a race
 follows from the laps that came after, if only cars that were on the same lap are compared. Over all compounds, relative to
@@ -450,6 +467,10 @@ also knows what its drivers say about the tyres.
   more it is 5% and 6%. So a stop into traffic costs a little less than in the simulation. A rule with a bonus for new tyres
   describes the passes better, but the final places only by 0.002 ± 0.001. If that one were right, the advice of the present
   rule would lose 0.1 percentage points on average, and more than one point in 2 of 196 situations.
+- Tyres lose the same time with every lap here. Real ones seem to lose a little more while they are young: a loss that
+  grows with the age to the power of 0.8 describes the lap times of the 73 races slightly better, and the final places by
+  0.003 ± 0.002. Both can be chance. If that curve were right, the advice of the straight line would lose 0.1 percentage
+  points on average, and more than one point in 9 of 384 situations.
 - Forecasts are for a race that stays dry and is not stopped. Rain and red flags are not in the model.
 - Where the laps per set are limited, the plans keep to it, but not what a safety car makes of them. A stop that it brings
   forward leaves the later ones where they were, so the tyres in between can do more laps than they may. In Qatar 2025 and
