@@ -80,12 +80,17 @@ def raced(r):
 
 def header(r, past):
     events, delays = past.events(), past.stop_delays
+    # Teams do not stop on the very lap of the plan, and react to the car behind. But where a race has rules of its own, the
+    # other plans could break them, and the forecasts are better without that.
+    strict = r.name in rd.MOST_LAPS or r.name in rd.LEAST_STOPS
+    shifts = [(0, 1)] if strict else [
+        (n, round(norm.pdf((n - PLAN_SHIFT[0]) / PLAN_SHIFT[1]), 4)) for n in range(-14, 17)]
     lines = [
         "# Made by calibrate/fit.py from public timing data (OpenF1, Jolpica). Unofficial, not associated with Formula 1.",
         f"race {r.name}", f"title {r.title}", f"date {r.date[:10]}", f"laps {r.laps}", "", *raced(r), "",
         "# Times in ms. Tables are given as level:value (quantiles) or as value:weight.",
         f"pit_delay {_quantiles(np.minimum(delays - delays[0], 32.0))}  # on top of the fastest stop",
-        f"plan_shift {_weights((n, round(norm.pdf((n - PLAN_SHIFT[0]) / PLAN_SHIFT[1]), 4)) for n in range(-14, 17))}",
+        f"plan_shift {_weights(shifts)}",
         f"sc_laps {_weights(events['sc_laps'])}",
         f"vsc_laps {_weights(events['vsc_laps'])}",
         f"spans {events['retire_span']} {events['sc_span']} {events['vsc_span']}  # laps: retirement (of an average car), "
@@ -98,8 +103,10 @@ def header(r, past):
         "sc_age " + " ".join(f"{chance:g}:{age}" for chance, age in SC_AGE.items()),
         f"stop_choice {' '.join(str(_ms(v)) for v in STOP_CHOICE)}  # at half distance, rise over the race, spread",
         f"sc_catch {_ms(SC_CATCH)}",
-        f"cover {COVER[0]} {COVER[1]}",
+        f"cover {COVER[0]} {0 if strict else COVER[1]}",
         f"used_tyres {round(256 * USED_TYRES)}  # of 256: what a lap before the race makes tyres slower, against one in it"]
+    if r.name in rd.MOST_LAPS:
+        lines.append(f"most_laps {rd.MOST_LAPS[r.name]}  # a rule of this race: what a set of tyres may do")
     return lines
 
 
@@ -159,6 +166,9 @@ def after_lap(r, past, lap, prior=None):
         lines.append(f"car {r.codes[c]} {_ms(gap)} {NAMES[compound]} {age} {len(used)} {_ms(ahead.pace[c])} {_ms(sd)} "
                      f"{round(retire_span[c])}")
         lines.append(f"sets {r.codes[c]} {' '.join(map(str, r.left[c, lap].ravel()))}")
+        least_stops = rd.LEAST_STOPS.get(r.name, 0) - r.pits[c, :lap + 1].sum()
+        if least_stops > 0:
+            lines.append(f"least_stops {r.codes[c]} {least_stops}")
     return lines
 
 

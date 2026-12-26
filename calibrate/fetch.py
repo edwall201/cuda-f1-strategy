@@ -4,10 +4,10 @@
     python calibrate/fetch.py 2024_spain 2025_*    only the races that match
 
 OpenF1 has the laps, stints, pit stops, race control messages and results. It also has the laps and stints of the
-practice sessions before the race, and the stints of qualifying and of a sprint, which use up tyres. Jolpica has the
-starting grid and the official time of lap 1, which includes the getaway, and it fills the gaps when OpenF1 misses many
-laps of a race. Each response is stored as it came, in a file of its own, and a file that exists is not downloaded again,
-so an interrupted run can simply be started again.
+practice sessions before the race, the stints of qualifying, and those of a sprint with its laps and pit stops. All of these
+use up tyres. Jolpica has the starting grid and the official time of lap 1, which includes the getaway, and it fills the gaps
+when OpenF1 misses many laps of a race. Each response is stored as it came, in a file of its own, and a file that exists is
+not downloaded again, so an interrupted run can simply be started again.
 """
 
 import argparse
@@ -125,7 +125,8 @@ def calendar():
             practice = [p["session_key"] for p in before if p["session_name"] in PRACTICE]
             races[f"{year}_{slug(place)}"] = {
                 "session_key": s["session_key"], "before": [p["session_key"] for p in before], "practice": practice,
-                "sprint": any(p["session_name"] == "Sprint" for p in before), "year": year, "round": int(match[0]["round"]),
+                "sprint": next((p["session_key"] for p in before if p["session_name"] == "Sprint"), None),
+                "year": year, "round": int(match[0]["round"]),
                 "title": match[0]["raceName"], "circuit": s["circuit_short_name"], "date": s["date_start"][:10]}
     return races
 
@@ -148,6 +149,8 @@ def download(name, race):
     others = [key for key in race["before"] if key not in race["practice"]]
     if others:
         fetch(OPENF1, f"stints?{of_sessions(others)}", folder / "qualifying_stints.json", True)  # and of the sprint
+    for table in ("laps", "pit") if race["sprint"] else ():
+        fetch(OPENF1, f"{table}?session_key={race['sprint']}", folder / f"sprint_{table}.json", True)
     base = f"{race['year']}/{race['round']}"
     fetch(JOLPICA, f"{base}/results.json?limit=100", folder / "jolpica_results.json")
     fetch(JOLPICA, f"{base}/laps/1.json?limit=100", folder / "jolpica_lap1.json")

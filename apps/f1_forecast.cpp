@@ -33,7 +33,7 @@ void print_plans(const std::string& path, int lap, const f1::Snapshot& s) {
         const f1::Planner planner = s.planner(static_cast<int>(c));
         for (int stops = 0; stops <= f1::kMaxStops && !car.out; ++stops) {
             const f1::Planner::Choice best = planner.with_stops(stops, lap, car.compound, car.age, s.two_compounds[c]);
-            if (best.cost >= f1::Planner::kNoSuchSet) {
+            if (best.cost >= f1::Planner::kNotAllowed) {
                 continue;  // it is not legal, or the car does not have the tyres
             }
             std::printf("%s,%d,%s,%d,%lld", path.c_str(), lap, s.codes[c].c_str(), stops, best.cost);

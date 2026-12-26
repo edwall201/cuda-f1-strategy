@@ -597,6 +597,7 @@ void test_planner() {
         int car;  // whose tyres cost more than new ones; -1: nobody's
         f1::SetsLeft sets;
         const char* tyres;
+        f1::SpecialRules rules = {};
     };
     constexpr int kNo = f1::kNoSet;
     const f1::SetsLeft two_each = {}, no_softs = {{{kNo, kNo}, {0, 0}, {0, 0}}}, few_sets = {{{kNo, kNo}, {0, 0}, {0, kNo}}};
@@ -607,9 +608,13 @@ void test_planner() {
           Case{600, -1, {{{0, kNo}, {0, kNo}, {0, kNo}}}, "one new set of each"},
           Case{600, -1, {{{4, 7}, {0, 0}, {0, 0}}}, "softs that will not last long"},
           Case{600, 1, {{{0, kNo}, {0, 0}, {0, 0}}}, "one set of softs"}, Case{600, 1, no_softs, "no softs"},
-          Case{600, 1, {{{kNo, kNo}, {0, kNo}, {0, kNo}}}, "no softs, one set of the others"}}) {
+          Case{600, 1, {{{kNo, kNo}, {0, kNo}, {0, kNo}}}, "no softs, one set of the others"},
+          Case{9000, -1, two_each, "no more than 12 laps for a set", {12, 0}},
+          Case{9000, 1, {{{0, 3}, {2, 4}, {0, 5}}}, "no more than 12 laps for a set, and most are used", {12, 0}},
+          Case{9000, -1, two_each, "two stops at least", {99, 2}}, Case{600, 1, two_each, "three stops at least", {99, 3}},
+          Case{9000, 1, two_each, "10 laps for a set, and two stops at least", {10, 2}}}) {
         const int stop_cost = now.stop_cost;
-        const f1::Planner planner(race, stop_cost, now.car, now.sets);
+        const f1::Planner planner(race, stop_cost, now.car, now.sets, now.rules);
         for (const bool two : {false, true}) {
             constexpr long long kNone = 1LL << 60;
             long long best = kNone;
@@ -623,7 +628,7 @@ void test_planner() {
                 bool worth_it = true;
                 for (int k = 0; k < count; ++k) {
                     plan.stops[k] = s[static_cast<std::size_t>(k)];
-                    if (changed && plan.stops[k].lap > 21) {  // in the last five laps, only a stop for the second compound is
+                    if (changed && now.rules.least_stops == 0 && plan.stops[k].lap > 21) {  // too late, if no rule asks for it
                         worth_it = false;
                         if (k > 0) {
                             return;
@@ -632,7 +637,7 @@ void test_planner() {
                     changed = changed || plan.stops[k].compound != compound;
                     compound = plan.stops[k].compound;
                 }
-                if (changed) {
+                if (changed && count >= now.rules.least_stops) {
                     const long long cost = planner.cost(plan, 3, f1::kMedium, 2);
                     best = worth_it ? std::min(best, cost) : best;
                     if (count > 0) {
@@ -666,7 +671,7 @@ void test_planner() {
             while (stops < f1::kMaxStops && plan.stops[stops].lap != f1::kNoStop) {
                 ++stops;
             }
-            expect(found == best && found < f1::Planner::kNoSuchSet,
+            expect(found == best && found < f1::Planner::kNotAllowed,
                    "a stop costs %d ms, %s, %s: %d stops, %lld ms (best of all plans %lld)", stop_cost, now.tyres,
                    two ? "free choice" : "must change compound", stops, found, best);
 
@@ -675,7 +680,9 @@ void test_planner() {
             for (int lap = 4; lap <= 25; ++lap) {
                 const int laps = lap - 3;
                 const int wear = 120 * (2 * laps + laps * (laps - 1) / 2);
-                const long long before = race.tyre_offset_ms[f1::kMedium] * laps + wear + stop_cost;
+                const long long not_allowed = std::clamp(2 + laps - now.rules.most_laps, 0, laps);
+                const long long before = race.tyre_offset_ms[f1::kMedium] * laps + wear + stop_cost +
+                                         not_allowed * f1::Planner::kNotAllowed;
                 for (int tyres = 0; tyres < 3; ++tyres) {
                     const long long(&from)[4] = best_from[lap][tyres];
                     constexpr int kExtra = 300;  // for each stop, on top
@@ -725,7 +732,7 @@ void test_planner() {
         for (int stop = 4; stop < 16; ++stop) {
             for (int more = 0; more < f1::kMaxStops; ++more) {
                 const auto found = sparing.after_stop(more, stop, first, true);
-                if (found.cost >= f1::Planner::kNoSuchSet) {
+                if (found.cost >= f1::Planner::kNotAllowed) {
                     continue;
                 }
                 f1::Plan plan = {{{stop, first}, found.plan.stops[0], found.plan.stops[1]}};
@@ -750,7 +757,7 @@ void test_planner() {
         for (int k = 0; k < 3; ++k) {
             plan.stops[k] = {8 + 5 * k, static_cast<int>(std::string("SMH").find(tyres[static_cast<std::size_t>(k)]))};
         }
-        possible += sparing.cost(plan, 3, f1::kMedium, 2) < f1::Planner::kNoSuchSet ? " " + tyres : "";
+        possible += sparing.cost(plan, 3, f1::kMedium, 2) < f1::Planner::kNotAllowed ? " " + tyres : "";
     }
     expect(possible == " MSM MMS SSM MSH", "with two mediums that are alike, two softs that are not, and one set of hards:%s",
            possible.c_str());
@@ -766,6 +773,29 @@ void test_planner() {
     expect(more == std::vector<long long>{0, 2000, 5000, 5000},
            "what a set has done before counts for the longest stint: a second for each lap above it");
 
+    // Where the laps per set are limited, each lap above that costs more than any race takes.
+    const f1::SetsLeft some_used = {{{5, 12}, {0, 0}, {0, 0}}};
+    const f1::Planner anything(race, 600, -1, some_used), limited(race, 600, -1, some_used, {10, 0});
+    std::vector<long long> above;
+    for (const f1::Plan& plan : {f1::Plan{{{11, f1::kHard}, {21, f1::kMedium}}}, f1::Plan{{{12, f1::kHard}, {21, f1::kMedium}}},
+                                 f1::Plan{{{11, f1::kSoft}, {16, f1::kMedium}}}, f1::Plan{{{11, f1::kSoft}, {17, f1::kHard}}},
+                                 f1::Plan{{{11, f1::kHard}}}, f1::Plan{}}) {
+        above.push_back(limited.cost(plan, 3, f1::kMedium, 2) - anything.cost(plan, 3, f1::kMedium, 2));
+    }
+    for (long long& laps : above) {
+        laps = laps % f1::Planner::kNotAllowed == 0 ? laps / f1::Planner::kNotAllowed : -1;
+    }
+    expect(above == std::vector<long long>{0, 1, 0, 1, 5, 15}, "with 10 laps for a set, also for what it did before the race");
+    expect(limited.may_stay_on(2, 11) && !limited.may_stay_on(2, 12) && limited.may_stay_on(30, 4) && !limited.may_stay_on(30, 5),
+           "the tyres on the car stay on until then, but at least until the next lap");
+    const f1::Planner no_new(race, 600, -1, {{{3, 3}, {kNo, kNo}, {kNo, kNo}}}, {10, 0});
+    expect(no_new.to_finish(4)[0] == f1::kSoft && no_new.after_stop(0, 4, f1::kSoft, true).cost < f1::Planner::kNoSuchSet,
+           "rather more laps than allowed than tyres that the car does not have");
+    const f1::Planner mediums(race, 600, -1, {{{0, 0}, {1, 1}, {0, 0}}}, {10, 0});
+    expect(mediums.to_finish(4) == std::array<int, 3>{f1::kMedium, f1::kHard, f1::kSoft} &&
+               mediums.to_finish(16) == std::array<int, 3>{f1::kHard, f1::kSoft, f1::kMedium},
+           "if no set may go to the finish, one that has done a lap may be the best, but not if only new ones may");
+
     // What it says that a plan costs is what the car takes in the race.
     for (const f1::Plan& plan : {f1::Plan{}, f1::Plan{{{9, f1::kHard}, {17, f1::kHard}}},
                                  f1::Plan{{{8, f1::kSoft}, {13, f1::kHard}, {19, f1::kMedium}}},
@@ -779,6 +809,9 @@ void test_planner() {
     const f1::Plan late = f1::Planner(race, 9000).plan(23, f1::kMedium, 20, false);
     expect(late.stops[0].lap > 23 && late.stops[0].lap < 26 && late.stops[0].compound != f1::kMedium,
            "with 3 laps to go, a car that must still change compound does so on lap %d", late.stops[0].lap);
+    const f1::Plan once = f1::Planner(race, 9000, -1, {}, {999, 1}).plan(23, f1::kMedium, 20, true);
+    expect(once.stops[0].lap > 23 && once.stops[0].lap < 26 && f1::Planner(race, 9000).plan(23, f1::kMedium, 20, true).stops[0].lap == f1::kNoStop,
+           "and so does one that must still stop, on lap %d. Others go to the end", once.stops[0].lap);
 }
 
 void test_forecast() {

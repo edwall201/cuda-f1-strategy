@@ -87,9 +87,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 691 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 605. Ten do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 70 led to better tests.
+**Mistakes on purpose.** 765 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 671. Eleven do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 77 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -105,12 +105,12 @@ would still be 0.94, and [0.58](docs/model.md#how-much-better-could-they-be) if 
 **Where does the car come out?** The page also names the places in which the car would be one lap after its stop. In the same
 56 races, cars stopped 928 times in the ten laps after one of the forecasts. The middle place was off by 1.2 places, and the
 usual answer, as on television, by 2.6: the gaps of now and the usual loss. Where no safety car had come out in between, the
-real place was among those that the program names in 94% of the cases, and
+real place was among those that the program names in 95% of the cases, and
 [otherwise](docs/model.md#where-does-the-car-come-out) in 45%.
 
 **For which tyres?** A car has seven sets of tyres for the race, and about half of them are used. The program follows each set
 through the weekend and only offers what is [left](docs/model.md#the-sets-that-are-left). At the 1,695 stops in these races,
-the teams took the tyres that it had for the best ones in 72.0% of the cases. Without that, it was 63.8%.
+the teams took the tyres that it had for the best ones in 72.3% of the cases. Without that, it was 63.1%.
 
 **The decision itself** has no true answer to compare with, because nobody knows what would have happened. The closest
 thing are pairs of cars that ran close together and stopped some laps apart: what was the earlier stop worth? These are
@@ -130,15 +130,14 @@ often for the wear that the race showed in the end. For 672 pieces of advice in 
 
 | Holds in | Advice | Of the cases | For the real wear |
 |---|---:|---:|---:|
-| fewer than 15 of the 20 cases | 291 | 45% | 46 ± 4% |
-| 15 to 18 | 121 | 82% | 80 ± 5% |
-| 19 or 20 | 260 | 99% | 96 ± 2% |
+| fewer than 15 of the 20 cases | 283 | 45% | 46 ± 4% |
+| 15 to 18 | 123 | 82% | 80 ± 5% |
+| 19 or 20 | 266 | 99% | 96 ± 2% |
 
 ## What it leaves out
 
-Rain, red flags, lapped cars, damage, team orders, time penalties and special tyre rules. Simulated races have about a fifth
-more passes than real ones, and the chances to win are a little too cautious. [The model](docs/model.md#the-honest-footnotes)
-has the details.
+Rain, red flags, lapped cars, damage, team orders and time penalties. Simulated races have about a fifth more passes than real
+ones, and the chances to win are a little too cautious. [The model](docs/model.md#the-honest-footnotes) has the details.
 
 ## Run it
 
@@ -195,7 +194,7 @@ GPU, so it only compiles the kernels, with CUDA 12.5 and 13.5.
 ### Other races
 
 The repository has one moment of one race. Every dry race without a red flag since 2023, lap by lap, can be made from public
-timing data. The download is about 120 MB and stays out of git.
+timing data. The download is about 140 MB and stays out of git.
 
 ```powershell
 python -m venv .venv
@@ -203,8 +202,14 @@ python -m venv .venv
 .venv\Scripts\python calibrate\fetch.py           # downloads the timing data
 .venv\Scripts\python calibrate\fit.py             # writes races\laps\*.txt, which the programs then find
 .venv\Scripts\python calibrate\validate.py --advice --hindsight   # the comparisons with the real races, best with a GPU
-build\f1_strategy.exe --race 2024_spain --car NOR --whole-race      # what was possible after each lap
+build\f1_strategy.exe --race 2025_qatar --car PIA --lap 6 --sc      # the decision described below
+build\f1_strategy.exe --race 2025_qatar --car PIA --whole-race      # what was possible after each lap
 ```
+
+In Qatar 2025, no set of tyres was allowed more than 25 laps, and a safety car came out on lap 7 of 57. Nearly everybody
+stopped at once, but neither the leader, Piastri, nor Norris in third place. With what was known after lap 6, Piastri wins
+72% of the simulated races with a stop on lap 7, and 42% with one on lap 24, which was his. For Norris it is 62%, and 39% on
+lap 25. They finished second and fourth.
 
 For these races the page has one more card: the chance that was left after each lap, with the best plan and with a stop on
 the next lap. It also says how good the stops of the team were, by what the simulator expected a lap before. A click goes to
@@ -212,7 +217,7 @@ that lap.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/race_dark.jpg">
-  <img src="docs/race_light.jpg" width="900" alt="The race of Norris in Spain 2024. The chance to win with the best plan rises from 39% after lap 15 to 77% after lap 27, falls to 59% after lap 46, and is about 20% after the second stop. A dashed line below it shows the chance with a stop on the next lap.">
+  <img src="docs/race_light.jpg" width="900" alt="The race of Piastri in Qatar 2025. The chance to win with the best plan is 63% after lap 6. When the safety car comes out it falls to 25%, and to 16% a lap later. It rises to 35% after lap 17, is 22% after the stop on lap 24, and falls to nothing. A dashed line below it shows the chance with a stop on the next lap.">
 </picture>
 
 ## Where things are

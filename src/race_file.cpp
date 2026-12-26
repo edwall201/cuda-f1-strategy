@@ -254,8 +254,13 @@ int Snapshot::car(const std::string& code) const {
     return it == codes.end() ? -1 : static_cast<int>(it - codes.begin());
 }
 
+SpecialRules Snapshot::rules_for(int car) const {
+    const auto c = static_cast<std::size_t>(car);
+    return {most_laps, c < least_stops.size() ? least_stops[c] : 0};
+}
+
 Planner Snapshot::planner(int car) const {
-    return Planner(race, stop_cost_ms, car, sets[static_cast<std::size_t>(car)]);
+    return Planner(race, stop_cost_ms, car, sets[static_cast<std::size_t>(car)], rules_for(car));
 }
 
 bool Snapshot::has_set(int car, int compound) const {
@@ -288,17 +293,17 @@ void prepare(Snapshot& s) {
     Race& race = s.race;
     set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);
     use_sets(s);
-    std::map<SetsLeft, Planner> planners;  // one for all cars that have the same tyres left
+    std::map<std::pair<SetsLeft, int>, Planner> planners;  // one for all cars with the same tyres left, and stops to make
     for (int c = 0; c < race.num_cars; ++c) {
         Car& car = race.cars[c];
         if (car.out) {
             continue;
         }
-        const auto& sets = s.sets[static_cast<std::size_t>(c)];
-        if (planners.count(sets) == 0) {
-            planners.emplace(sets, s.planner(c));
+        const std::pair key(s.sets[static_cast<std::size_t>(c)], s.rules_for(c).least_stops);
+        if (planners.count(key) == 0) {
+            planners.emplace(key, s.planner(c));
         }
-        const Planner& planner = planners.at(sets);
+        const Planner& planner = planners.at(key);
         if (!s.given_plan[static_cast<std::size_t>(c)]) {
             make_plans(s, planner, car, s.two_compounds[static_cast<std::size_t>(c)]);
         }
@@ -399,6 +404,12 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             used = line.integer();
             if (used < 0 || used > 256) {
                 line.fail("expected a number from 0 to 256");
+            }
+        } else if (key == "most_laps") {
+            int& most = (current != nullptr ? current : &common)->most_laps;
+            most = line.integer();
+            if (most < 1) {
+                line.fail("expected at least one lap");
             }
         } else if (key == "sc_age") {
             read_quantiles(line, race.sc_age);
@@ -504,15 +515,22 @@ RaceFile read_race(std::istream& in, const std::string& path) {
             current->two_compounds.push_back(two);
             current->given_plan.push_back(false);
             current->sets.push_back({});
+            current->least_stops.push_back(0);
         } else if (key == "sets") {
             const int c = known_car();
-            for (auto& compound : current->sets[static_cast<std::size_t>(c)]) {
-                for (int& laps : compound) {
-                    laps = line.integer();
-                }
-                if (compound[0] < 0 || compound[1] < compound[0]) {
+            for (std::array<int, 2>& laps : current->sets[static_cast<std::size_t>(c)]) {
+                laps[0] = line.integer();
+                laps[1] = line.integer();
+                if (laps[0] < 0 || laps[1] < laps[0]) {
                     line.fail("expected the laps of the two best sets of each compound, the best one first");
                 }
+            }
+        } else if (key == "least_stops") {
+            const int c = known_car();
+            int& least = current->least_stops[static_cast<std::size_t>(c)];
+            least = line.integer();
+            if (least < 0 || least > kMaxStops) {
+                line.fail("expected a number from 0 to 3");
             }
         } else if (key == "stops") {
             const int c = known_car();
@@ -541,7 +559,7 @@ std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound) {
     const Car& now = s.race.cars[car];
     const bool two = s.two_compounds[static_cast<std::size_t>(car)];
     std::vector<Plan> plans;
-    for (int lap = s.race.lap + 1; lap < s.race.laps; ++lap) {
+    for (int lap = s.race.lap + 1; lap < s.race.laps && planner.may_stay_on(now.age, lap); ++lap) {
         const Plan plan = planner.plan_with_stop(lap, now.compound, compound, two, s.stop_extra(lap));
         bool legal = two;
         for (const Stop& stop : plan.stops) {
@@ -551,7 +569,7 @@ std::vector<Plan> candidate_plans(const Snapshot& s, int car, int compound) {
             plans.push_back(plan);
         }
     }
-    if (two) {
+    if (planner.with_stops(0, s.race.lap, now.compound, now.age, two).cost < Planner::kNotAllowed) {
         plans.push_back({});
     }
     return plans;

@@ -149,6 +149,18 @@ std::string describe(const f1::Rejoin& stop, const f1::Snapshot& s) {
     return text;
 }
 
+// What this race asks of a car on top of the usual rules.
+void print_rules(const f1::Snapshot& s, const std::string& code) {
+    const f1::SpecialRules usual, rules = s.rules_for(s.car(code));
+    if (rules.most_laps != usual.most_laps) {
+        std::printf("No set of tyres may do more than %d laps in this race.\n", rules.most_laps);
+    }
+    if (rules.least_stops > 0) {
+        const char* const times[] = {"once", "twice", "three times"};
+        std::printf("%s still has to stop at least %s.\n", code.c_str(), times[rules.least_stops - 1]);
+    }
+}
+
 // The whole race, as it was: what the car could still expect after each lap.
 int whole_race(const f1::RaceFile& file, const Options& o) {
     std::vector<f1::Stop> stops;
@@ -171,14 +183,15 @@ int whole_race(const f1::RaceFile& file, const Options& o) {
     if (laps.empty()) {
         fail(o.car + " is not in the race");
     }
+    const f1::Snapshot& first = file.after_lap.at(laps[0]);
     if (goal == f1::kWithinReach) {  // the same one for all laps, or the numbers could not be compared
-        const f1::Snapshot& first = file.after_lap.at(laps[0]);
         goal = f1::choose_plans(first, first.car(o.car), f1::kBestTyres, goal).goal;
     }
     const char* const what[] = {"chance to win", "chance of a podium", "chance of the top 10", "mean finishing place"};
-    std::printf("%s %s, %s: its %s after each lap\n\n", file.title.c_str(), file.date.substr(0, 4).c_str(), o.car.c_str(),
+    std::printf("%s %s, %s: its %s after each lap\n", file.title.c_str(), file.date.substr(0, 4).c_str(), o.car.c_str(),
                 what[goal]);
-    std::printf("lap      place  tyres     best plan       next lap    as raced\n");
+    print_rules(first, o.car);
+    std::printf("\nlap      place  tyres     best plan       next lap    as raced\n");
     for (const int lap : laps) {
         const f1::Snapshot& s = file.after_lap.at(lap);
         const int car = s.car(o.car);
@@ -230,6 +243,7 @@ int run(const Options& o) {
                 file.laps, s.race.neutral_phase == f1::kSafetyCar ? ", safety car"
                             : s.race.neutral_phase == f1::kVsc    ? ", virtual safety car"
                                                                   : "");
+    print_rules(s, o.car);
     if (o.rivals) {
         std::vector<int> order;
         for (int c = 0; c < s.race.num_cars; ++c) {

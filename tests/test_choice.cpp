@@ -62,7 +62,7 @@ std::vector<double> losses(const f1::Snapshot& s, int car, f1::Goal goal, const 
             const bool two = s.two_compounds[static_cast<std::size_t>(car)] || tyres != s.race.cars[car].compound;
             for (int later = 0; later < f1::kMaxStops; ++later) {
                 const f1::Planner::Choice rest = planner.after_stop(later, lap, tyres, two);
-                if (rest.cost < f1::Planner::kImpossible) {
+                if (rest.cost < f1::Planner::kNotAllowed) {
                     q.plans.push_back({{{lap, tyres}}});
                     std::copy_n(rest.plan.stops, later, q.plans.back().stops + 1);
                 }
@@ -467,6 +467,67 @@ void test_rules() {
     expect(last.size() == 1 && last[0].stops[0].lap == 39 && last[0].stops[0].compound != f1::kSoft, "but for other tyres");
 }
 
+void test_special_rules() {
+    std::printf("Rules of a single race\n");
+    f1::Snapshot s = quiet(2, 10, 40, 50);
+    s.race.cars[0].age = 4;
+    s.most_laps = 14;
+    f1::prepare(s);
+    const auto chosen = [&] { return f1::choose_plans(s, 0, f1::kBestTyres, f1::kWin).plans; };
+    const auto longest = [&](const f1::Plan& plan) {  // laps on one set
+        int most = 0;
+        int began = s.race.lap - s.race.cars[0].age;
+        for (const f1::Stop& stop : plan.stops) {
+            if (stop.lap != f1::kNoStop) {
+                most = std::max(most, stop.lap - began);
+                began = stop.lap;
+            }
+        }
+        return std::max(most, s.race.laps - began);
+    };
+    std::vector<f1::Plan> plans = chosen();
+    expect(plans.size() == 10 && plans.front().stops[0].lap == 11 && plans.back().stops[0].lap == 20 &&
+               std::all_of(plans.begin(), plans.end(), [&](const f1::Plan& plan) { return longest(plan) <= 14; }),
+           "if a set may do 14 laps, one that has done 4 stays on for 10 more, and no plan has more on any other");
+    const auto judged = [&](const f1::Stop& stop) { return f1::judge(s, 0, f1::kBestTyres, f1::kWin, stop); };
+    expect(judged({20, f1::kHard}).stop && !judged({21, f1::kHard}).stop && !judged({}).stop && judged({21, f1::kHard}).best,
+           "a later stop has no value, nor has none at all");
+    s.race.cars[0].age = 20;
+    plans = chosen();
+    expect(plans.size() == 1 && plans[0].stops[0].lap == 11, "if it has done more already, it comes off on the next lap");
+    s = quiet(2, 28, 40, 50);
+    s.most_laps = 14;
+    s.race.cars[0].age = 2;
+    f1::prepare(s);
+    const int without = stops(chosen().back());
+    s.race.cars[0].age = 3;
+    expect(without == 0 && stops(chosen().back()) == 1, "one that has done 2 laps stays on for the last 12, but not after 3");
+
+    s = quiet(2, 20, 40, 50);
+    s.least_stops = {2, 0};
+    f1::prepare(s);
+    plans = chosen();
+    expect(plans.size() == 14 && std::all_of(plans.begin(), plans.end(), [](const f1::Plan& plan) { return stops(plan) > 1; }),
+           "if a car has to stop twice, all plans do, and the first stop is on lap 34 at the latest, five before the second");
+    s.least_stops = {1, 0};
+    plans = chosen();
+    expect(plans.size() == 19 && stops(plans.back()) == 1, "if it has to stop once, only staying out is no plan");
+
+    // On the way from one lap to the next, a way on can get possible and not only impossible.
+    f1::Snapshot real = f1::load_race(f1::find_race("2024_spain")).after_lap.at(17);
+    real.most_laps = 27;
+    f1::prepare(real);
+    for (const char* code : {"NOR", "VER", "GAS"}) {
+        const int car = real.car(code);
+        const f1::Candidates now = f1::choose_plans(real, car, f1::kBestTyres, f1::kWithinReach);
+        const std::vector<double> lost = losses(real, car, now.goal, now.plans);
+        const double most = *std::max_element(lost.begin(), lost.end());
+        expect(now.plans.back().stops[0].lap == 17 + 27 - real.race.cars[car].age && most < 1.0,
+               "Spain 2024 with 27 laps for a set, %s: the last stop is on lap %d, and all are within %.2f points of the best", code,
+               now.plans.back().stops[0].lap, most);
+    }
+}
+
 void test_real_race() {
     std::printf("Spain 2024, after lap 17\n");
     const f1::Snapshot s = spain(100, f1::kGreen);
@@ -625,5 +686,5 @@ void test_close_calls() {
 
 int main() {
     return testing::run_all(test_score, test_traffic, test_tyres, test_wrong_planner, test_advice, test_other_wear, test_judge,
-                            test_rules, test_real_race, test_real_tyres, test_sets, test_close_calls);
+                            test_rules, test_special_rules, test_real_race, test_real_tyres, test_sets, test_close_calls);
 }

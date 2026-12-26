@@ -21,11 +21,14 @@
 #include <filesystem>
 #include <memory>
 
+#include "f1/data.h"
+
 namespace f1 {
 
 class LivePage {
 public:
-    explicit LivePage(const std::filesystem::path& page);  // index.html
+    // page: index.html. races: a folder with race files. Those in its folder laps, which have every lap, come first.
+    explicit LivePage(const std::filesystem::path& page, const std::filesystem::path& races = data_dir("races"));
     ~LivePage();
 
     // Reserves a port on 127.0.0.1, or any free one for 0, and returns it. Throws if it is taken.

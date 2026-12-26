@@ -211,6 +211,73 @@ void test_sets() {
            "%s %s", now[0].c_str(), now[1].c_str(), now[2].c_str(), now[3].c_str(), now[4].c_str());
 }
 
+void test_special_rules() {
+    std::printf("Rules of a single race\n");
+    const auto longest = [](const f1::Snapshot& s, int c) {  // laps on one set, in any plan that the car may follow
+        const f1::Car& car = s.race.cars[c];
+        int most = 0;
+        for (int k = 0; k <= f1::kMaxStops; ++k) {
+            if (car.plan_end[k] == (k == 0 ? 0 : car.plan_end[k - 1])) {
+                continue;
+            }
+            int began = s.race.lap - car.age;
+            const auto before = s.laps_done(c, car.plans[k]);
+            for (int i = 0; i < f1::kMaxStops && car.plans[k].stops[i].lap != f1::kNoStop; ++i) {
+                most = std::max(most, car.plans[k].stops[i].lap - began);
+                began = car.plans[k].stops[i].lap - before[static_cast<std::size_t>(i)];
+            }
+            most = std::max(most, s.race.laps - began);
+        }
+        return most;
+    };
+    for (const char* choice : {"", "stop_choice 9000 38000 11000\n"}) {
+        const auto after_10 = [&](const std::string& common, const std::string& more) {
+            std::string text = with("lap 10\n", choice + common + "lap 10\n");
+            text.insert(text.find("car SAR"), more);
+            return read(text).after_lap.at(10);
+        };
+        const f1::Snapshot usual = after_10("", ""), limited = after_10("most_laps 14\n", "");
+        expect(longest(usual, 0) > 14 && longest(usual, 1) > 14 && longest(limited, 0) <= 14 && longest(limited, 1) <= 14 &&
+                   limited.rules_for(1).most_laps == 14,
+               "with 14 laps for a set, no plan has more: %d and %d, not %d and %d", longest(limited, 0), longest(limited, 1),
+               longest(usual, 0), longest(usual, 1));
+        const f1::Snapshot two = after_10("", "least_stops VER 2\n");
+        const auto fewest = [](const f1::Car& car) {
+            int k = 0;
+            while (car.plan_end[k] == 0) {
+                ++k;
+            }
+            return std::count_if(std::begin(car.plans[k].stops), std::end(car.plans[k].stops),
+                                 [](const f1::Stop& stop) { return stop.lap != f1::kNoStop; });
+        };
+        expect(fewest(usual.race.cars[1]) < 2 && fewest(two.race.cars[1]) == 2 && two.rules_for(1).least_stops == 2 &&
+                   std::equal(std::begin(two.race.cars[0].plan_end), std::end(two.race.cars[0].plan_end),
+                              usual.race.cars[0].plan_end),
+               "a car that has to stop twice does, and the others do what they did");
+        const f1::Snapshot alike = after_10("", "sets NOR 0 0 0 0 0 0\nleast_stops VER 2\n");
+        expect(fewest(alike.race.cars[0]) < 2 && fewest(alike.race.cars[1]) == 2, "also if both have the same tyres left");
+    }
+
+    f1::Snapshot s = read(with("lap 10\n", "most_laps 14\nlap 10\n")).after_lap.at(10);
+    const auto plans = f1::candidate_plans(s, 1, f1::kHard);  // on tyres that have done 4 laps
+    expect(plans.front().stops[0].lap == 11 && plans.back().stops[0].lap == 20, "to compare, there are only stops until then");
+    s.race.cars[1].age = 30;
+    expect(f1::candidate_plans(s, 1, f1::kHard).size() == 1, "or only one on the next lap, if they have done more already");
+    s.race.cars[1].age = 1;
+    s.race.lap = 28;
+    expect(f1::candidate_plans(s, 1, f1::kHard).size() == 12, "near the finish, they may stay on");
+    s.least_stops = {0, 1, 0};
+    expect(f1::candidate_plans(s, 1, f1::kHard).size() == 11, "but not if the car has to stop once more");
+
+    expect(error_of(with("lap 10\n", "most_laps 0\nlap 10\n")) == "test:23: expected at least one lap", "no laps at all");
+    expect(error_of(with("car SAR", "least_stops SAR 1\ncar SAR")) == "test:33: no car SAR above this line",
+           "stops of a car that comes later");
+    for (const char* number : {"4", "-1"}) {
+        const std::string line = std::string("least_stops VER ") + number + "\ncar SAR";
+        expect(error_of(with("car SAR", line.c_str())) == "test:33: expected a number from 0 to 3", "%s stops", number);
+    }
+}
+
 void test_what_happened() {
     std::printf("What happened in the race\n");
     const auto raced = read(kFile).raced;
@@ -299,6 +366,6 @@ void test_candidates() {
 }  // namespace
 
 int main() {
-    return testing::run_all(test_values, test_tables, test_later_lap, test_sets, test_what_happened, test_mistakes,
-                            test_last_laps, test_candidates);
+    return testing::run_all(test_values, test_tables, test_later_lap, test_sets, test_special_rules, test_what_happened,
+                            test_mistakes, test_last_laps, test_candidates);
 }

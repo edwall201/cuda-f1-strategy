@@ -4,7 +4,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -72,7 +76,8 @@ std::vector<long long> tallies(const f1::Result& result, int cars) {
 
 // The server on a free port, and a browser.
 struct Served {
-    f1::LivePage page{f1::data_dir("web") / "index.html"};
+    std::filesystem::path races = f1::data_dir("races");
+    f1::LivePage page{f1::data_dir("web") / "index.html", races};
     int port = page.bind(0);
     std::thread thread{[this] { page.serve(); }};
     httplib::Client client{"127.0.0.1", port};
@@ -155,6 +160,32 @@ void tells_the_state() {
            "what it did in the end, the second time on tyres that had done 3 laps");
     expect(state.find("\"sets\":[[3,3],[0],[0]]", state.find("\"code\":\"NOR\"")) < state.find("\"code\":\"VER\""),
            "the best two sets of softs, mediums and hards that it has left");
+    expect(state.find("\"most_laps\":null") != std::string::npos && state.find("\"least_stops\":0") != std::string::npos,
+           "that this race has no special rules");
+}
+
+void tells_special_rules() {
+    std::printf("Rules of a single race\n");
+    std::ifstream in(f1::find_race("2024_spain"), std::ios::binary);
+    std::string text(std::istreambuf_iterator<char>(in), {});
+    text.insert(text.find('\n', text.find("\ncar NOR", text.find("\nlap 17")) + 1) + 1, "least_stops NOR 2\n");
+    text.insert(text.find("\nlap ") + 1, "most_laps 25\n");
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("f1_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "rules.txt", std::ios::binary) << text;
+    {
+        Served s{folder};
+        const std::string setup = s.get("/api/setup").body;
+        expect(setup.find("\"name\":\"rules\"") != std::string::npos && setup.find("2024_spain") == std::string::npos,
+               "the races of another folder");
+        const std::string state = s.get("/api/state?race=rules&lap=17&neutral=as_it_was&wear=100").body;
+        std::size_t nor = state.find("\"code\":\"NOR\""), ver = state.find("\"code\":\"VER\""), at = 0;
+        expect(numbers(state, "most_laps", at) == std::vector<long long>{25} &&
+                   numbers(state, "least_stops", nor) == std::vector<long long>{2} &&
+                   numbers(state, "least_stops", ver) == std::vector<long long>{0},
+               "25 laps for a set, and one of the cars has to stop twice");
+    }
+    std::filesystem::remove_all(folder);
 }
 
 void runs_the_engines() {
@@ -348,6 +379,6 @@ void refuses_the_rest() {
 }  // namespace
 
 int main() {
-    return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, runs_the_engines, tells_where_it_comes_out,
-                            judges_a_stop, tells_a_race_lap_by_lap, refuses_the_rest);
+    return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, tells_special_rules, runs_the_engines,
+                            tells_where_it_comes_out, judges_a_stop, tells_a_race_lap_by_lap, refuses_the_rest);
 }

@@ -14,7 +14,9 @@
 import playwright from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const windows = process.platform === 'win32';
@@ -296,6 +298,53 @@ async function showsWhatIsLeft() {
   await page.close();
 }
 
+async function tellsSpecialRules() {
+  console.log('Rules of a single race');
+  const note = page => text(page, '#curve-note');
+  const page = await atRest(await open('car=NOR'));
+  const usual = await note(page);
+  let rules = { most_laps: 25, least_stops: 2 };
+  await page.route('**/api/state*', async route => {
+    const answer = await route.fetch(), state = await answer.json();
+    state.most_laps = rules.most_laps;
+    state.cars.find(car => car.code === 'NOR').least_stops = rules.least_stops;
+    await route.fulfill({ response: answer, json: state });
+  });
+  const told = async wear => {
+    await page.locator('#wear').fill(wear);
+    await atRest(page);
+    return note(page);
+  };
+  const both = await told('105');
+  rules = { most_laps: null, least_stops: 1 };
+  const once = await told('110');
+  expect(!/No set|still has/.test(usual) && both.includes('No set of tyres may do more than 25 laps in this race. NOR still has to stop at least twice. In the race')
+    && once.includes('chart. NOR still has to stop at least once. In the race'), 'below the curve, if there are any', `${usual} / ${both} / ${once}`);
+
+  const words = async () => [await text(page, '#verdict'), await text(page, '#hero-gain'), await note(page), await text(page, '#curve-legend')].join(' / ');
+  const many = await words();
+  await page.route('**/api/run*', async route => {
+    const answer = await route.fetch(), run = await answer.json();
+    await route.fulfill({ response: answer, json: { ...run, plans: run.plans.slice(0, 1) } });
+  });
+  await page.locator('#wear').fill('115');
+  await page.waitForFunction(() => shown.question.wear === 115);
+  await frame(page);
+  const one = await words();
+  expect(/against stopping now \/ Drag .*where NOR stopped/s.test(many) && /^Nothing left to choose\. \/ There is no other plan\. \/ NOR still has to stop/.test(one) && !/where NOR stopped/.test(one)
+    && await page.locator('#curve svg path[fill="var(--ink)"]').count() === 0, 'with a single lap that is possible, there is nothing to drag or to compare', `${many} // ${one}`);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });  // it still asks for something
+  await page.close();
+
+  const place = mkdtempSync(path.join(tmpdir(), 'f1-')), file = path.join(place, 'rules.txt');
+  const spain = readFileSync(new URL('../../races/2024_spain.txt', import.meta.url), 'utf8');
+  writeFileSync(file, spain.replace(/^lap 17$/m, 'most_laps 25\nlap 17').replace(/^car NOR .*$/m, '$&\nleast_stops NOR 2'));
+  const said = /\nNo set of tyres may do more than 25 laps in this race\.\r?\nNOR still has to stop at least twice\.\r?\n/, rows = printed(ask('--race', file, '--car', 'NOR'));
+  expect([[], ['--whole-race']].every(more => said.test(ask('--race', file, '--car', 'NOR', ...more)) && !/No set|still has/.test(ask('--car', 'NOR', ...more)))
+    && rows.length > 1 && rows.every(([lap, , stops]) => lap && stops.split(',').length > 1), 'f1_strategy says it, too, and has only plans that are allowed', JSON.stringify(rows));
+  rmSync(place, { recursive: true });
+}
+
 async function movesTheStop() {
   console.log('The lap of the stop');
   const page = await atRest(await open('car=NOR'));
@@ -318,9 +367,13 @@ async function movesTheStop() {
   expect(asked === 0, 'without a word from the server', `${asked} requests`);
   await page.locator('#stop').focus();
   await page.keyboard.press('Home');
+  await frame(page);
+  const first = await text(page, '#hero-gain');
   await page.keyboard.press('ArrowRight');
   await frame(page);
   expect(await text(page, '#choice-title') === 'Stop on lap 19', 'the arrow keys move it by a lap', await text(page, '#choice-title'));
+  expect(first === 'The other laps are compared with this one.' && /percentage points against stopping now$/.test(await text(page, '#hero-gain')),
+    'what it gains against the first one', `${first} / ${await text(page, '#hero-gain')}`);
   await page.keyboard.press('End');
   await frame(page);
   expect(await text(page, '#choice-title') === 'Stop on lap 65', 'as far as the last lap but one', await text(page, '#choice-title'));
@@ -477,6 +530,8 @@ async function tellsTheWholeRace() {
   const words = bad => 'Click on a lap to go there. In the race, NOR stopped on lap 23 for M, as good as the best plan; on lap 30 for h, when the virtual safety car came out; '
     + `on lap 47 for s, ${bad} worse than the best plan; and finished 2nd. The simulator judges the stops by what it expected a lap before.`;
   expect(await says('#story-note') === words('20 percentage points'), 'and how good the stops were', await says('#story-note'));
+  const one = await page.evaluate(() => reads(html('p', {}, ...storyWords('HAM', 'win', { place: 2, stops: [[18, 'HARD', 0]] }, [{ lap: 17, phase: 'green', best: 0.225, made: 0.214 }]))));
+  expect(one.includes(' on lap 18 for H, 1 percentage point worse than the best plan; and finished 2nd.'), 'one point is no points', one);
   const others = await page.evaluate(() => [
     storyWords('HAM', 'win', { place: null, stops: [] }, []),
     storyWords('HAM', 'win', { place: 4, stops: [[18, 'HARD', 0], [30, 'SOFT', 0]] }, [{ lap: 17, phase: 'green', best: 0.009, made: 0 }, { lap: 29, phase: 'sc', best: 0.5, made: null }]),
@@ -780,6 +835,7 @@ async function fitsTheWindow() {
 try {
   await saysWhatTheCommandLineSays();
   await showsWhatIsLeft();
+  await tellsSpecialRules();
   await movesTheStop();
   await saysWhereItComesOut();
   await comparesTheTyres();

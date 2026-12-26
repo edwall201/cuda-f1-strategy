@@ -135,12 +135,13 @@ struct Listed {
     std::string date;
     int laps = 0;
     std::vector<int> known;  // the file has the state after these laps
+    std::filesystem::path file;
 };
 
 // By name. A line of a race file starts with what it is about.
-std::map<std::string, Listed> list_races() {
+std::map<std::string, Listed> list_races(const std::filesystem::path& folder) {
     std::map<std::string, Listed> races;
-    for (const std::filesystem::path& directory : {data_dir("races") / "laps", data_dir("races")}) {
+    for (const std::filesystem::path& directory : {folder / "laps", folder}) {
         std::error_code none;
         for (const auto& entry : std::filesystem::directory_iterator(directory, none)) {
             const std::string name = entry.path().stem().string();
@@ -148,7 +149,8 @@ std::map<std::string, Listed> list_races() {
                 continue;
             }
             Listed& race = races[name];
-            std::ifstream in(entry.path());
+            race.file = entry.path();
+            std::ifstream in(race.file);
             for (std::string line; std::getline(in, line);) {
                 if (!line.empty() && line.back() == '\r') {
                     line.pop_back();
@@ -185,20 +187,22 @@ struct LivePage::Impl {
     int port = 0;
 
     std::mutex mutex;  // of all that follows, and of the engines, which use every core or the whole GPU
-    const std::map<std::string, Listed> races = list_races();
+    const std::map<std::string, Listed> races;
     std::map<std::string, RaceFile> loaded;
     std::list<Situation> recent;  // the latest first
+
+    explicit Impl(const std::filesystem::path& folder) : races(list_races(folder)) {}
 
     const RaceFile& load(const std::string& name) {
         const auto it = loaded.find(name);
         if (it != loaded.end()) {
             return it->second;
         }
-        // Only names from the list: a name is not a path.
-        if (races.count(name) == 0) {
+        const auto listed = races.find(name);  // a name is not a path
+        if (listed == races.end()) {
             throw BadRequest("no race called " + name);
         }
-        return loaded[name] = load_race(find_race(name));
+        return loaded[name] = load_race(listed->second.file);
     }
 
     Situation& situation(const httplib::Request& request) {
@@ -291,7 +295,8 @@ struct LivePage::Impl {
         Json json;
         json.open('{').field("race", s.race).field("lap", race.lap).field("laps", race.laps);
         json.field("phase", to_string(static_cast<Phase>(race.neutral_phase))).field("phase_laps", race.neutral_laps);
-        json.key("tyres").open('[');
+        const bool limited = s.now.most_laps != SpecialRules().most_laps;
+        json.field("most_laps", limited ? std::optional<double>(s.now.most_laps) : std::nullopt).key("tyres").open('[');
         for (int k = 0; k < kCompounds; ++k) {
             json.open('{').field("name", to_string(static_cast<Compound>(k))).field("offset_ms", race.tyre_offset_ms[k]);
             json.field("wear_ms", race.tyre_wear_ms[k]);
@@ -325,12 +330,14 @@ struct LivePage::Impl {
                 }
                 json.field("gap_ms", car.gap_ms).field("compound", to_string(static_cast<Compound>(car.compound)));
                 json.field("age", car.age).field("pace_ms", car.pace_ms - fastest);
+                json.field("least_stops", s.now.rules_for(c).least_stops);
                 json.key("sets").open('[');  // the laps that the best two sets of each compound have done
-                for (const auto& compound : s.now.sets[static_cast<std::size_t>(c)]) {
+                const SetsLeft& sets = s.now.sets[static_cast<std::size_t>(c)];
+                for (std::size_t k = 0; k < kCompounds; ++k) {
                     json.open('[');
-                    for (const int laps : compound) {
-                        if (laps != kNoSet) {
-                            json.value(laps);
+                    for (std::size_t i = 0; i < 2; ++i) {  // not a loop over sets[k]: MSVC 19.44 left it out for k > 0
+                        if (sets[k][i] != kNoSet) {
+                            json.value(sets[k][i]);
                         }
                     }
                     json.close(']');
@@ -526,7 +533,8 @@ struct LivePage::Impl {
     }
 };
 
-LivePage::LivePage(const std::filesystem::path& page) : impl_(std::make_unique<Impl>()) {
+LivePage::LivePage(const std::filesystem::path& page, const std::filesystem::path& races)
+    : impl_(std::make_unique<Impl>(races)) {
     Impl& i = *impl_;
     i.page = page;
     i.server.set_tcp_nodelay(true);

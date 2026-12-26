@@ -4,8 +4,8 @@
 
 namespace f1 {
 
-Planner::Planner(const Race& race, int stop_cost_ms, int car, const SetsLeft& sets)
-    : lap_(race.lap), laps_(race.laps), stop_cost_(stop_cost_ms) {
+Planner::Planner(const Race& race, int stop_cost_ms, int car, const SetsLeft& sets, const SpecialRules& rules)
+    : lap_(race.lap), laps_(race.laps), stop_cost_(stop_cost_ms), rules_(rules) {
     std::copy(std::begin(race.tyre_offset_ms), std::end(race.tyre_offset_ms), offset_);
     std::copy(std::begin(race.tyre_wear_ms), std::end(race.tyre_wear_ms), wear_);
     std::copy(std::begin(race.tyre_life), std::end(race.tyre_life), life_);
@@ -19,6 +19,7 @@ Planner::Planner(const Race& race, int stop_cost_ms, int car, const SetsLeft& se
         }
     }
     for (int k = 0; k < kCompounds; ++k) {
+        done_[k] = sets[static_cast<std::size_t>(k)][0];
         alike_[k] = std::equal(std::begin(planned_[k][0]), std::end(planned_[k][0]), planned_[k][1]);
     }
     static_assert(kMaxStops == 3, "place() has room for these stops");
@@ -65,7 +66,11 @@ long long Planner::stint(int compound, int before, int age, int count, int every
     const long long n = count;
     // Beyond its life a tyre costs a second more on every lap.
     const long long excess = std::clamp(before + age + count - life_[compound], 0, count);
-    return every_lap * n + wear_[compound] * (age * n + n * (n - 1) / 2) + excess * 1000;
+    return every_lap * n + wear_[compound] * (age * n + n * (n - 1) / 2) + excess * 1000 + too_long(before + age, count);
+}
+
+long long Planner::too_long(int done, int count) const {
+    return std::clamp(done + count - rules_.most_laps, 0, count) * kNotAllowed;
 }
 
 Planner::Best Planner::best(int lap, const Tyres& tyres, bool two_compounds, int stops) const {
@@ -74,7 +79,8 @@ Planner::Best Planner::best(int lap, const Tyres& tyres, bool two_compounds, int
     }
     Best found = {kImpossible, {}};
     const int first = lap + (tyres.age == 0 ? kMinStint : 1);
-    const int last = two_compounds ? laps_ - kMinStint : laps_ - 1;  // the regulations can ask for a very late stop
+    // The regulations can ask for a very late stop.
+    const int last = two_compounds && rules_.least_stops == 0 ? laps_ - kMinStint : laps_ - 1;
     const auto search = [&](const auto& stint_of, const auto& change_at) {
         for (int stop = first; stop <= last; ++stop) {
             const Best& then = change_at(stop);
@@ -119,7 +125,7 @@ void Planner::follow(Plan& plan, int k, Best next, Tyres tyres, bool two_compoun
 Planner::Choice Planner::with_stops(int stops, int lap, int compound, int age, bool two_compounds) const {
     const Tyres tyres = {compound, age, kNoStopYet};
     const Best first = best(lap, tyres, two_compounds, stops);
-    Choice choice = {first.cost, {}};
+    Choice choice = {first.cost + too_few(stops), {}};
     follow(choice.plan, 0, first, tyres, two_compounds, stops);
     return choice;
 }
@@ -127,7 +133,7 @@ Planner::Choice Planner::with_stops(int stops, int lap, int compound, int age, b
 Planner::Choice Planner::after_stop(int stops, int lap, int compound, bool two_compounds) const {
     const Tyres tyres = {compound, 0, kFirst};
     const Best first = fresh(lap, tyres, two_compounds, stops);
-    Choice choice = {first.cost, {}};
+    Choice choice = {first.cost + too_few(stops + 1), {}};
     follow(choice.plan, 0, first, tyres, two_compounds, stops);
     return choice;
 }
@@ -147,12 +153,12 @@ Plan Planner::plan(int lap, int compound, int age, bool two_compounds, int extra
 Plan Planner::plan_with_stop(int lap, int compound, int next, bool two_compounds, int extra_ms) const {
     const bool two = two_compounds || next != compound;
     const Tyres tyres = {next, 0, kFirst};
+    const auto with = [&](int later) {
+        return fresh(lap, tyres, two, later).cost + too_few(later + 1) + static_cast<long long>(later) * extra_ms;
+    };
     int stops = 0;
     for (int k = 1; k < kMaxStops; ++k) {
-        if (fresh(lap, tyres, two, k).cost + static_cast<long long>(k - stops) * extra_ms <
-            fresh(lap, tyres, two, stops).cost) {
-            stops = k;
-        }
+        stops = with(k) < with(stops) ? k : stops;
     }
     Plan plan;
     plan.stops[0] = {lap, next};
@@ -162,7 +168,10 @@ Plan Planner::plan_with_stop(int lap, int compound, int next, bool two_compounds
 
 std::array<int, kCompounds> Planner::to_finish(int lap) const {
     std::array<int, kCompounds> order = {kSoft, kMedium, kHard};
-    const auto cost = [&](int compound) { return stint({compound, 0, kFirst}, laps_ - lap); };
+    const int to_go = laps_ - lap, count = std::min(to_go, rules_.most_laps);
+    const auto cost = [&](int compound) {
+        return stint({compound, 0, kFirst}, count) - (to_go > count ? too_long(done_[compound], count) : 0);
+    };
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return cost(a) < cost(b); });
     return order;
 }

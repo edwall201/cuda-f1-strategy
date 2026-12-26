@@ -193,6 +193,51 @@ def test_sets(races):
     expect(any(line.startswith("used_tyres ") for line in fit.header(r, past)), "and what laps before the race cost")
 
 
+def test_sprint():
+    print("The tyres of a sprint")
+
+    def cars(stints, out_laps, entries, done=19):
+        rows = [dict(compound=k, tyre_age_at_start=age, lap_start=first, lap_end=last) for k, age, first, last in stints]
+        laps = [dict(lap_number=lap, is_pit_out_lap=lap in out_laps) for lap in range(1, done + 1)]
+        return [tuple(s.values()) for s in rd.driven(rows, laps, entries)]
+
+    table = [("MEDIUM", 6, 1, 1), ("HARD", 0, 2, 19)]
+    expect(cars(table, [], []) == [("MEDIUM", 6, 1, 19)], "without a stop there are no other tyres, whatever the table says")
+    expect(cars(table, [1, 13], []) == cars(table, [], [12]) == cars(table, [13], [12]) ==
+           [("MEDIUM", 6, 1, 12), ("HARD", 0, 13, 19)], "the lap of a stop, from the laps or from the pit lane")
+    table = [("SOFT", 3, 1, 4), ("SOFT", 7, 5, 11), ("MEDIUM", 0, 12, 19)]
+    expect(cars(table, [5, 13], [4]) == [("SOFT", 3, 1, 12), ("MEDIUM", 0, 13, 19)], "a pass through the pit lane is not a stop")
+    expect(cars(table, [5, 13], [], 0) == table and rd.driven([], [1], []) == [], "nothing to compare with")
+    expect(cars([("SOFT", 3, None, 4), *table[1:]], [13], []) == [("SOFT", 7, 1, 12), ("MEDIUM", 0, 13, 19)],
+           "a stint without its first lap is left out")
+
+
+def test_special_rules(r):
+    print("Rules of single races")
+    past, rules = history.History([], "2024-01-01"), ("most_laps ", "least_stops ")
+
+    def lines(lap):
+        return [line for line in fit.header(r, past) + fit.after_lap(r, past, lap) if line.startswith(rules)]
+
+    def strict():
+        head = fit.header(r, past)
+        return "plan_shift 0:1" in head, "cover 4000 0" in head
+
+    expect(not lines(5) and strict() == (False, False), "most races have none, and rivals do not stop on the very lap of the plan")
+    rd.MOST_LAPS[r.name] = 25
+    limited = strict()
+    rd.LEAST_STOPS[r.name] = rd.MOST_LAPS.pop(r.name) - 23
+    expect(limited == strict() == (True, True), "but where a race has rules of its own, they do")
+    rd.MOST_LAPS[r.name] = 25
+    c = 3
+    first, second = np.flatnonzero(r.pits[c])[:2]
+    for lap, left in (5, 2), (first - 1, 2), (first, 1), (second - 1, 1):
+        expect(lines(lap)[0].startswith("most_laps 25 ") and f"least_stops C{c:02} {left}" in lines(lap),
+               f"after lap {lap}, a car that stops on laps {first} and {second} has to stop {left} times")
+    expect(len(lines(LAPS - 1)) == 1, "after both stops there is nothing left to do")
+    del rd.MOST_LAPS[r.name], rd.LEAST_STOPS[r.name]
+
+
 def test_plans(simulator, race):
     print("The plans that f1_forecast prints")
     past = history.History([], race.date)
@@ -223,8 +268,8 @@ def test_download():
             row = {"session_key": 1, "number_of_laps": 1, "lap_duration": 90.0}
             return {"MRData": {"RaceTable": {"Races": [1]}}} if "jolpi" in url else [row]
 
-    def ask(before, nothing="nowhere"):
-        host, race = Host(nothing), {"session_key": 9, "before": before, "practice": [1], "year": 2024, "round": 3}
+    def ask(before, nothing="nowhere", sprint=None):
+        host, race = Host(nothing), {"session_key": 9, "before": before, "practice": [1], "sprint": sprint, "year": 2024, "round": 3}
         said = io.StringIO()
         with tempfile.TemporaryDirectory() as folder:
             cache = pathlib.Path(folder)
@@ -238,8 +283,11 @@ def test_download():
         return [url.split("/")[-1] for url in host.asked], kept, said.getvalue()
 
     asked, kept, said = ask([1, 5, 7])
-    expect("stints?session_key=1" in asked and "stints?session_key=5&session_key=7" in asked and "race" in kept and not said,
-           "the stints of practice, and of qualifying and the sprint")
+    expect("stints?session_key=1" in asked and "stints?session_key=5&session_key=7" in asked and "race" in kept and not said
+           and not any("sprint" in table for table in kept), "the stints of practice and qualifying")
+    asked, kept, _ = ask([1, 5, 7], "pit?", 5)
+    expect({"laps?session_key=5", "pit?session_key=5"} <= set(asked) and {"sprint_laps", "sprint_pit", "race"} <= kept,
+           "the laps and the stops of a sprint, if there were any")
     asked, kept, _ = ask([1])
     expect("stints?" not in asked and "race" in kept and "qualifying_stints" not in kept, "a weekend without qualifying")
     asked, kept, _ = ask([1, 5, 7], "stints?session_key=9")
@@ -285,9 +333,11 @@ def test_load():
                          stint(6, 44, 1, 3, "HARD", 9), stint(6, 44, 4, 13, "SOFT", 0), stint(6, 44, 14, 23, "SOFT", 0),
                          stint(5, 1, 1, 9, "MEDIUM", 0), stint(5, 44, 1, 10, "SOFT", 0), stint(5, 44, 11, 20, "SOFT", 0),
                          stint(5, 44, 21, 29, "HARD", 0)],
-        qualifying_stints=[stint(8, 44, 1, 3, "MEDIUM", 0), stint(8, 44, 4, 5, "SOFT", 0)])
+        qualifying_stints=[stint(8, 44, 1, 3, "MEDIUM", 0), stint(8, 44, 4, 5, "SOFT", 0)],
+        sprint_laps=[dict(driver_number=k, lap_number=lap, is_pit_out_lap=k == 1 and lap == 11) for k in numbers
+                     for lap in range(1, 21)], sprint_pit=[dict(driver_number=1, lap_number=10)])
 
-    def load(name, sprint=False):
+    def load(name, sprint=None):
         meta = dict(title="Made up", date="2024-01-01", circuit="Nowhere", year=2024, sprint=sprint, before=[5, 6, 7, 8],
                     practice=[5] if sprint else [5, 6, 7])
         with tempfile.TemporaryDirectory() as cache, mock.patch.object(rd, "CACHE", pathlib.Path(cache)), \
@@ -295,9 +345,9 @@ def test_load():
             (pathlib.Path(cache) / name).mkdir()
             for table, data in (tables | {"race": meta}).items():
                 (pathlib.Path(cache) / name / f"{table}.json").write_text(json.dumps(data), encoding="utf-8")
-            return rd.load(name), before.call_args.args[1:]
+            return rd.load(name), before.call_args.args[1:], before.call_args.args[0]
 
-    r, normal = load("made_up")
+    r, normal, _ = load("made_up")
     expect(np.allclose(r.time[:, 1:], 1000 * ends, atol=1) and r.grid.tolist() == [2, 1],
            "the official time of lap 1, and a lap without a time")
     expect(np.argwhere(r.pits).tolist() == [[1, 4]] and r.compound[1, 1:].tolist() == [rd.MEDIUM] * 4 + [rd.SOFT] * 4
@@ -305,8 +355,18 @@ def test_load():
     expect(r.leader_phase.tolist() == [0, 0, 0, rd.VSC, 0, 0, 0, 0, 0], f"a virtual safety car: {r.leader_phase}")
     expect(r.left[1, [1, 5]].tolist() == [[[0, 2], [0, 0], [0, 13]], [[2, rd.NO_SET], [0, 0], [0, 13]]],
            f"the sets that are left before the stop and after it: {r.left[1, [1, 5]].tolist()}")
-    expect(normal == ((8, 3, 2), {5: 2, 6: 2, 7: 2}) and load("made_up", True)[1] == ((6, 4, 2), {5: 1})
+    _, with_sprint, stints = load("made_up", 7)
+    expect(normal == ((8, 3, 2), {5: 2, 6: 2, 7: 2}) and with_sprint == ((6, 4, 2), {5: 1})
            and load("2023_italy")[1] == ((4, 4, 3), {5: 1, 6: 1, 7: 2}), "how many there are, and go back after each practice")
+    expect([(s["session_key"], s["lap_start"], s["lap_end"]) for s in stints] ==
+           [(5, 1, 10), (5, 11, 20), (5, 21, 29), (6, 1, 3), (6, 4, 13), (6, 14, 23), (6, 24, 24), (7, 1, 20), (8, 1, 3), (8, 4, 5)],
+           f"what a car has used before the race, in order, without the stop in the sprint that it did not make: {len(stints)} sets")
+    try:
+        load("made_up", True)
+        refused = ""
+    except RuntimeError as error:
+        refused = str(error)
+    expect("run it again" in refused, f"an older download that does not say which session was the sprint: {refused}")
 
 
 def test_long_runs():
@@ -546,6 +606,8 @@ def main():
                  for certain in (1.2, 2.5, 8.0)}
     test_tyres()
     test_sets(spread)
+    test_sprint()
+    test_special_rules(spread[0][0])
     test_plans(simulator, spread[0][0])
     test_download()
     test_load()

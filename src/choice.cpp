@@ -105,18 +105,19 @@ struct Ways {
 };
 
 Ways all_ways(const Snapshot& s, const Planner& planner, int car, int compound) {
-    const bool may_stay_out = s.two_compounds[static_cast<std::size_t>(car)];
+    const bool changed = s.two_compounds[static_cast<std::size_t>(car)];
+    const Car& now = s.race.cars[car];
     Ways ways;
-    for (int stop = s.race.lap + 1; stop < s.race.laps; ++stop) {
+    for (int stop = s.race.lap + 1; stop < s.race.laps && planner.may_stay_on(now.age, stop); ++stop) {
         Lap lap = {};
         lap.trial.fill(-1);
         const std::size_t before = ways.trials.size();
         for (int tyres = 0; tyres < kCompounds; ++tyres) {
-            const bool two = may_stay_out || tyres != s.race.cars[car].compound;
+            const bool two = changed || tyres != now.compound;
             const bool asked = compound == kBestTyres || compound == tyres;
             for (int later = 0; later < kMaxStops && asked; ++later) {
                 const Planner::Choice rest = planner.after_stop(later, stop, tyres, two);
-                if (rest.cost < Planner::kNoSuchSet) {  // legal, and the car has the tyres for all of its stops
+                if (rest.cost < Planner::kNotAllowed) {  // legal, and the car has the tyres for all of its stops
                     Trial trial;
                     trial.plan.stops[0] = {stop, tyres};
                     std::copy_n(rest.plan.stops, later, trial.plan.stops + 1);
@@ -130,6 +131,7 @@ Ways all_ways(const Snapshot& s, const Planner& planner, int car, int compound) 
         }
     }
     // If it is asked for tyres that the car does not have, there is no answer, not even to stay out.
+    const bool may_stay_out = planner.with_stops(0, s.race.lap, now.compound, now.age, changed).cost < Planner::kNotAllowed;
     if (may_stay_out && (compound == kBestTyres || s.has_set(car, compound))) {
         ways.stay_out = static_cast<int>(ways.trials.size());
         ways.trials.emplace_back();
@@ -155,7 +157,8 @@ std::set<int> first_trials(const std::vector<Lap>& laps) {
 }
 
 // Drops the ways that are far from the best one on the laps before and after, where all have been tried. If there is no such
-// way on one of these laps, nobody knows yet. One always stays: the best one on the lap after is possible on every lap before.
+// way on one of these laps, nobody knows yet. One always stays: mostly, the best one on the lap after is possible on every lap
+// before. But with a limit on the laps per set it may not be. So if all would go, they stay.
 void drop_the_worst(std::vector<Lap>& laps, const std::vector<Trial>& trials, Goal goal) {
     const std::vector<Lap> all = laps;
     const auto far_off = [&](std::size_t lap, std::size_t w) {
@@ -168,10 +171,12 @@ void drop_the_worst(std::vector<Lap>& laps, const std::vector<Trial>& trials, Go
     };
     for (std::size_t i = 0; i < laps.size(); ++i) {
         const auto [before, after] = tried_around(i, laps.size());
+        std::array<int, kWays> left = laps[i].trial;
         for (std::size_t w = 0; w < kWays; ++w) {
-            if (far_off(before, w) && far_off(after, w)) {
-                laps[i].trial[w] = -1;
-            }
+            left[w] = far_off(before, w) && far_off(after, w) ? -1 : left[w];
+        }
+        if (*std::max_element(left.begin(), left.end()) >= 0) {
+            laps[i].trial = left;
         }
     }
 }

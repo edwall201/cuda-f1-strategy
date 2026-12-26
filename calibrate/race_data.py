@@ -23,6 +23,11 @@ KEPT = 7  # sets for the race: all others go back before it
 SOFTS_FIRST = 4  # teams rather return a used set of softs than one of the others that has done up to this many laps more
 NO_SET = 99
 
+# Rules of single races, announced before the start: how many laps a set of tyres may do, with those before the race (in 2023,
+# two of these did not count, which is ignored here), and how often each car has to stop.
+MOST_LAPS = {"2023_qatar": 18, "2025_qatar": 25, "2026_qatar": 27}
+LEAST_STOPS = {"2025_monaco": 2}
+
 
 @dataclasses.dataclass
 class Race:
@@ -176,6 +181,20 @@ def tyres(stints, lane, entries, done):
         compound[laps] = COMPOUNDS.get(s["compound"], UNKNOWN)
         age[laps] = (s["tyre_age_at_start"] or 0) + laps - first
     return compound, age, pits
+
+
+def driven(stints, laps, entries):
+    """The stints of one car in a sprint, by the stops that it made. The table of the stints can be wrong about their laps,
+    and even about the tyres: in Qatar 2025, it has new hards from lap 2 on for nine cars, which did not stop."""
+    stints = [s for s in stints if s["lap_start"] is not None]
+    if not stints or not laps:  # nothing to compare
+        return stints
+    stints = stints[:1] + [s for before, s in zip(stints, stints[1:]) if not _goes_on(before, s)]
+    stops = sorted({l["lap_number"] - 1 for l in laps if l["is_pit_out_lap"] and l["lap_number"] > 1} | set(entries))
+    changes = [(stops[i] + 1, stints[k + 1]) for i, k in match(stops, [s["lap_start"] for s in stints[1:]])]
+    first, own = [1] + [lap for lap, _ in changes], stints[:1] + [s for _, s in changes]
+    last = [lap - 1 for lap in first[1:]] + [max(l["lap_number"] for l in laps)]
+    return [s | {"lap_start": a, "lap_end": b} for s, a, b in zip(own, first, last)]
 
 
 def sets_before(stints, sets, returned):
@@ -332,15 +351,24 @@ def load(name):
         tyres([s for s in stints if s["driver_number"] == k], lane[c], [lap for number, lap in entries if number == k],
               results[c]["number_of_laps"]) for c, k in enumerate(numbers))))
     practice = long_runs(_load(folder, "practice_laps"), _load(folder, "practice_stints")) if has_practice(name) else []
-    if "sprint" not in meta:
+    if meta.get("sprint", True) is True:
         raise RuntimeError(f"{name} comes from an older fetch.py: run it again to get what is missing")
     sets = OTHER_SETS.get(name, SPRINT_SETS if meta["sprint"] else SETS)
     earlier = [s for table in ("practice", "qualifying") if (folder / f"{table}_stints.json").exists()
                for s in _load(folder, f"{table}_stints")]
     earlier.sort(key=lambda s: (meta["before"].index(s["session_key"]), s["stint_number"]))
+    sprint_laps, sprint_pit = (_load(folder, f"sprint_{t}") if meta["sprint"] else [] for t in ("laps", "pit"))
     returned = dict(zip(meta["practice"], RETURNED[sum(sets)]))
-    left = np.array([sets_left(sets_before([s for s in earlier if s["driver_number"] == k], sets, returned),
-                               compound[c], age[c], pits[c]) for c, k in enumerate(numbers)])
+
+    def used(number):  # its stints before the race, session by session
+        for session in meta["before"]:
+            own = [s for s in earlier if (s["session_key"], s["driver_number"]) == (session, number)]
+            yield from own if session != meta["sprint"] else driven(
+                own, [l for l in sprint_laps if l["driver_number"] == number],
+                [p["lap_number"] for p in sprint_pit if p["driver_number"] == number and p["lap_number"] is not None])
+
+    left = np.array([sets_left(sets_before(list(used(k)), sets, returned), compound[c], age[c], pits[c])
+                     for c, k in enumerate(numbers)])
 
     return Race(
         name=name, title=meta["title"], date=meta["date"], circuit=meta["circuit"], year=meta["year"], laps=total,

@@ -1029,8 +1029,8 @@ function drawCurve(v) {
 
   // What the car did in the real race.
   const real = shown.state.cars.find(car => car.code === v.code).raced;
-  const next = real?.stops.find(([lap]) => lap > shown.state.lap);
-  if (next && next[0] >= firstLap && next[0] <= lastLap) {
+  const next = real?.stops.find(([lap]) => lap > shown.state.lap), marked = next && next[0] >= firstLap && next[0] <= lastLap;
+  if (marked) {
     const cx = x(next[0]);
     picture.append(svg('path', {d: `M${cx} ${bottom - 10} l5 9 h-10 z`, fill: 'var(--ink)', stroke: 'var(--surface)', 'stroke-width': 1.5}));
   }
@@ -1071,9 +1071,11 @@ function drawCurve(v) {
     [key(svg('rect', {x: 1, y: 0, width: 20, height: 12, fill: 'var(--chosen)', opacity: 0.14}), line({stroke: 'var(--chosen)', 'stroke-width': 2})),
      `${goals[goal].title.toLowerCase()}, ± two standard errors of the difference ${isNow(v, 0) ? 'to stopping now' : `to ${shortName(v, 0)}`}`],
     [key(line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'})), `${shortName(v, 0)}: ${text(goal, all[0].value)}`],
-    ...(next ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
+    ...(marked ? [[key(svg('path', {d: 'M11 1 l5 9 h-10 z', fill: 'var(--ink)'})), `where ${v.code} stopped in the race`]] : [])]);
+  const {least_stops: least} = v.state.cars.find(({code}) => code === v.code), most = v.state.most_laps;
+  const rules = `${most ? `No set of tyres may do more than ${most} laps in this race. ` : ''}${least ? `${v.code} still has to stop at least ${['once', 'twice', 'three times'][least - 1]}. ` : ''}`;
   const happened = !real ? '' : `In the race, ${v.code} ${next ? `stopped next on lap ${next[0]} for ${next[2] ? 'used ' : ''}${next[1].toLowerCase()} tyres` : 'did not stop again'} and ${real.place ? `finished ${ordinal(real.place)}` : 'retired'}.`;
-  say($('curve-note'), `Drag the slider or the chart. ${happened}`);
+  say($('curve-note'), `${plans.length > 1 ? 'Drag the slider or the chart. ' : ''}${rules}${happened}`);
   hover();
 }
 
@@ -1089,7 +1091,7 @@ function drawChoice(v) {
   say($('hero'), text(goal, all[k].value));
   say($('hero-unit'), goals[goal].unit);
   const m = all[k];
-  say($('hero-gain'), k === 0 ? 'The other laps are compared with this one.'
+  say($('hero-gain'), plans.length === 1 ? 'There is no other plan.' : k === 0 ? 'The other laps are compared with this one.'
     : `${gainText(goal, m)} ${goal === 'place' ? 'places' : 'percentage points'} ${against(v)}`);
   const instead = otherTyres(v, k);
   $('choice-tyres').classList.toggle('stale', instead === null);
@@ -1234,7 +1236,8 @@ function storyWords(code, goal, real, laps) {
     if (before?.phase === 'green' && after && after.phase !== 'green') return `, when the ${after.phase === 'sc' ? '' : 'virtual '}safety car came out`;  // which nobody knew
     if (typeof made !== 'number' || goal !== 'place' && value(best) < close) return '';  // not known, or it hardly mattered
     ++judged;
-    return less < close ? ', as good as the best plan' : `, ${fixed(less, goal === 'place' ? 1 : 0)} ${worse++ ? 'worse' : `${unit} worse than the best plan`}`;
+    const by = fixed(less, goal === 'place' ? 1 : 0);
+    return less < close ? ', as good as the best plan' : `, ${by} ${worse++ ? 'worse' : `${by === '1' ? 'percentage point' : unit} worse than the best plan`}`;
   };
   const stops = real.stops.flatMap(([lap, name, old], i) => [i ? '; ' : ' ', `on lap ${lap} for `, tyre(name, old), how(lap)]);
   return [`${go} In the race, ${code} `, ...(stops.length ? ['stopped', ...stops, '; and '] : ['did not stop, and ']), real.place ? `finished ${ordinal(real.place)}.` : 'retired.',

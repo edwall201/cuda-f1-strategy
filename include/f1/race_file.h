@@ -8,6 +8,7 @@
 //   stop_cost, sc_catch, cover (gap, laps), spans (retirement, safety car, VSC), per_retirement (safety car, VSC)
 //   wake 4000 38                    how far dirty air reaches; and of 256, what every ms closer than that costs
 //   used_tyres 154                  of 256: what each lap before the race makes tyres slower, against a lap in the race
+//   most_laps 25                    optional, a rule of this race: no set of tyres may do more, with those before the race
 //   raced NOR 2 23 MEDIUM 47 SOFT:3 optional: what happened in the end, the place (or out), and for each stop the lap and
 //                                   the tyres, with the laps that they had done before
 // and for every lap that a simulation can start from:
@@ -20,6 +21,7 @@
 //   car SAR out
 //   sets NOR 3 3 0 9 0 99           optional: how many laps the best two sets of softs, of mediums and of hards have done
 //                                   that this car still has; 99: there is none. Without this line, they are all new
+//   least_stops NOR 2               optional, a rule of this race: so many stops the car still has to make at least
 //   stops NOR 23 MEDIUM 47 SOFT     optional: instead of what the planner expects of this car
 #pragma once
 
@@ -40,6 +42,8 @@ struct Snapshot {
     std::vector<bool> two_compounds;  // by car: has already used two compounds
     std::vector<bool> given_plan;  // by car: its stops are in the file
     std::vector<SetsLeft> sets;  // by car
+    int most_laps = SpecialRules().most_laps;
+    std::vector<int> least_stops;  // by car, from here on
     int used_tyres = 256;  // of 256: what a lap before the race makes tyres slower, against a lap in the race
     int stop_cost_ms = 0;
     std::vector<std::array<int, kCompounds>> wear_cases;  // for race.tyre_wear_ms, to see what depends on it
@@ -51,6 +55,7 @@ struct Snapshot {
     int stop_spread_ms = 0;
 
     int car(const std::string& code) const;  // -1 when there is no such car
+    SpecialRules rules_for(int car) const;
     Planner planner(int car) const;
     bool has_set(int car, int compound) const;
     // The laps that the tyres of each stop of a plan have done before it: the best set, or the next best one if the stop

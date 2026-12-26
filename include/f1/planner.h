@@ -12,23 +12,32 @@ namespace f1 {
 using SetsLeft = std::array<std::array<int, 2>, kCompounds>;
 constexpr int kNoSet = 99;
 
+// What a race may ask for on top of the usual rules.
+struct SpecialRules {
+    int most_laps = 999;  // that a set of tyres may do, with those before the race
+    int least_stops = 0;  // still to be made by this car
+};
+
 class Planner {
 public:
     struct Choice {
         long long cost;  // time to the finish, in ms
         Plan plan;
     };
-    static constexpr long long kNoSuchSet = 1LL << 30;  // the cost is at least this if the car does not have the tyres
-    static constexpr long long kImpossible = 1LL << 40;  // and this if there is no legal plan
+    // The cost is at least this for each lap that a set may not do, more than for any of them if the car does not have the
+    // tyres, and at least kImpossible if there is no legal plan.
+    static constexpr long long kNotAllowed = 1LL << 30;
+    static constexpr long long kNoSuchSet = kMaxLaps * kNotAllowed;
+    static constexpr long long kImpossible = 1LL << 40;
 
     // Plans from the current lap of the race on. stop_cost_ms: what a stop costs in the plan. car: the one that gets the
     // tyres; without it, they cost no more than new ones. sets: those that it has left. Their laps count for the longest
     // stint, and what they cost is in Car::used_ms.
-    Planner(const Race& race, int stop_cost_ms, int car = -1, const SetsLeft& sets = {});
+    Planner(const Race& race, int stop_cost_ms, int car = -1, const SetsLeft& sets = {}, const SpecialRules& rules = {});
 
     // The best plan from the end of `lap` on with exactly this many stops (0 to kMaxStops), for tyres that have done
     // `age` laps. The regulations ask for two different compounds in a dry race: two_compounds tells whether the car
-    // has used them already. If it has not, it may stop as late as on the last lap but one.
+    // has used them already. If it has not, or still has to stop, it may do so as late as on the last lap but one.
     Choice with_stops(int stops, int lap, int compound, int age, bool two_compounds) const;
 
     // The same after a stop at the end of `lap` that is a part of the plan and has brought this compound: so there are fewer
@@ -41,11 +50,15 @@ public:
     // The plan that stops at the end of `lap` for `next`, and then goes on as is best.
     Plan plan_with_stop(int lap, int compound, int next, bool two_compounds, int extra_ms = 0) const;
 
-    // The compounds for a last stint from the end of `lap`, best first.
+    // The compounds for a last stint from the end of `lap`, best first. If no set may go that far, it is for as many laps as a
+    // new one may do.
     std::array<int, kCompounds> to_finish(int lap) const;
 
     // Time that the plan costs from the end of `lap` to the finish.
     long long cost(const Plan& plan, int lap, int compound, int age) const;
+
+    // Whether tyres that have done `age` laps now may stay on until the end of `lap`. The next lap is always possible.
+    bool may_stay_on(int age, int lap) const { return lap <= lap_ + 1 || age + lap - lap_ <= rules_.most_laps; }
 
 private:
     struct Best {
@@ -77,6 +90,8 @@ private:
     }
     // before: laps on the tyres that count for the longest stint, but cost no more than every_lap says.
     long long stint(int compound, int before, int age, int count, int every_lap) const;
+    long long too_long(int done, int count) const;  // what it costs that a set does more laps than it may
+    long long too_few(int stops) const { return stops < rules_.least_stops ? kImpossible : 0; }
     // The best way on from the end of `lap`, with exactly `stops` more stops.
     Best best(int lap, const Tyres& tyres, bool two_compounds, int stops) const;
     // The best tyres for a stop at the end of `lap`, and what it takes from there with exactly `stops` more.
@@ -105,7 +120,9 @@ private:
     int wear_[kCompounds];
     int life_[kCompounds];
     int stop_cost_;
+    SpecialRules rules_;
     long long planned_[kCompounds][2][kMaxLaps + 1] = {};  // the stints on tyres of the plan, by compound, set and laps
+    int done_[kCompounds];  // by the best set
     bool alike_[kCompounds];  // both sets cost the same
     std::vector<Best> fresh_;   // what best() says for tyres of the plan that come on at the end of a lap
     std::vector<Best> change_;  // and what change() says for those that come off then
