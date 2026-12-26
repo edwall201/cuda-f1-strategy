@@ -263,6 +263,19 @@ void test_safety_car() {
     expect(!stops_early && laps[16].stopped[2], "a later one waits for its lap");
 }
 
+void test_place() {
+    std::printf("The place of a car\n");
+    f1::Race race = quiet_race(4, 10, 20);
+    const int gaps[] = {9000, 0, 9000, 4000};
+    for (int c = 0; c < 4; ++c) {
+        race.cars[c].gap_ms = gaps[c];
+    }
+    expect(f1::place(race, 1) == 1 && f1::place(race, 3) == 2 && f1::place(race, 0) == 3 && f1::place(race, 2) == 4,
+           "by its gap to the leader, and by its number if two are level");
+    race.cars[3].out = true;
+    expect(f1::place(race, 0) == 2, "cars that are out do not count");
+}
+
 void test_neutral_left() {
     std::printf("A safety car that is already out\n");
     f1::Race race = quiet_race(2, 10, 40);
@@ -1005,7 +1018,7 @@ void test_same_luck() {
 }  // namespace
 
 int main() {
-    return run_all(test_generator, test_lap_times, test_traffic, test_wake, test_passes, test_safety_car, test_neutral_left,
-                   test_cheap_stops, test_used_tyres, test_plans, test_cover, test_chances, test_duel, test_planner, test_forecast,
-                   test_rejoin, test_wrong_queries, test_same_luck);
+    return run_all(test_generator, test_lap_times, test_traffic, test_wake, test_passes, test_safety_car, test_place,
+                   test_neutral_left, test_cheap_stops, test_used_tyres, test_plans, test_cover, test_chances, test_duel,
+                   test_planner, test_forecast, test_rejoin, test_wrong_queries, test_same_luck);
 }

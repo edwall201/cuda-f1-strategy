@@ -87,9 +87,9 @@ reproduce the races of a [reference](src/cpu/cpu_ref.cpp) that is written to be 
 to the millisecond: 3.5 million races in 23 scenarios, and 100 situations [made up by chance](tests/test_random.cpp), with
 values up to the limits of what is allowed.
 
-**Mistakes on purpose.** 628 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
-fits. The tests noticed 547. Ten do not change any result, five only cost time, one makes the chosen plans look slightly
-better, and 65 led to better tests.
+**Mistakes on purpose.** 691 of them, one at a time, in the engines, the choice of the plans, the server, the page and the
+fits. The tests noticed 605. Ten do not change any result, five only cost time, one makes the chosen plans look slightly
+better, and 70 led to better tests.
 
 **Forecasts of real races.** 56 dry races from 2024 to 2026, forecast from 25, 50 and 75% of the distance with what was
 known then. The constants of the model come from 2023, and those of the tyre wear from 2023 and 2024. The score is the mean
@@ -203,7 +203,17 @@ python -m venv .venv
 .venv\Scripts\python calibrate\fetch.py           # downloads the timing data
 .venv\Scripts\python calibrate\fit.py             # writes races\laps\*.txt, which the programs then find
 .venv\Scripts\python calibrate\validate.py --advice --hindsight   # the comparisons with the real races, best with a GPU
+build\f1_strategy.exe --race 2024_spain --car NOR --whole-race      # what was possible after each lap
 ```
+
+For these races the page has one more card: the chance that was left after each lap, with the best plan and with a stop on
+the next lap. It also says how good the stops of the team were, by what the simulator expected a lap before. A click goes to
+that lap.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/race_dark.jpg">
+  <img src="docs/race_light.jpg" width="900" alt="The race of Norris in Spain 2024. The chance to win with the best plan rises from 39% after lap 15 to 77% after lap 27, falls to 59% after lap 46, and is about 20% after the second stop. A dashed line below it shows the chance with a stop on the next lap.">
+</picture>
 
 ## Where things are
 

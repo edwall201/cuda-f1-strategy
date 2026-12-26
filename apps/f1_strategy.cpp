@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,7 @@ struct Options {
     int neutral = f1::kGreen;
     bool rivals = false;
     bool wear = false;
+    bool whole_race = false;
 };
 
 void print_usage(const char* prog) {
@@ -49,6 +51,8 @@ void print_usage(const char* prog) {
         "  --seed S        random seed (default 1)\n"
         "  --rivals        also print the state of the race and what the others are expected to do\n"
         "  --wear          also ask whether the advice holds for other tyre wear, in each of the cases of the race file\n"
+        "  --whole-race    instead: what the car could still expect after each lap that the file has, with the best plan,\n"
+        "                  with a stop on the next lap, and with the one that it made there. Goes with --race, --car, --goal\n"
         "  --list          list the engines and exit\n",
         prog);
 }
@@ -99,6 +103,8 @@ Options parse_args(int argc, char** argv) {
             o.rivals = true;
         } else if (arg == "--wear") {
             o.wear = true;
+        } else if (arg == "--whole-race") {
+            o.whole_race = true;
         } else {
             fail("unknown option " + arg + " (see --help)");
         }
@@ -143,8 +149,60 @@ std::string describe(const f1::Rejoin& stop, const f1::Snapshot& s) {
     return text;
 }
 
+// The whole race, as it was: what the car could still expect after each lap.
+int whole_race(const f1::RaceFile& file, const Options& o) {
+    std::vector<f1::Stop> stops;
+    for (const f1::Raced& r : file.raced) {
+        if (r.code == o.car) {
+            stops = r.stops;
+        }
+    }
+    f1::Goal goal = static_cast<f1::Goal>(o.goal);
+    const auto number = [&](const std::optional<double>& score) {
+        char text[32] = "     -";
+        if (score && goal == f1::kPlace) {
+            std::snprintf(text, sizeof text, "%6.2f", -*score);
+        } else if (score) {
+            std::snprintf(text, sizeof text, "%5.1f%%", 100.0 * *score);
+        }
+        return std::string(text);
+    };
+    const std::vector<int> laps = file.laps_with(o.car);
+    if (laps.empty()) {
+        fail(o.car + " is not in the race");
+    }
+    if (goal == f1::kWithinReach) {  // the same one for all laps, or the numbers could not be compared
+        const f1::Snapshot& first = file.after_lap.at(laps[0]);
+        goal = f1::choose_plans(first, first.car(o.car), f1::kBestTyres, goal).goal;
+    }
+    const char* const what[] = {"chance to win", "chance of a podium", "chance of the top 10", "mean finishing place"};
+    std::printf("%s %s, %s: its %s after each lap\n\n", file.title.c_str(), file.date.substr(0, 4).c_str(), o.car.c_str(),
+                what[goal]);
+    std::printf("lap      place  tyres     best plan       next lap    as raced\n");
+    for (const int lap : laps) {
+        const f1::Snapshot& s = file.after_lap.at(lap);
+        const int car = s.car(o.car);
+        const int next = lap + 1;
+        const auto made = std::find_if(stops.begin(), stops.end(), [&](const f1::Stop& stop) { return stop.lap == next; });
+        const f1::Stop stop = made == stops.end() ? f1::Stop{next, f1::kBestTyres} : *made;
+        const f1::Judgement j = f1::judge(s, car, f1::kBestTyres, goal, stop);
+        const char* const phase[] = {"", "VSC", "SC"};
+        const std::string best = j.best_plan.stops[0].lap == f1::kNoStop ? "stay" : describe(s, car, j.best_plan, 0, 1);
+        const f1::Car& now = s.race.cars[car];
+        std::printf("%3d %-3s  %5d  %c %2d      %-5s %s     %s      %s\n", lap, phase[s.race.neutral_phase],
+                    f1::place(s.race, car), "SMH"[now.compound], now.age, j.best ? best.c_str() : "", number(j.best).c_str(),
+                    number(j.same_lap).c_str(), made == stops.end() ? "" : number(j.stop).c_str());
+    }
+    std::printf("\nbest plan: its next stop, and what the plan gives; next lap: with the best stop there; as raced: with the one "
+                "that it made there\n");
+    return done();
+}
+
 int run(const Options& o) {
     const f1::RaceFile file = f1::load_race(f1::find_race(o.race));
+    if (o.whole_race) {
+        return whole_race(file, o);
+    }
     const auto it = o.lap == 0 ? file.after_lap.begin() : file.after_lap.find(o.lap);
     if (it == file.after_lap.end()) {
         fail(file.name + " has no state after lap " + std::to_string(o.lap));

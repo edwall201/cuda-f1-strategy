@@ -5,6 +5,7 @@
 // stops is tried in a short simulation, and the way on that serves the goal best is kept.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,16 +39,17 @@ Candidates choose_plans(const Snapshot& s, int car, int compound, Goal goal);
 // percentage point, or 0.05 places.
 std::size_t advised(const std::vector<Tally>& plans, long long races, Goal goal);
 
-// What a stop is worth, and what else there is, all as score() has it.
+// What a stop is worth, and what else there is, all as score() has it. A value is missing if there is no such plan: the rules do
+// not allow it, the car has no such tyres left, or the lap is over.
 struct Judgement {
     Plan best_plan;  // for the compound that was asked for, or with kBestTyres for any
-    double best = 0.0;
-    double same_lap = 0.0;  // the best that a stop on the same lap gives
-    double stop = 0.0;  // the stop itself, with the best ones after it
+    std::optional<double> best;
+    std::optional<double> same_lap;  // the best that a stop on the same lap gives
+    std::optional<double> stop;  // the stop itself, with the best ones after it
 };
 
-// Judges one stop (on lap kNoStop: none) for a goal other than kWithinReach. That takes far fewer races than the chances for
-// every lap: a plan that falls behind gets no more of them. Throws std::invalid_argument if there is no such stop.
+// Judges one stop (on lap kNoStop: none) for a goal other than kWithinReach. Its tyres may be kBestTyres. That takes far fewer
+// races than the chances for every lap: a plan that falls behind gets no more of them.
 Judgement judge(const Snapshot& s, int car, int compound, Goal goal, const Stop& stop);
 
 // The tyre wear is an estimate. Would this stop still be right if the tyres wore differently? For each of s.wear_cases:

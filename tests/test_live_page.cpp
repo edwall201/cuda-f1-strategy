@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -277,10 +278,15 @@ void judges_a_stop() {
                     f1::to_string(static_cast<f1::Compound>(j.best_plan.stops[k].compound)) + "\"," +
                     std::to_string(laps_done[k]) + "]";
         }
-        char expected[200];
-        std::snprintf(expected, sizeof expected, "{\"plan\":[%s],\"best\":%.6g,\"same_lap\":%.6g,\"stop\":%.6g}", plan.c_str(),
-                      j.best, j.same_lap, j.stop);
-        return told == expected && j.best > j.stop;
+        const auto number = [](const std::optional<double>& v) {
+            char text[32] = "null";
+            if (v) {
+                std::snprintf(text, sizeof text, "%.6g", *v);
+            }
+            return std::string(text);
+        };
+        return told == "{\"plan\":[" + plan + "],\"best\":" + number(j.best) + ",\"same_lap\":" + number(j.same_lap) +
+                           ",\"stop\":" + number(j.stop) + "}" && j.best > j.stop;
     };
     expect(as_told("NOR", f1::kPodium, f1::kBestTyres, {40, f1::kMedium}, "&stop=40&tyres=MEDIUM"),
            "a stop of Norris on lap 40 for mediums, if the tyres wear as in the third case");
@@ -288,6 +294,20 @@ void judges_a_stop() {
     expect(as_told("VER", f1::kWin, f1::kBestTyres, {}, "&stop=0"), "or no stop at all");
     expect(as_told("ALO", f1::kTopTen, f1::kHard, {40, f1::kHard}, "&stop=40&tyres=HARD"),
            "or for hards, of which Alonso has only a used set");
+    expect(as_told("NOR", f1::kWin, f1::kBestTyres, {18, f1::kBestTyres}, "&stop=18&tyres=auto"), "or now, for the best tyres");
+    expect(as_told("NOR", f1::kWin, f1::kBestTyres, {17, f1::kHard}, "&stop=17&tyres=HARD"), "and null for a lap that is over");
+}
+
+void tells_a_race_lap_by_lap() {
+    std::printf("One car, lap by lap\n");
+    Served s;
+    const auto says = [&](const char* car, const std::string& words) {
+        return s.get(std::string("/api/laps?race=2024_spain&car=") + car).body.find(words) != std::string::npos;
+    };
+    expect(says("NOR", "{\"lap\":17,\"phase\":\"green\",\"place\":1,\"compound\":\"SOFT\",\"age\":17}") &&
+               says("VER", "{\"lap\":17,\"phase\":\"green\",\"place\":4,\"compound\":\"MEDIUM\",\"age\":0}"),
+           "the place and the tyres after a lap");
+    expect(says("XYZ", "{\"laps\":[]}"), "nothing for a car that is not in the race");
 }
 
 void refuses_the_rest() {
@@ -308,9 +328,9 @@ void refuses_the_rest() {
     refuses("another kind of safety car", 400, "/api/state?race=2024_spain&lap=17&neutral=red&wear=100");
     refuses("a case of the wear that the file does not have", 400, "/api/state?" + kSituation + "&case=21");
     const std::string judge = "/api/judge?" + kSituation + "&car=NOR&compound=auto";
-    refuses("a stop on a lap that is over", 400, judge + "&goal=win&stop=17&tyres=HARD");
     refuses("a stop for tyres that nobody has", 400, judge + "&goal=win&stop=30&tyres=WOOD");
     refuses("to judge a stop without a goal", 400, judge + "&goal=auto&stop=30&tyres=HARD");
+    refuses("the laps of an unknown race", 400, "/api/laps?race=1950_spain&car=NOR");
     refuses("a missing parameter", 400, "/api/state?race=2024_spain&lap=17&neutral=sc");
     refuses("no races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=0");
     refuses("too many races", 400, win + "&car=NOR&compound=HARD&engine=cpu_omp&races=1048577");
@@ -329,5 +349,5 @@ void refuses_the_rest() {
 
 int main() {
     return testing::run_all(serves_the_page, has_the_port_alone, tells_the_state, runs_the_engines, tells_where_it_comes_out,
-                            judges_a_stop, refuses_the_rest);
+                            judges_a_stop, tells_a_race_lap_by_lap, refuses_the_rest);
 }

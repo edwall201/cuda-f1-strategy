@@ -177,6 +177,9 @@ output { min-width: 4.4ch; text-align: right; font-weight: 600; font-variant-num
 .plot { position: relative; }
 .plot svg { display: block; overflow: visible; }
 #curve svg { cursor: ew-resize; touch-action: pan-y; user-select: none; }
+#story-plot { min-height: 250px; }
+#story-plot svg { cursor: pointer; }
+#story-note { margin-top: 8px; }
 svg text { font-size: 12px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
 svg text.strong { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 svg text.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
@@ -369,6 +372,15 @@ footer { display: grid; gap: 8px; max-width: 78ch; }
     </section>
   </div>
 
+  <figure class="card" id="story" hidden>
+    <figcaption>
+      <h2 id="story-title">…</h2>
+      <ul class="legend" id="story-legend"></ul>
+    </figcaption>
+    <div class="plot" id="story-plot" tabindex="0" role="group" aria-label="The race lap by lap: use the arrow keys to read it, and Enter to go to a lap"></div>
+    <p class="note" id="story-note"></p>
+  </figure>
+
   <details class="card" id="numbers">
     <summary>All numbers as tables</summary>
     <div class="scroll" id="tables"></div>
@@ -544,7 +556,7 @@ async function step() {
   // While a slider moves, the next answer should not have to wait for this.
   if (total && (finished(total) || performance.now() - changedAt > 100) && await askRejoins(question)) return true;
   if (total && (total.races >= SIDE_RACES || total.ms >= SOON_MS) && (await askOthers(question) || await askTyres(question))) return true;
-  if (total && finished(total)) return askTyres(question, 4);  // more of them, for better numbers
+  if (total && finished(total)) return await askTyres(question, 4) || askStory(question);  // more of them, for better numbers
 
   const done = total ? total.races : 0;
   const races = Math.min(batch(), MOST_RACES - done);
@@ -609,6 +621,30 @@ async function askOthers(question) {
   if (i < 0) return false;
   cases[i] = await get('/api/judge', {...rest, goal: total.goal, wear: 100, case: i + 1, ...(stop ? {stop: stop[0], tyres: stop[1]} : {stop: 0})});
   if (!cases.includes(null)) redraw();
+  return true;
+}
+
+// The whole race of the car as it was, whatever the controls say: what it could still expect after each lap that the file has.
+// Does the next piece of that work; false: there is none.
+const stories = {};  // the laps, for each race, car and goal
+const storyOf = (question, goal) => JSON.stringify([question.race, question.car, goal]);
+const hasStory = question => raceOf(question.race).known_laps.length > 1;
+async function askStory(question) {
+  const {race, car} = question, {goal} = total, key = storyOf(question, goal), stops = state.cars.find(({code}) => code === car).raced?.stops ?? [];
+  if (!hasStory(question)) return false;
+  if (!stories[key]) {
+    stories[key] = (await get('/api/laps', {race, car})).laps;
+    return true;
+  }
+  // First the laps before its stops, and then more and more of the others.
+  const laps = stories[key], made = ({lap}) => stops.find(([at]) => at === lap + 1), every = [16, 8, 4, 2, 1].map(step => (_, i) => i % step === 0);
+  const from = [made, ...every].flatMap(some => laps.filter(some)).find(({best}) => best === undefined);
+  if (!from) return false;
+  const [, tyres] = made(from) ?? [];
+  const {plan, best, same_lap, stop} = await get('/api/judge', {race, lap: from.lap, neutral: 'as_it_was', wear: 100, car, compound: 'auto', goal,
+    stop: from.lap + 1, tyres: compounds.includes(tyres) ? tyres : 'auto'});
+  Object.assign(from, {plan, best, next: same_lap, made: tyres ? stop : null});
+  if (laps.some(({best}) => best === undefined)) drawBelow('story'); else redraw();
   return true;
 }
 
@@ -809,7 +845,8 @@ function suretyWords(cases) {
 
 // ---------------------------------------------------------------- drawing
 
-const domains = {}, widths = {curve: 700, places: 380, wears: 500};
+const domains = {}, widths = {};
+const howWide = id => { widths[id] = $(id).clientWidth; };  // the ResizeObserver comes too late for a first picture, which could be too wide
 
 function niceStep(raw) {
   const power = 10 ** Math.floor(Math.log10(raw));
@@ -835,6 +872,17 @@ function ticks([from, to, step]) {
   return list;
 }
 
+// How high a value is in a chart with this axis, and the lines of the axis with their numbers. The first place is on top.
+const heights = (goal, axis, top, bottom) => value => {
+  const t = (Math.min(Math.max(value, axis[0]), axis[1]) - axis[0]) / (axis[1] - axis[0]);
+  return goal === 'place' ? top + t * (bottom - top) : bottom - t * (bottom - top);
+};
+const grid = (goal, axis, y, left, right) => ticks(axis).flatMap(t => {
+  const digits = axis[2] < 1 ? (axis[2] < 0.1 ? 2 : 1) : 0;
+  return [svg('line', {x1: left, x2: right, y1: y(t), y2: y(t), stroke: 'var(--grid)'}),
+          svg('text', {x: left - 8, y: y(t) + 4, 'text-anchor': 'end'}, goal === 'place' ? fixed(t, digits) : `${fixed(t, digits)}%`)];
+});
+
 let scheduled = false;
 function redraw() {
   if (!scheduled && shown) {
@@ -849,6 +897,7 @@ function redraw() {
       drawPlaces(v);
       if ($('numbers').open) drawTables(v);
       drawBelow('engines');
+      drawBelow('story');
       check('goal', want.goal ?? v.goal);
     });
   }
@@ -943,22 +992,12 @@ function drawCurve(v) {
   const low = Math.min(...all.map(m => m.value - m.error)), high = Math.max(...all.map(m => m.value + m.error));
   const limits = goal === 'place' ? [1, shown.state.cars.length] : [0, 100];
   const axis = domain(`curve ${goal} ${shown.question.car} ${shown.question.race}`, Math.max(low, limits[0]), Math.min(high, limits[1]), goal === 'place' ? 2 : 10, limits);
-  const up = goal !== 'place';  // the first place is on top
-  const y = value => {
-    const t = (Math.min(Math.max(value, axis[0]), axis[1]) - axis[0]) / (axis[1] - axis[0]);
-    return up ? bottom - t * (bottom - top) : top + t * (bottom - top);
-  };
-  const at = i => [x(laps[i]), y(all[i].value)];
+  const y = heights(goal, axis, top, bottom), at = i => [x(laps[i]), y(all[i].value)];
 
   const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${goals[goal].title} by lap of the stop. ${$('verdict').textContent} ${$('why').textContent}`});
   const [cx, cy] = at(k);  // from there a line goes down to the slider, behind the names of the laps
   picture.append(svg('line', {x1: cx, x2: cx, y1: cy, y2: height, stroke: 'var(--chosen)', 'stroke-width': 1.5}));
-  for (const t of ticks(axis)) {
-    const digits = axis[2] < 1 ? (axis[2] < 0.1 ? 2 : 1) : 0;
-    picture.append(svg('line', {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: 'var(--grid)'}),
-                   svg('text', {x: left - 8, y: y(t) + 4, 'text-anchor': 'end'}, goal === 'place' ? fixed(t, digits) : `${fixed(t, digits)}%`));
-  }
-  picture.append(svg('line', {x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: 'var(--axis)'}));
+  picture.append(...grid(goal, axis, y, left, width - right), svg('line', {x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: 'var(--axis)'}));
   const every = (width - left - right) / span * 5 >= 26 ? 5 : 10;
   const tick = (lap, words, dx = 0) => picture.append(svg('text', {class: Math.abs(x(lap) + dx - cx) < 16 ? 'halo' : null, x: x(lap) + dx, y: bottom + 19, 'text-anchor': 'middle'}, words));
   if (isNow(v, 0)) tick(firstLap, 'now');
@@ -1097,6 +1136,7 @@ function drawPlaces(v) {
 
 function drawTables(v) {
   const names = Object.keys(goals), {plans, k, races} = v, all = Object.fromEntries(names.map(goal => [goal, plans.map((_, i) => measure(goal, i))]));
+  const laps = stories[storyOf(shown.question, v.goal)], rough = score => cell(score === null ? '–' : roughly(v.goal, scoreOf(v.goal)(score)));
   const cell = words => html('td', {class: 'n'}, words), head = (...words) => html('thead', {}, html('tr', {}, ...words.map((w, i) => html('th', {class: i ? 'n' : null}, w))));
   $('tables').replaceChildren(
     html('table', {},
@@ -1117,7 +1157,88 @@ function drawTables(v) {
     ...(v.sure ? [html('p', {class: 'note'}, '\u00a0'), html('table', {},
       head('Wear on the car, of the estimate', 'Soft, ms per lap', 'Medium', 'Hard', 'Best', goals[v.goal].title, `With the advice, ${shortName(v, v.advice)}`),
       html('tbody', {}, ...v.sure.map(c => html('tr', {}, html('td', {}, `${fixed(c.wear, 0)}%`), ...c.ms.map(ms => cell(ms)),
-        html('td', {class: 'n stops'}, ...planName(v, c.plan)), cell(text(v.goal, c.best)), cell(text(v.goal, c.mine))))))] : []));
+        html('td', {class: 'n stops'}, ...planName(v, c.plan)), cell(text(v.goal, c.best)), cell(text(v.goal, c.mine))))))] : []),
+    ...(laps?.every(({best}) => best !== undefined) ? [html('p', {class: 'note'}, '\u00a0'), html('table', {},
+      head('After lap', 'Place', 'Tyres, laps', 'Track', 'Best plan', goals[v.goal].title, 'Stop on the next lap', 'The stop that it made'),
+      html('tbody', {}, ...laps.map(({lap, place, compound, age, phase, plan, best, next, made}) => html('tr', {}, html('td', {}, lap), cell(place),
+        html('td', {class: 'n stops'}, tyre(compound), ` ${age}`), cell({green: '', vsc: 'VSC', sc: 'SC'}[phase]),
+        html('td', {class: 'n stops'}, ...(best === null ? ['–'] : plan.length ? stopList(plan.slice(0, 1)) : ['no stop'])), ...[best, next, made].map(rough)))))] : []));
+}
+
+// The whole race: what the car could still expect after each lap with the best plan, and with a stop on the next lap. This takes
+// fewer races than the numbers above, so it is said in whole percent.
+let drawnStory, atLap = 0;
+const roughly = (goal, value) => goal === 'place' ? fixed(value, 1) : `${fixed(value, 0)}%`;
+const scoreOf = goal => score => goal === 'place' ? -score : 100 * score;
+function drawStory() {
+  const {question, total: {goal}, state: {lap: now, cars}} = shown, {car: code} = question, story = storyOf(question, goal), laps = stories[story] ?? [];
+  const drawn = laps.filter(({best}) => best !== undefined && best !== null), both = drawn.filter(({next}) => next !== null);
+  const card = $('story'), appears = card.hidden && hasStory(question);
+  card.hidden = !hasStory(question);
+  card.classList.toggle('stale', !drawn.length);  // on its way
+  if (appears) howWide('story-plot');
+  if (card.hidden || !drawn.length) {
+    drawnStory = null;  // nobody should choose a lap of another race
+    if (tipFor === 'story') noTip();
+    return;
+  }
+  const {laps: distance} = raceOf(question.race), width = widths['story-plot'], height = 250, left = 44, right = 14, top = 34, bottom = height - 24;
+  const value = scoreOf(goal), values = [...drawn.map(({best}) => value(best)), ...both.map(({next}) => value(next))];
+  const [least, limits] = goal === 'place' ? [5, [1, cars.length]] : [25, [0, 100]], axis = domain(story, Math.min(...values), Math.max(...values), least, limits);
+  const x = lap => left + lap / distance * (width - left - right), y = heights(goal, axis, top, bottom);
+  const picture = svg('svg', {width, height, role: 'img', 'aria-label': `${goals[goal].title} of ${code} after each lap`});
+  picture.append(...grid(goal, axis, y, left, width - right), svg('line', {x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: 'var(--axis)'}));
+  for (let lap = 0; lap <= distance; lap += width > 500 ? 5 : 10) picture.append(svg('text', {x: x(lap), y: bottom + 19, 'text-anchor': 'middle'}, lap));
+
+  const slow = laps.filter(({phase}) => phase !== 'green');  // behind the safety car, or the virtual one
+  for (const {lap} of slow) picture.append(svg('rect', {class: 'slow', x: x(lap - 1), y: top, width: x(1) - x(0), height: bottom - top, fill: 'var(--ink-2)', opacity: 0.14, 'shape-rendering': 'crispEdges'}));
+
+  // The tyres that it was on, above the laps, and where it changed them.
+  const real = cars.find(car => car.code === code).raced, stops = real?.stops ?? [], [first] = laps, end = laps[laps.length - 1].lap + 1;
+  const stints = [...(stops[0]?.[0] <= first.lap ? [] : [[0, first.compound, first.age - first.lap]]), ...stops];
+  stints.forEach(([lap, name, old], i) => {
+    const from = x(lap) + (lap ? 2 : 0), to = i + 1 < stints.length ? x(stints[i + 1][0]) - 2 : Math.max(x(end), from);
+    if (lap) picture.append(svg('line', {x1: x(lap), x2: x(lap), y1: 24, y2: bottom, stroke: 'var(--axis)', 'stroke-dasharray': '3 3'}));
+    picture.append(svg('path', {d: `M${from} 24 v-5 H${to} v5`, fill: 'none', stroke: 'var(--axis)'}));
+    if (to - from >= 16) picture.append(fill(tyre(name, old), {x: (from + to) / 2 - 8, width: 16, height: 16}, []));
+  });
+
+  const points = (list, name) => list.map(lap => `${x(lap.lap)},${y(value(lap[name]))}`);
+  picture.append(svg('polygon', {points: [...points(both, 'best'), ...points(both, 'next').reverse()].join(' '), fill: 'var(--chosen)', opacity: 0.14}),
+                 svg('polyline', {points: points(both, 'next').join(' '), fill: 'none', stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4', 'stroke-linejoin': 'round'}),
+                 svg('polyline', {points: points(drawn, 'best').join(' '), fill: 'none', stroke: 'var(--chosen)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+  const here = drawn.find(({lap}) => lap === now), cross = svg('line', {y1: top, y2: bottom, stroke: 'var(--ink-2)', visibility: 'hidden'});
+  if (here) picture.append(svg('line', {x1: x(now), x2: x(now), y1: y(value(here.best)), y2: bottom, stroke: 'var(--chosen)', 'stroke-width': 1.5}),
+                           svg('circle', {cx: x(now), cy: y(value(here.best)), r: 6, fill: 'var(--chosen)', stroke: 'var(--surface)', 'stroke-width': 2}));
+  picture.append(cross);
+  $('story-plot').replaceChildren(picture);
+  drawnStory = {code, goal, drawn, x, y, top, bottom, cross};
+
+  say($('story-title'), `The race of ${code} as it was`);
+  const line = extra => key(svg('line', {x1: 1, x2: 21, y1: 6, y2: 6, ...extra}));
+  legend('story-legend', [
+    [line({stroke: 'var(--chosen)', 'stroke-width': 2}), `${goals[goal].title.toLowerCase()} after each lap, with the best plan from there on`],
+    [line({stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}), 'with a stop on the next lap'],
+    ...(slow.length ? [[key(svg('rect', {x: 1, y: 0, width: 20, height: 12, fill: 'var(--ink-2)', opacity: 0.14})), 'safety car or virtual safety car']] : [])]);
+  $('story-note').replaceChildren(...storyWords(code, goal, real, laps));
+  if (tipFor === 'story') showLap(atLap);
+}
+
+// What the car did, and how good its stops were, as far as anybody could know one lap before.
+function storyWords(code, goal, real, laps) {
+  const go = 'Click on a lap to go there.', value = scoreOf(goal), [close, unit] = goal === 'place' ? [0.1, 'places'] : [1, 'percentage points'];
+  if (!real) return [go];
+  let judged = 0, worse = 0;
+  const how = lap => {
+    const [before, after] = [lap - 1, lap].map(at => laps.find(({lap}) => lap === at)), {best, made} = before ?? {}, less = Math.abs(value(best) - value(made));
+    if (before?.phase === 'green' && after && after.phase !== 'green') return `, when the ${after.phase === 'sc' ? '' : 'virtual '}safety car came out`;  // which nobody knew
+    if (typeof made !== 'number' || goal !== 'place' && value(best) < close) return '';  // not known, or it hardly mattered
+    ++judged;
+    return less < close ? ', as good as the best plan' : `, ${fixed(less, goal === 'place' ? 1 : 0)} ${worse++ ? 'worse' : `${unit} worse than the best plan`}`;
+  };
+  const stops = real.stops.flatMap(([lap, name, old], i) => [i ? '; ' : ' ', `on lap ${lap} for `, tyre(name, old), how(lap)]);
+  return [`${go} In the race, ${code} `, ...(stops.length ? ['stopped', ...stops, '; and '] : ['did not stop, and ']), real.place ? `finished ${ordinal(real.place)}.` : 'retired.',
+          judged ? ' The simulator judges the stops by what it expected a lap before.' : ''];
 }
 
 // ---------------------------------------------------------------- the pointer and the tooltip
@@ -1141,6 +1262,7 @@ function noTip() {
   curve?.cross.setAttribute('visibility', 'hidden');
   places?.marks.forEach(mark => mark.removeAttribute('opacity'));
   wears?.dots.forEach(dot => dot.setAttribute('stroke-width', 1.5));
+  drawnStory?.cross.setAttribute('visibility', 'hidden');
 }
 
 function hover() {
@@ -1187,6 +1309,43 @@ function showWear(i) {
     [null, text(v.goal, mine), ['with the advice: ', ...planName(v, advice)]],
     ...ms.map((ms, c) => [tyre(v.state.tyres[c].name), fixed(ms, 0), 'ms slower with each lap'])]);
 }
+
+function showLap(i) {
+  const {code, goal, drawn, x, y, top, bottom, cross} = drawnStory, value = scoreOf(goal);
+  atLap = Math.min(Math.max(i, 0), drawn.length - 1);
+  tipFor = 'story';
+  const {lap, phase, place, compound, age, plan: [stop], best, next, made} = drawn[atLap], high = y(value(best)) < (top + bottom) / 2;
+  for (const end of ['x1', 'x2']) cross.setAttribute(end, x(lap));
+  cross.setAttribute('visibility', 'visible');
+  const row = (score, ...words) => [null, roughly(goal, value(score)), words];
+  tip($('story-plot'), x(lap), high ? bottom - 90 : top, [`${code} after lap ${lap}: ${ordinal(place)}, on `, tyre(compound), ` ${lapsOld(age)}${{green: '', vsc: ', virtual safety car', sc: ', safety car'}[phase]}`], [
+    row(best, 'with the best plan: ', ...(stop ? [`lap ${stop[0]} `, tyre(stop[1], stop[2])] : ['no stop'])),
+    ...(next === null ? [] : [row(next, `with a stop on lap ${lap + 1}`)]),
+    ...(made === null ? [] : [row(made, 'with the stop that it made there')])]);
+}
+const lapAt = event => {
+  const px = event.clientX - $('story-plot').getBoundingClientRect().left, {x, drawn} = drawnStory, far = i => Math.abs(x(drawn[i].lap) - px);
+  return drawn.reduce((b, _, i) => far(i) < far(b) ? i : b, 0);
+};
+function goTo({lap}) {
+  if (!raceOf(want.race).known_laps.includes(lap)) return;  // the picture is still that of another race
+  want.lap = lap;
+  want.goal ??= drawnStory.goal;  // or another one could be within reach there, and the picture would change
+  want.stop = null;
+  changed();
+}
+
+$('story-plot').addEventListener('pointermove', event => { if (drawnStory) showLap(lapAt(event)); });
+$('story-plot').addEventListener('click', event => { if (drawnStory) goTo(drawnStory.drawn[lapAt(event)]); });
+$('story-plot').addEventListener('pointerleave', noTip);
+$('story-plot').addEventListener('focus', () => { if (drawnStory && $('story-plot').matches(':focus-visible')) showLap(atLap); });
+$('story-plot').addEventListener('blur', noTip);
+$('story-plot').addEventListener('keydown', event => {
+  const by = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[event.key];
+  if (!drawnStory || !(by || event.key === 'Enter')) return;
+  event.preventDefault();
+  if (by) showLap(atLap + by); else goTo(drawnStory.drawn[atLap]);
+});
 
 $('curve').addEventListener('pointerdown', event => {
   if (!curve || event.button !== 0) return;
@@ -1325,7 +1484,7 @@ function glaze() {
 // ---------------------------------------------------------------- the tables below the charts
 
 // Out of sight they wait until nothing has changed for a moment: the charts need the time while a slider moves.
-const below = {engines: drawEngines, order: drawOrder}, visible = {}, waiting = new Set();
+const below = {story: drawStory, engines: drawEngines, order: drawOrder}, visible = {}, waiting = new Set();
 function drawBelow(name) {
   if (visible[name]) return below[name]();
   waiting.add(name);
@@ -1550,10 +1709,13 @@ async function begin() {
   addEventListener('hashchange', () => { recall(); if (state) showCars(); changed(); });
   document.addEventListener('visibilitychange', () => wake());
   const sizes = new ResizeObserver(entries => {
-    for (const {target, contentRect} of entries) widths[target.id] = contentRect.width;
+    for (const {target, contentRect: {width}} of entries) if (width) widths[target.id] = width;  // while it is hidden, it has none
     redraw();
   });
-  for (const id of ['curve', 'places', 'wears']) sizes.observe($(id));
+  for (const id of ['curve', 'places', 'wears', 'story-plot']) {
+    howWide(id);
+    sizes.observe($(id));
+  }
   recall();
   showWants();
   work();

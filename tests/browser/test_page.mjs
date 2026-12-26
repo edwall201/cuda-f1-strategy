@@ -50,7 +50,31 @@ const browser = await (chromium ? playwright.chromium.launch({ channel: name }) 
 const port = await freePort(), server = await serve(port), address = `http://127.0.0.1:${port}/`;
 const complaints = [];  // of the browser
 
-async function open(question, { at = address, ...options } = {}) {
+// The repository has only one lap of this race. For the whole race, the test makes up what the server says about the others: after
+// lap L, Norris wins L of 100 races, or finishes in place 11 - L / 10. And he stopped once more, when a virtual safety car came.
+const LAPS = Array.from({ length: 65 }, (_, i) => i + 1);
+async function makeUpTheOthers(page) {
+  await page.route(url => url.searchParams.has('race'), async route => {
+    const url = new URL(route.request().url()), { pathname, searchParams: its } = url, lap = Number(its.get('lap') ?? 17);
+    if (pathname === '/api/judge' && !its.has('case') && lap !== 17) {
+      const unit = its.get('goal') === 'place' ? 0.1 : 0.01, best = its.get('goal') === 'place' ? lap / 10 - 11 : lap / 100, last = lap === 65;
+      const less = its.get('tyres') === 'auto' ? 5 : lap === 22 ? 0.9 : 20;
+      return route.fulfill({ json: { plan: last ? [] : [[lap + 3, 'SOFT', 4]], best, same_lap: last ? null : best - 5 * unit, stop: last ? null : best - less * unit } });
+    }
+    if (its.has('lap')) its.set('lap', 17);
+    const answer = await route.fetch({ url: url.href }), json = await answer.json();
+    if (pathname === '/api/state') {
+      json.lap = lap;
+      json.cars.find(car => car.code === 'NOR').raced.stops.splice(1, 0, [30, 'HARD', 1]);
+    } else if (pathname === '/api/laps') {
+      json.laps = LAPS.map(lap => json.laps.find(known => known.lap === 17 && lap === 17)
+        ?? { lap, phase: { 30: 'vsc', 31: 'sc', 32: 'sc' }[lap] ?? 'green', place: 1 + lap % 5, compound: 'HARD', age: lap + 2 });
+    }
+    await route.fulfill({ response: answer, json });
+  });
+}
+
+async function open(question, { at = address, whole = false, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ...options });
   page.setDefaultTimeout(PATIENCE);
   if (at === address) {
@@ -62,6 +86,12 @@ async function open(question, { at = address, ...options } = {}) {
     const body = text.replace(/const ((?:MOST|SIDE)_RACES) = [^;]+/g, `let $1 = ${RACES}`).replace(/const MOST_MS = [^;]+/, 'const MOST_MS = Infinity');
     await route.fulfill({ response: answer, body });
   });
+  await page.route('**/api/setup*', async route => {  // there may be a file with more laps on this computer
+    const answer = await route.fetch(), setup = await answer.json();
+    setup.races.find(race => race.name === '2024_spain').known_laps = whole ? LAPS : [17];
+    await route.fulfill({ response: answer, json: setup });
+  });
+  if (whole) await makeUpTheOthers(page);
   // What an element says, with a small letter for tyres that are not new, as f1_strategy prints them, and a dash if none are left.
   await page.addInitScript(() => {
     window.letter = tyre => {
@@ -73,6 +103,16 @@ async function open(question, { at = address, ...options } = {}) {
       for (const tyre of copy.querySelectorAll('.tyre')) tyre.replaceWith(letter(tyre));
       return copy.textContent;
     };
+    window.tooWide = '';  // what did not fit into the window for a moment
+    const look = () => {
+      const { scrollWidth, clientWidth } = document.documentElement ?? {};
+      if (scrollWidth > clientWidth) {
+        const last = [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > clientWidth).at(-1);
+        tooWide = `${scrollWidth - clientWidth} px too wide for a moment: ${last?.closest('[id]').id} ${last?.outerHTML.slice(0, 100)}`;
+      }
+      requestAnimationFrame(look);
+    };
+    look();
   });
   await page.goto(`${at}#race=2024_spain&lap=17&${question}`);
   return page;
@@ -97,11 +137,13 @@ async function judged(page) {
   return page;
 }
 
-// And until it knows what other tyres would give. Then it has nothing left to do.
+// And until it knows what other tyres would give, and the whole race if the file has it. Then it has nothing left to do.
 async function atRest(page) {
   await judged(page);
-  await page.waitForFunction(() => compounds.every(name => enough(byTyre.sums[name], 4)));
+  await page.waitForFunction(() => compounds.every(name => enough(byTyre.sums[name], 4))
+    && (!hasStory(shown.question) || stories[storyOf(shown.question, shown.total.goal)]?.every(({ best }) => best !== undefined)));
   await frame(page);
+  await page.waitForFunction(() => !waiting.size);  // what is out of sight is drawn a moment later
   return page;
 }
 
@@ -412,6 +454,119 @@ async function comparesTheTyres() {
   await page.close();
 }
 
+async function tellsTheWholeRace() {
+  console.log('The whole race');
+  const alone = await atRest(await open('car=NOR'));
+  expect(await alone.locator('#story').isHidden(), 'nothing of it if the file has only one lap');
+  await alone.close();
+
+  const page = await open('car=NOR&track=sc&wear=80&tyre=HARD', { whole: true }), asked = [];
+  page.on('request', request => asked.push(new URL(request.url())));
+  await atRest(page);
+  const kind = ({ pathname, searchParams }) => pathname === '/api/judge' && !searchParams.has('case') ? 'story' : pathname, kinds = asked.map(kind);
+  expect(kinds.indexOf('/api/laps') > Math.max(...['/api/run', '/api/rejoin', '/api/judge'].map(name => kinds.lastIndexOf(name))), 'it comes after everything else', kinds.join());
+  const about = asked.filter(url => kind(url) === 'story').map(({ searchParams }) => Object.fromEntries(searchParams));
+  const rest = JSON.stringify({ race: '2024_spain', neutral: 'as_it_was', wear: '100', car: 'NOR', compound: 'auto', goal: 'win' });
+  const wrong = about.filter(({ lap, stop, tyres, ...more }) => Number(stop) !== Number(lap) + 1 || tyres !== ({ 22: 'MEDIUM', 29: 'HARD', 46: 'SOFT' }[lap] ?? 'auto') || JSON.stringify(more) !== rest);
+  const order = about.map(({ lap }) => lap);
+  expect(order.length === 65 && new Set(order).size === 65 && order.slice(0, 3).join() === '22,29,46' && wrong.length === 0,
+    'whatever the controls say, one question for each lap of the race as it was, first about the stops that the car made', `${order}; ${JSON.stringify(wrong[0])}`);
+
+  const says = selector => page.locator(selector).evaluate(element => reads(element)), title = await says('#story-title'), legend = await says('#story-legend');
+  expect(title === 'The race of NOR as it was' && legend.startsWith('win chance after each lap') && legend.endsWith('virtual safety car'), 'it says what it shows', `${title}; ${legend}`);
+  const words = bad => 'Click on a lap to go there. In the race, NOR stopped on lap 23 for M, as good as the best plan; on lap 30 for h, when the virtual safety car came out; '
+    + `on lap 47 for s, ${bad} worse than the best plan; and finished 2nd. The simulator judges the stops by what it expected a lap before.`;
+  expect(await says('#story-note') === words('20 percentage points'), 'and how good the stops were', await says('#story-note'));
+  const others = await page.evaluate(() => [
+    storyWords('HAM', 'win', { place: null, stops: [] }, []),
+    storyWords('HAM', 'win', { place: 4, stops: [[18, 'HARD', 0], [30, 'SOFT', 0]] }, [{ lap: 17, phase: 'green', best: 0.009, made: 0 }, { lap: 29, phase: 'sc', best: 0.5, made: null }]),
+  ].map(words => reads(html('p', {}, ...words))).join('; '));
+  expect(others === 'Click on a lap to go there. In the race, HAM did not stop, and retired.; Click on a lap to go there. In the race, HAM stopped on lap 18 for H; on lap 30 for S; and finished 4th.',
+    'but not where it hardly mattered, or if it is not known', others);
+  const drawn = () => page.evaluate(() => {
+    const [next, best] = [...document.querySelectorAll('#story-plot polyline')].map(line => [...line.points]), y = lap => best[lap - 1].y;
+    return [next.length, best.length, y(60) < y(18) && y(18) < y(2), document.querySelectorAll('#story-plot .slow').length, [...document.querySelectorAll('#story-plot svg svg')].map(letter).join('')].join();
+  });
+  expect(await drawn() === '64,65,true,3,hMhs', 'the lines, the safety car and the tyres are drawn', await drawn());
+
+  const asPrinted = async (car, goal, title) => {  // lap 17 comes from the server
+    const printed = ask('--whole-race', '--car', car, '--goal', goal), line = printed.split('\n').find(line => line.startsWith(' 17 '));
+    const [stop, ...its] = await page.evaluate(() => (({ best, next, made, plan: [[lap, tyres]] }) => [`${lap} ${tyres[0]}`, best, next, made])(drawnStory.drawn[16]));
+    const scores = its.filter(score => score !== null).map(score => goal === 'place' ? -score : 100 * score), places = printed.startsWith(`Spanish Grand Prix 2024, ${car}: its ${title} after each lap`);
+    expect(places && line.includes(` ${stop} `) && numbers(line).slice(-scores.length).every((score, i) => Math.abs(score - scores[i]) < (goal === 'place' ? 0.0051 : 0.051)),
+      `after lap 17, ${scores.length} numbers of f1_strategy --whole-race`, `${stop} ${its}; ${line}`);
+    return scores.length;
+  };
+  expect(await asPrinted('NOR', 'win', 'chance to win') === 2, 'and it did not stop on lap 18');
+
+  await page.locator('#story').scrollIntoViewIfNeeded();
+  const plot = await page.locator('#story-plot > svg').boundingBox(), x = lap => page.evaluate(lap => drawnStory.x(lap), lap), read = async lap => {
+    await page.mouse.move(plot.x + await x(lap), plot.y + 120);
+    return page.locator('#tip').evaluate(tip => [...tip.children].map(line => reads(line)).join('; '));
+  };
+  const tips = [await read(46), await read(31), await read(65)];
+  expect(tips.join(' | ') === 'NOR after lap 46: 2nd, on H 48 laps old; 46%with the best plan: lap 49 s; 41%with a stop on lap 47; 26%with the stop that it made there'
+    + ' | NOR after lap 31: 2nd, on H 33 laps old, safety car; 31%with the best plan: lap 34 s; 26%with a stop on lap 32 | NOR after lap 65: 1st, on H 67 laps old; 65%with the best plan: no stop',
+    'the pointer reads a lap', tips.join(' | '));
+  asked.length = 0;
+  await page.mouse.click(plot.x + await x(40), plot.y + 120);
+  await atRest(page);
+  const at = await page.evaluate(() => {
+    const dot = document.querySelector('#story-plot circle:not(svg svg circle)'), line = [...document.querySelectorAll('#story-plot polyline')].at(-1).points[39];
+    return [want.lap, want.goal, Math.hypot(dot.cx.baseVal.value - line.x, dot.cy.baseVal.value - line.y) < 0.1].join();
+  });
+  expect(at === '40,win,true' && !asked.some(url => ['story', '/api/laps'].includes(kind(url))), 'a click goes to a lap, and the dot with it', `${at}; ${asked.map(kind)}`);
+
+  await choose(page, 'goal', 'Place');
+  await atRest(page);
+  expect(await says('#story-note') === words('2.0 places') && await drawn() === '64,65,true,3,hMhs', 'for the place, too, better is higher', `${await says('#story-note')} ${await drawn()}`);
+  await page.locator('#numbers summary').click();
+  await frame(page);
+  const rows = await page.locator('#tables table').last().locator('tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => reads(cell)).join('|')));
+  expect(rows.length === 65 && rows[45] === '46|2|H 48||49 s|6.4|6.9|8.4' && rows[29] === '30|1|H 32|VSC|33 s|8.0|8.5|–' && rows[64] === '65|1|H 67||no stop|4.5|–|–',
+    'the table has the same', [rows.length, rows[45], rows[29], rows[64]].join('; '));
+
+  const holdBack = async which => {
+    let release;
+    const held = new Promise(done => { release = done; });
+    await page.route(which, async route => {
+      await held;
+      await route.fallback();
+    });
+    return release;
+  };
+  const tables = () => page.locator('#tables table').count(), all = await tables(), letAll = await holdBack('**/api/laps*');
+  const letTheLast = await holdBack(url => kind(url) === 'story' && url.searchParams.get('lap') === '64');  // the page asks for it last
+  await page.locator('#car').selectOption('ALB');
+  await page.waitForRequest(request => request.url().includes('/api/laps'));
+  await page.locator('#story-plot').click({ position: { x: 400, y: 120 } });
+  const pale = await page.evaluate(() => [document.querySelectorAll('#story.stale').length, want.lap, document.getElementById('tip').hidden].join());
+  expect(pale === '1,40,true' && await says('#story-title') === title, 'while another car is on its way, the old picture is pale, and a click does nothing', `${pale} ${await says('#story-title')}`);
+  letAll();
+  await page.waitForFunction(() => stories[storyOf(shown.question, shown.total.goal)]?.filter(({ best }) => best === undefined).length === 1);
+  await page.evaluate(() => redraw());
+  await frame(page);
+  const without = await tables();
+  letTheLast();
+  await atRest(page);
+  expect(await page.locator('#story.stale').count() === 0 && await says('#story-title') === 'The race of ALB as it was' && without === all - 1 && await tables() === all,
+    'until it is there, and the table when it is complete', `${await says('#story-title')}, ${without} tables, then ${await tables()} of ${all}`);
+  expect(await asPrinted('ALB', 'top10', 'chance of the top 10') === 3, 'and it stopped on lap 18');
+  asked.length = 0;
+  await page.locator('#car').selectOption('NOR');
+  await atRest(page);
+  expect(await says('#story-title') === title && !asked.some(url => ['story', '/api/laps'].includes(kind(url))), 'and the first one need not be asked for again', asked.map(kind).join());
+  const its = await page.evaluate(() => {
+    const plot = document.getElementById('story-plot');
+    document.getElementById('story').hidden = true;  // as for a race with one lap, while the window gets another size
+    widths['story-plot'] = 5000;
+    drawStory();
+    return [plot.clientWidth, Number(plot.firstChild.getAttribute('width'))];
+  });
+  expect(its[0] > 500 && its[1] === its[0], 'when it comes back, it is as wide as its card', its.join());
+  await page.close();
+}
+
 async function answersTheLastQuestion() {
   console.log('The controls');
   const page = await settled(await open('car=NOR'));
@@ -540,10 +695,10 @@ async function saysWhatIsWrong() {
 
 async function canBeUsedWithoutAMouse() {
   console.log('Keys and fingers');
-  const page = await judged(await open('car=NOR')), at = [];
+  const page = await atRest(await open('car=NOR', { whole: true })), at = [];
   const tab = name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';  // Tab alone leaves out the sliders there
   await page.locator('#goal input').first().focus();
-  for (let i = 0; i < 3; ++i) {
+  for (let i = 0; i < 4; ++i) {
     await page.keyboard.press(tab);
     await frame(page);
     const said = await text(page, '#tip');
@@ -551,7 +706,10 @@ async function canBeUsedWithoutAMouse() {
     await frame(page);
     at.push(await page.evaluate(() => document.activeElement.id) + (await text(page, '#tip') === said ? ' without news' : ''));
   }
-  expect(at.join() === 'wears,stop,places', 'Tab goes from the controls to the charts, and the arrow keys read them', at.join());
+  expect(at.join() === 'wears,stop,places,story-plot', 'Tab goes from the controls to the charts, and the arrow keys read them', at.join());
+  await page.keyboard.press('Enter');
+  await atRest(page);
+  expect(await text(page, '#lap-text') === '2 of 66', 'and Enter goes to a lap', await text(page, '#lap-text'));
   await page.close();
 
   if (!chromium) return;  // no other browser lets a test move a finger
@@ -585,15 +743,17 @@ async function canBeUsedWithoutAMouse() {
 async function fitsTheWindow() {
   console.log('The layout');
   for (const [width, colorScheme] of [[1920, 'light'], [1280, 'dark'], [1000, 'light'], [768, 'dark'], [390, 'light']]) {
-    const page = await judged(await open('car=NOR', { viewport: { width, height: 900 }, colorScheme }));
+    const page = await atRest(await open('car=NOR', { whole: true, viewport: { width, height: 900 }, colorScheme }));
+    await page.locator('#story').scrollIntoViewIfNeeded();
     const wrong = await page.evaluate(() => {
       const out = [], box = e => e.getBoundingClientRect(), wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
       if (wide > 0) out.push(`${wide} px too wide`);
+      if (tooWide) out.push(tooWide);
       for (const part of document.querySelectorAll('.glass > *')) {
         const [a, plate] = [box(part), box(part.parentNode)];
         if (a.left < plate.left || a.right > plate.right || a.top < plate.top || a.bottom > plate.bottom) out.push(`"${part.textContent}" is not on its glass`);
       }
-      const labels = [...document.querySelectorAll('#curve text, #places text, #wears text')];
+      const labels = [...document.querySelectorAll('#curve text, #places text, #wears text, #story-plot text')];
       for (const label of labels) {
         const [a, card] = [box(label), box(label.closest('.card'))];
         if (a.left < card.left || a.right > card.right) out.push(`"${label.textContent}" is cut off`);
@@ -623,6 +783,7 @@ try {
   await movesTheStop();
   await saysWhereItComesOut();
   await comparesTheTyres();
+  await tellsTheWholeRace();
   await answersTheLastQuestion();
   await keepsStill();
   await getsTheSameFromEveryEngine();

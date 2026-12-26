@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <stdexcept>
 #include <vector>
 
 #include "f1/choice.h"
@@ -298,6 +297,7 @@ void test_other_wear() {
     const auto holds_for = [&](int tyres) { return f1::holds(s, 0, f1::kBestTyres, f1::kWin, {35, tyres}); };
     expect(holds_for(f1::kMedium) == all && holds_for(f1::kHard) == std::vector<bool>{true, false, true},
            "with 30 s it may, but not for hards if only these wear");
+    expect(holds(0, 10) == std::vector<bool>(3, false), "a stop on a lap that is over never holds");
     s.wear_cases.clear();
     expect(holds(0, 35).empty(), "a file without other cases");
     const f1::Judgement lost = f1::judge(s, 1, f1::kBestTyres, f1::kWin, {35, f1::kMedium});
@@ -337,7 +337,7 @@ void test_judge() {
         f1::prepare(s);
         const f1::Judgement j = f1::judge(s, car, compound, goal, stop);
         const double unit = goal == f1::kPlace ? 0.1 : 0.01;
-        const double cost = (j.best - j.stop) / unit;
+        const double cost = (*j.best - *j.stop) / unit;
 
         f1::Query q;
         q.race = s.race;
@@ -421,16 +421,27 @@ void test_judge() {
     expect(most_lost < 0.4, "no other plan is better than the best one (by %.2f points)", most_lost);
     expect(same_verdict == cases, "a stop holds where it costs less than a point (%d of %d)", same_verdict, cases);
 
-    const auto refused = [&](int compound, const f1::Stop& stop) {
-        try {
-            f1::judge(spain, car, compound, f1::kWin, stop);
-            return false;
-        } catch (const std::invalid_argument&) {
-            return true;
-        }
+    const auto judged = [&](int compound, const f1::Stop& stop) { return f1::judge(spain, car, compound, f1::kWin, stop); };
+    const auto none = [&](int compound, const f1::Stop& stop) {
+        const f1::Judgement j = judged(compound, stop);
+        return j.best && !j.same_lap && !j.stop;
     };
-    expect(refused(f1::kBestTyres, {17, f1::kHard}) && refused(f1::kHard, {30, f1::kMedium}) && refused(f1::kBestTyres, {}),
-           "no stop on a lap that is over, for other tyres than those asked for, or against the rules");
+    expect(none(f1::kBestTyres, {17, f1::kHard}) && none(f1::kBestTyres, {66, f1::kHard}) && none(f1::kBestTyres, {}),
+           "no value for a stop on a lap that is over, on the last one, or for no stop where the rules want one");
+    const f1::Judgement other = judged(f1::kHard, {30, f1::kMedium});
+    expect(other.same_lap && !other.stop && other.best_plan.stops[0].compound == f1::kHard,
+           "nor for other tyres than those asked for, but for a stop on the same lap");
+    const f1::Judgement any = judged(f1::kBestTyres, {30, f1::kBestTyres});
+    expect(any.stop && any.stop == any.same_lap && *any.stop < *any.best && any.best == judged(f1::kBestTyres, {30, f1::kHard}).best,
+           "the best tyres can be asked for, too");
+
+    f1::Snapshot end = quiet(2, 39, 40, 50);
+    f1::prepare(end);
+    const f1::Judgement over = f1::judge(end, 0, f1::kBestTyres, f1::kWin, {40, f1::kBestTyres});
+    expect(over.best == 1.0 && over.best_plan.stops[0].lap == f1::kNoStop && !over.stop, "after the last lap but one, only to stay out is left");
+    end.two_compounds[0] = false;
+    f1::prepare(end);
+    expect(!f1::judge(end, 0, f1::kBestTyres, f1::kWin, {}).best, "or nothing, if the car has used one compound only");
 }
 
 void test_rules() {

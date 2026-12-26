@@ -6,7 +6,6 @@
 #include <iterator>
 #include <limits>
 #include <set>
-#include <stdexcept>
 
 #include "f1/stats.h"
 
@@ -344,7 +343,8 @@ Judgement judge(const Snapshot& s, int car, int compound, Goal goal, const Stop&
     const auto any = [](int) { return true; };
     const auto on_its_lap = [&](int k) { return plan(k).stops[0].lap == stop.lap; };
     const auto with_it = [&](int k) {
-        return on_its_lap(k) && (stop.lap == kNoStop || plan(k).stops[0].compound == stop.compound);
+        const bool any_tyres = stop.lap == kNoStop || stop.compound == kBestTyres;
+        return on_its_lap(k) && (any_tyres || plan(k).stops[0].compound == stop.compound);
     };
 
     std::set<int> which = first_trials(ways.laps);
@@ -355,8 +355,8 @@ Judgement judge(const Snapshot& s, int car, int compound, Goal goal, const Stop&
             which.insert(k);
         }
     }
-    if (std::none_of(which.begin(), which.end(), with_it)) {
-        throw std::invalid_argument("there is no such stop");
+    if (which.empty()) {
+        return {};
     }
 
     Query q;
@@ -376,15 +376,18 @@ Judgement judge(const Snapshot& s, int car, int compound, Goal goal, const Stop&
         const Trial& t = trials[static_cast<std::size_t>(best[i][0])];
         return estimate(t.tally, t.races, goal);
     };
+    const auto value = [&](std::size_t i) {
+        return best[i].empty() ? std::nullopt : std::optional<double>(now(i).value);
+    };
     round(kFirstRaces);
     which = with_laps_between(ways.laps, which);
     round(kRaces);
     round(kMoreRaces);
-    if (std::fabs(now(0).value - now(2).value - as_good(goal)) < 2.0 * now(0).std_error) {
+    if (value(2) && std::fabs(*value(0) - *value(2) - as_good(goal)) < 2.0 * now(0).std_error) {
         round(3 * kMoreRaces);  // it is close
     }
-    const std::size_t winner = now(2).value < now(0).value ? 0 : 2;
-    return {plan(best[winner][0]), now(0).value, now(1).value, now(2).value};
+    const std::size_t winner = value(2) == value(0) ? 2 : 0;
+    return {plan(best[winner][0]), value(0), value(1), value(2)};
 }
 
 std::vector<bool> holds(const Snapshot& s, int car, int compound, Goal goal, const Stop& stop) {
@@ -394,7 +397,7 @@ std::vector<bool> holds(const Snapshot& s, int car, int compound, Goal goal, con
         std::copy(wears.begin(), wears.end(), other.race.tyre_wear_ms);
         prepare(other);
         const Judgement j = judge(other, car, compound, goal, stop);
-        out.push_back(j.best - j.stop < as_good(goal));
+        out.push_back(j.stop && *j.best - *j.stop < as_good(goal));
     }
     return out;
 }

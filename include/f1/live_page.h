@@ -12,8 +12,10 @@
 //                        of the wear instead of the expected one
 //   GET /api/rejoin      the same up to the goal
 //                        in which places it comes out after such a stop, and behind which cars, by the number of races
-//   GET /api/judge       the same, but for a goal other than auto, and &stop=28&tyres=HARD, or &stop=0 for no stop
+//   GET /api/judge       the same, but for a goal other than auto, and &stop=28&tyres=HARD (or auto), or &stop=0 for no stop
 //                        what that stop is worth, and which plan is the best one: see f1::judge()
+//   GET /api/laps        ?race=2024_spain&car=NOR
+//                        the place and the tyres of that car after each lap that the file has, as long as it was in the race
 #pragma once
 
 #include <filesystem>

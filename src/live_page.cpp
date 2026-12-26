@@ -84,6 +84,7 @@ public:
         std::snprintf(number, sizeof number, "%.6g", v);
         return raw(number);
     }
+    Json& value(const std::optional<double>& v) { return v ? value(*v) : null(); }
     template <typename T>
     Json& field(const char* name, const T& v) {
         return key(name).value(v);
@@ -354,6 +355,23 @@ struct LivePage::Impl {
         json.close(']');
     }
 
+    // One car after each lap that the file has, as long as it was in the race.
+    std::string laps(const httplib::Request& request) {
+        const RaceFile& file = load(text_param(request, "race"));
+        const std::string code = text_param(request, "car");
+        Json json;
+        json.open('{').key("laps").open('[');
+        for (const int lap : file.laps_with(code)) {
+            const Snapshot& now = file.after_lap.at(lap);
+            const int c = now.car(code);
+            const Car& car = now.race.cars[c];
+            json.open('{').field("lap", lap).field("phase", to_string(static_cast<Phase>(now.race.neutral_phase)));
+            json.field("place", place(now.race, c)).field("compound", to_string(static_cast<Compound>(car.compound)));
+            json.field("age", car.age).close('}');
+        }
+        return json.close(']').close('}').text();
+    }
+
     // Whose stop.
     static int car_of(const httplib::Request& request, const Snapshot& now) {
         const int car = now.car(text_param(request, "car"));
@@ -364,11 +382,11 @@ struct LivePage::Impl {
     }
 
     // For which tyres.
-    static int compound_of(const httplib::Request& request) {
-        const std::string tyres = text_param(request, "compound");
+    static int compound_of(const httplib::Request& request, const char* name = "compound") {
+        const std::string tyres = text_param(request, name);
         const int compound = tyres == "auto" ? kBestTyres : parse_compound(tyres);
         if (compound < 0 && tyres != "auto") {
-            throw BadRequest("compound must be SOFT, MEDIUM, HARD or auto");
+            throw BadRequest(std::string(name) + " must be SOFT, MEDIUM, HARD or auto");
         }
         return compound;
     }
@@ -431,7 +449,7 @@ struct LivePage::Impl {
             throw BadRequest("to judge a stop, the goal must be win, podium, top10 or place");
         }
         const int lap = static_cast<int>(number_param(request, "stop", 0, kMaxLaps));
-        const Stop stop = lap == 0 ? Stop{} : Stop{lap, parse_compound(text_param(request, "tyres"))};
+        const Stop stop = lap == 0 ? Stop{} : Stop{lap, compound_of(request, "tyres")};
         const Judgement j = f1::judge(s.now, car, compound_of(request), goal, stop);
         Json json;
         json.open('{').key("plan");
@@ -547,6 +565,7 @@ LivePage::LivePage(const std::filesystem::path& page) : impl_(std::make_unique<I
     });
     i.answer("/api/setup", [&i](const httplib::Request&) { return i.setup(); });
     i.answer("/api/state", [&i](const httplib::Request& request) { return i.state(request); });
+    i.answer("/api/laps", [&i](const httplib::Request& request) { return i.laps(request); });
     i.answer("/api/run", [&i](const httplib::Request& request) { return i.run(request); });
     i.answer("/api/rejoin", [&i](const httplib::Request& request) { return i.rejoin(request); });
     i.answer("/api/judge", [&i](const httplib::Request& request) { return i.judge(request); });

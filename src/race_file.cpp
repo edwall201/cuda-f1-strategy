@@ -273,6 +273,17 @@ std::array<int, kMaxStops> Snapshot::laps_done(int car, const Plan& plan) const 
     return laps;
 }
 
+std::vector<int> RaceFile::laps_with(const std::string& code) const {
+    std::vector<int> found;
+    for (const auto& [lap, s] : after_lap) {
+        const int c = s.car(code);
+        if (c >= 0 && !s.race.cars[c].out) {
+            found.push_back(lap);
+        }
+    }
+    return found;
+}
+
 void prepare(Snapshot& s) {
     Race& race = s.race;
     set_neutral(race, static_cast<Phase>(race.neutral_phase), race.neutral_laps);

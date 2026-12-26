@@ -74,6 +74,8 @@ struct RaceFile {
     int laps = 0;
     std::vector<Raced> raced;
     std::map<int, Snapshot> after_lap;
+
+    std::vector<int> laps_with(const std::string& code) const;  // those of after_lap in which this car is still in the race
 };
 
 // Throws std::runtime_error with the line of the first mistake.

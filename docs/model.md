@@ -133,6 +133,9 @@ the stop of the advice, and for those with other tyres on that lap. A case takes
 not 2.7 million. In 80 situations with 20 cases each, the verdict was wrong 12 times, against 10 times with all the races, and
 only where the cost was within half a point of the limit.
 
+The page judges each lap of a whole race in the same way, for the expected wear: what the best plan is worth, a stop on the
+next lap, and the one that the team made there.
+
 Two simpler ideas did not work. With one factor for all compounds, the advice claimed to hold in 93% of the cases, and held
 in 75%. And the lap that is best on average over the 20 cases is no better than the one for the expected wear: against the
 wear of the whole race it costs 0.07 ± 0.08 points more.

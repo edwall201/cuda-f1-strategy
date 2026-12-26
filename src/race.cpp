@@ -162,4 +162,14 @@ void normalize_pace(Race& race) {
     }
 }
 
+int place(const Race& race, int car) {
+    const int gap = race.cars[car].gap_ms;
+    int ahead = 0;
+    for (int c = 0; c < race.num_cars; ++c) {
+        const Car& other = race.cars[c];
+        ahead += !other.out && (other.gap_ms < gap || (other.gap_ms == gap && c < car));
+    }
+    return ahead + 1;
+}
+
 }  // namespace f1

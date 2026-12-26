@@ -130,4 +130,7 @@ void set_neutral(Race& race, Phase phase, int laps);
 // Moves every pace by the same amount, which changes no race, so that no car can gain on the reference car by its pace.
 void normalize_pace(Race& race);
 
+// The place of a car that is still in the race after race.lap: 1 for the leader.
+int place(const Race& race, int car);
+
 }  // namespace f1

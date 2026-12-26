@@ -144,6 +144,12 @@ void test_later_lap() {
                stops[2].lap == f1::kNoStop,
            "stops given for a car");
     expect(first.race.cars[0].plan_end[0] == 0, "the planner makes up for the others");
+
+    const f1::RaceFile other = read(with("car NOR 1600 S 11 1 -200 90", "car NOR out"));
+    const auto laps = [&](const char* code) { return other.laps_with(code); };
+    expect(laps("VER") == std::vector<int>{10, 11} && laps("NOR") == std::vector<int>{10} && laps("SAR").empty() &&
+               laps("XYZ").empty(),
+           "a car is in the race until it is out");
 }
 
 void test_sets() {
